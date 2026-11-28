@@ -39,7 +39,13 @@ page {
     min-height: calc(
       100vh - var(--window-top, 0px) - var(--window-bottom, 0px)
     );
-    padding: 1.5rem 1.25rem calc(1.5rem + env(safe-area-inset-bottom, 0px));
+    /*
+     * 底部安全区：优先用 styles/safe-area.ts 从 safeAreaInsets 注入的变量，
+     * 未注入时（H5、读数失败）退回 CSS env()。两者取较大值的合并发生在 JS 侧，
+     * 这里只按变量优先级消费，避免 App-Plus webview 的 env() 不生效导致按钮被手势栏遮住。
+     */
+    padding: 1.5rem 1.25rem
+      calc(1.5rem + var(--hhr-safe-bottom, env(safe-area-inset-bottom, 0px)));
     overflow-wrap: anywhere;
   }
 
@@ -56,7 +62,8 @@ page {
    */
   .hhr-page.hhr-page--tab {
     padding-bottom: calc(
-      1.5rem + var(--window-bottom, 0px) + env(safe-area-inset-bottom, 0px)
+      1.5rem + var(--window-bottom, 0px) +
+        var(--hhr-safe-bottom, env(safe-area-inset-bottom, 0px))
     );
   }
 
@@ -512,6 +519,10 @@ page {
     flex-wrap: wrap;
     gap: 12px;
     border-top: 1px solid var(--hhr-color-line);
+    /*
+     * 弹层底部操作区：Android 手势栏会盖住「保存/取消」，
+     * 因此优先用注入的 --hhr-dialog-safe-bottom，未注入时退回 env()。
+     */
     padding-bottom: max(
       16px,
       var(--hhr-dialog-safe-bottom, env(safe-area-inset-bottom, 0px))

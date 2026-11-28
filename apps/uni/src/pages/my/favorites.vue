@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onScopeDispose, reactive, ref, watch } from "vue";
+import { onBackPress } from "@dcloudio/uni-app";
 import { usePageLifecycle } from "../../lifecycle/use-page-lifecycle";
 import { competitionApi } from "../../api/competitions";
 import AppIcon from "../../components/AppIcon.vue";
@@ -10,6 +11,12 @@ import {
   createFavoritesController,
   initialFavoritesState,
 } from "../../stores/favorites-controller";
+import { useAndroidBack } from "../../navigation/use-android-back";
+import { useSafeAreaStyle } from "../../styles/safe-area";
+
+// Android 硬件返回键：弹窗 → 原生栈 → 主 Tab。
+const safeAreaStyle = useSafeAreaStyle();
+useAndroidBack(onBackPress);
 
 const session = useSessionStore();
 const state = reactive(initialFavoritesState());
@@ -44,7 +51,7 @@ onScopeDispose(unregisterReset);
 </script>
 
 <template>
-  <view class="hhr-page">
+  <view class="hhr-page" :style="safeAreaStyle">
     <view class="hhr-page__inner">
       <view class="mb-5">
         <text class="hhr-eyebrow">SAVED FOR LATER</text>

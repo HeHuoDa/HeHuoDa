@@ -2,6 +2,7 @@
 import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { onPageHide, onUnload } from "@dcloudio/uni-app";
 import FormButton from "./FormButton.vue";
+import { dialogStack } from "../navigation/dialog-stack";
 // #ifdef H5
 import { attachH5Dialog } from "../forms/dialog-h5";
 // #endif
@@ -22,6 +23,7 @@ const height = ref<number>();
 const top = ref(0);
 const scrollTarget = ref("");
 let dispose = () => {};
+let unregister = () => {};
 let generation = 0;
 function cancel() {
   if (!props.saving) emit("cancel");
@@ -30,6 +32,19 @@ function stop() {
   generation++;
   dispose();
   dispose = () => {};
+  unregister();
+  unregister = () => {};
+}
+/**
+ * 关闭钩子挂到弹窗栈：Android 硬件返回键先关弹窗（ADR 0011 §5）。
+ * `saving` 期间由 `dialogStack.closeTop()` 直接拦截，不会调用到这里。
+ */
+function register() {
+  unregister = dialogStack.register({
+    id: props.id,
+    close: cancel,
+    saving: () => props.saving === true,
+  });
 }
 watch(
   () => props.errorTarget,
@@ -47,6 +62,7 @@ watch(
     const current = generation;
     await nextTick();
     if (generation !== current || !props.open) return;
+    register();
     // #ifdef H5
     // 浏览器特有焦点/键盘/viewport 能力全部集中在 H5 适配器。
     dispose = attachH5Dialog(root.value, cancel, (value, offset) => {
@@ -55,9 +71,9 @@ watch(
     });
     // #endif
     // #ifdef APP-PLUS
-    // Android 原生层没有 DOM 适配器：用当前窗口高度作最小可用的尺寸基准。
-    // 底部安全区由样式中的 env(safe-area-inset-bottom, 0px) 默认承担，这里不读取安全区。
-    // 软键盘遮挡、返回键与真机安全区的真实行为归 #220/#226 验收。
+    // Android 原生层没有 DOM 适配器：按当前窗口高度与底部安全区算尺寸基准，
+    // 软键盘弹出时 uni 会触发 onWindowResize，这里据此重算可视高度，
+    // 保证 FormInput/FormPicker 的滚动可达与底部按钮可见。
     const update = () => {
       if (generation !== current) return;
       const info = uni.getWindowInfo();
@@ -72,7 +88,7 @@ watch(
   },
   { immediate: true },
 );
-// 原生返回无法拦截。页面隐藏/卸载即丢弃，由父层处理草稿；不伪造 onBackPress。
+// 页面隐藏/卸载即丢弃，由父层处理草稿。
 function leave() {
   stop();
   if (props.open) emit("cancel");

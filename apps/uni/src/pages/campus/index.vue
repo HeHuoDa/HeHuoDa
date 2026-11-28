@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import { onLoad } from "@dcloudio/uni-app";
+import { onBackPress, onLoad } from "@dcloudio/uni-app";
 // #ifdef H5
 import AuthBrandLayout from "../../layouts/AuthBrandLayout.vue";
 import SchoolLoginPanel from "../../components/SchoolLoginPanel.vue";
@@ -11,6 +11,10 @@ import { openTab } from "../../navigation/navigate";
 // #endif
 import { pageRouteQuery } from "../../navigation/h5-address";
 import { parseSingleParam } from "../../navigation/params";
+import { useAndroidBack } from "../../navigation/use-android-back";
+
+// Android 硬件返回键：弹窗 → 原生栈 → 主 Tab。
+useAndroidBack(onBackPress);
 
 /**
  * 统一身份认证入口：H5 接入学校唯一登录流程；非 H5 端待对应任务接入。
@@ -61,7 +65,8 @@ onLoad((query) => {
   gap: 12px;
   max-width: 600px;
   margin: 0 auto;
-  padding: 32px 20px calc(32px + env(safe-area-inset-bottom));
+  padding: 32px 20px
+    calc(32px + var(--hhr-safe-bottom, env(safe-area-inset-bottom, 0px)));
   font-size: 14px;
   color: var(--hhr-color-ink);
   line-height: 1.7;

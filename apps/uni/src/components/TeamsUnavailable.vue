@@ -2,6 +2,7 @@
 import { ref } from "vue";
 import FormButton from "./FormButton.vue";
 import { openPage, openTab } from "../navigation/navigate";
+import { useSafeAreaStyle } from "../styles/safe-area";
 
 /**
  * 找队友主 Tab 与旧发布/详情直达页共用同一份暂缓说明（ADR 0011 方案 B）。
@@ -26,10 +27,16 @@ const deferred = [
   "队伍治理与举报处理",
 ];
 defineProps<{ tab?: boolean }>();
+/** 底部安全区由 App-Plus 读数注入，H5 退回 CSS env() 兜底。 */
+const safeAreaStyle = useSafeAreaStyle();
 </script>
 
 <template>
-  <view class="hhr-page teams-unavailable" :class="{ 'hhr-page--tab': tab }">
+  <view
+    class="hhr-page teams-unavailable"
+    :class="{ 'hhr-page--tab': tab }"
+    :style="safeAreaStyle"
+  >
     <view class="teams-unavailable__inner">
       <view class="hhr-panel teams-panel">
         <text class="hhr-badge hhr-badge--warning">暂缓开放</text>
@@ -63,7 +70,8 @@ defineProps<{ tab?: boolean }>();
 <style scoped>
 /* 固定 px 与其它页面的对照迁移例外一致，避免 H5 根字号缩放改变留白。 */
 .teams-unavailable {
-  padding: 24px 20px calc(24px + env(safe-area-inset-bottom, 0px));
+  padding: 24px 20px
+    calc(24px + var(--hhr-safe-bottom, env(safe-area-inset-bottom, 0px)));
   font-size: 14px;
   line-height: 1.65;
 }

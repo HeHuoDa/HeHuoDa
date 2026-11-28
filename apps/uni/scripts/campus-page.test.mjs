@@ -26,7 +26,7 @@ const loader = registerHooks({
   resolve(specifier, context, next) {
     if (specifier === "@dcloudio/uni-app")
       return {
-        url: `data:text/javascript,${encodeURIComponent("export const onShow=()=>{};export const onHide=()=>{};export const onUnload=()=>{};export const onLoad=()=>{};")}`,
+        url: `data:text/javascript,${encodeURIComponent("export const onShow=()=>{};export const onHide=()=>{};export const onUnload=()=>{};export const onLoad=()=>{};export const onBackPress=()=>{};")}`,
         shortCircuit: true,
       };
     if (specifier.startsWith(".") && !extname(specifier)) {

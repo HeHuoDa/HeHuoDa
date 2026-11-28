@@ -94,6 +94,16 @@ export function backOrHome(): void {
   openTab("home");
 }
 
+/**
+ * 显式出栈一页（硬件返回键与弹层关闭后的受控回退）。
+ *
+ * 页面栈只有当前页时不做任何操作：是否回落首页由调用方的优先级决定，
+ * 因此这里不静默 switchTab，避免把「普通子页」变成首页跳转。
+ */
+export function goBack(delta = 1): void {
+  if (getCurrentPages().length > 1) uni.navigateBack({ delta });
+}
+
 /** 兜底：入口无法解析时替换为 404 页，不保留错误地址。 */
 export function openNotFound(): void {
   uni.reLaunch({ url: routePath("not-found") });

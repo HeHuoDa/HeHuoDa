@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { pageRouteQuery } from "../../navigation/h5-address";
 import { computed, nextTick, onScopeDispose, reactive, ref } from "vue";
-import { onLoad, onReady } from "@dcloudio/uni-app";
+import { onBackPress, onLoad, onReady } from "@dcloudio/uni-app";
 import { usePageLifecycle } from "../../lifecycle/use-page-lifecycle";
 import {
   collegeNames,
@@ -29,6 +29,12 @@ import {
   parseBusinessId,
   type RouteQuery,
 } from "../../navigation/params";
+import { useAndroidBack } from "../../navigation/use-android-back";
+import { useSafeAreaStyle } from "../../styles/safe-area";
+
+// Android 硬件返回键：弹窗 → 原生栈 → 主 Tab。
+const safeAreaStyle = useSafeAreaStyle();
+useAndroidBack(onBackPress);
 
 const state = reactive(initialDetailState());
 const session = useSessionStore();
@@ -146,7 +152,7 @@ onScopeDispose(unregisterReset);
 </script>
 
 <template>
-  <view class="hhr-page detail-page">
+  <view class="hhr-page detail-page" :style="safeAreaStyle">
     <view class="detail-inner">
       <view class="detail-navigation"
         ><FormButton variant="reveal" @click="returnToList"
@@ -378,7 +384,8 @@ onScopeDispose(unregisterReset);
 <style scoped>
 /* 固定 px 对齐旧 Web 正文字号与留白；导航沿用 ADR 0005 的双端原生导航。 */
 .detail-page {
-  padding: 24px 20px calc(24px + env(safe-area-inset-bottom, 0px));
+  padding: 24px 20px
+    calc(24px + var(--hhr-safe-bottom, env(safe-area-inset-bottom, 0px)));
   font-size: 14px;
   line-height: 1.65;
 }

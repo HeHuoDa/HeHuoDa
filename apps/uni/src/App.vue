@@ -2,6 +2,7 @@
 import { onLaunch, onShow, onHide } from "@dcloudio/uni-app";
 import { getCurrentInstance } from "vue";
 import { installH5Router } from "./navigation/h5-router";
+import { refreshSafeAreaBottom } from "./styles/safe-area";
 import "./app.css";
 import { useSessionStore } from "./stores/session";
 import { useAppLifecycleStore } from "./stores/app-lifecycle";
@@ -11,8 +12,11 @@ const instance = getCurrentInstance();
 
 onLaunch(() => {
   useSessionStore();
+  // 冷启动与回前台都刷新一次底部安全区读数；页面根节点通过
+  // `styles/safe-area.ts` 的 `useSafeAreaStyle()` 消费它。
+  refreshSafeAreaBottom();
   // 冷启动只持有刷新凭据恢复平台会话；没有凭据时保持匿名，不影响公开浏览。
-  // 网络状态必须在此之前同步，明确无网时 restore() 会跳过请求并保留本地凭据。
+  // 网络状态必须先同步：明确无网时 restore() 会跳过请求并保留本地凭据。
   const network = useNetworkStore();
   const auth = useAuthStore();
   void auth.restore();
@@ -33,6 +37,7 @@ onShow(() => {
   auth.expireIfNeeded();
   // 回前台时补做被离线跳过的冷启动恢复；已登录时内部直接跳过。
   void auth.resumeRestore();
+  refreshSafeAreaBottom();
   useAppLifecycleStore().show();
 });
 onHide(() => useAppLifecycleStore().hide());

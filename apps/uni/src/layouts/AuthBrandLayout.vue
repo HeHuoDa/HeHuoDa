@@ -65,7 +65,8 @@ import ProjectLogo from "../components/ProjectLogo.vue";
   max-width: 500px;
   min-height: calc(100vh - var(--window-top, 0px));
   margin: 0 auto;
-  padding: 24px 20px calc(24px + env(safe-area-inset-bottom, 0px));
+  padding: 24px 20px
+    calc(24px + var(--hhr-safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
 .auth-header {

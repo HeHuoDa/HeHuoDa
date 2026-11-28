@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import { pageRouteQuery } from "../../navigation/h5-address";
 import { computed, ref } from "vue";
-import { onLoad } from "@dcloudio/uni-app";
+import { onBackPress, onLoad } from "@dcloudio/uni-app";
 import CompetitionSourceAction from "../../components/CompetitionSourceAction.vue";
+import { useAndroidBack } from "../../navigation/use-android-back";
+
+// Android 硬件返回键：本页无弹窗，按原生栈回退（内置 web-view 的网页后退在 #220 阶段三接入）。
+useAndroidBack(onBackPress);
 
 /**
  * 官方来源直达页。

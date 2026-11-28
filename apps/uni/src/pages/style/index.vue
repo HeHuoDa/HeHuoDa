@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onBackPress } from "@dcloudio/uni-app";
 import { ref } from "vue";
 import AppIcon from "../../components/AppIcon.vue";
 import { appIcons } from "../../components/app-icons";
@@ -7,6 +8,12 @@ import CollegeEmblem from "../../components/CollegeEmblem.vue";
 import ResourceImage from "../../components/ResourceImage.vue";
 import LoadingIndicator from "../../components/LoadingIndicator.vue";
 import { colleges } from "../../data/colleges";
+import { useAndroidBack } from "../../navigation/use-android-back";
+import { useSafeAreaStyle } from "../../styles/safe-area";
+
+// Android 硬件返回键：弹窗 → 原生栈 → 主 Tab。
+const safeAreaStyle = useSafeAreaStyle();
+useAndroidBack(onBackPress);
 
 /**
  * 样式基线页：逐项渲染主题色、字号层级、按钮状态、徽标、表单与状态块。
@@ -53,7 +60,7 @@ const teamName = ref("");
 </script>
 
 <template>
-  <view class="hhr-page">
+  <view class="hhr-page" :style="safeAreaStyle">
     <view class="hhr-page__inner">
       <text class="hhr-eyebrow">STYLE BASELINE</text>
       <text class="mt-2 block font-serif text-display font-bold text-ink">

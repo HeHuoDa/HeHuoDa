@@ -1,10 +1,16 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { onLoad } from "@dcloudio/uni-app";
+import { onBackPress, onLoad } from "@dcloudio/uni-app";
 import { usePageLifecycle } from "../../lifecycle/use-page-lifecycle";
 import LoadingIndicator from "../../components/LoadingIndicator.vue";
 import ProjectLogo from "../../components/ProjectLogo.vue";
 import { useHealthStore } from "../../stores/health";
+import { useAndroidBack } from "../../navigation/use-android-back";
+import { useSafeAreaStyle } from "../../styles/safe-area";
+
+// Android 硬件返回键：弹窗 → 原生栈 → 主 Tab。
+const safeAreaStyle = useSafeAreaStyle();
+useAndroidBack(onBackPress);
 
 const health = useHealthStore();
 const statusText = computed(
@@ -29,7 +35,7 @@ usePageLifecycle({
 </script>
 
 <template>
-  <view class="health-page">
+  <view class="health-page" :style="safeAreaStyle">
     <view class="health-header">
       <text class="hhr-eyebrow">HEHUODA</text>
       <view class="brand-link">
@@ -103,7 +109,8 @@ usePageLifecycle({
   max-width: 576px;
   min-height: calc(100vh - var(--window-top, 0px));
   margin: 0 auto;
-  padding: 48px 20px calc(48px + env(safe-area-inset-bottom, 0px));
+  padding: 48px 20px
+    calc(48px + var(--hhr-safe-bottom, env(safe-area-inset-bottom, 0px)));
   overflow-wrap: anywhere;
 }
 .health-header {
