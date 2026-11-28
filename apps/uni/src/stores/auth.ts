@@ -13,6 +13,7 @@ import {
   nicknameProblem,
 } from "../auth/auth-session.ts";
 import { platformAuthStorage } from "../auth/platform-storage.ts";
+import { useNetworkStore } from "./network.ts";
 import { useSessionStore } from "./session.ts";
 
 const platformFlags = { h5: false };
@@ -41,13 +42,13 @@ function isH5Runtime(): boolean {
 export const useAuthStore = defineStore("platform-auth", () => {
   const h5 = isH5Runtime();
   const state = reactive(initialAuthState());
-  const session = createAuthSession(
-    state,
-    authApi,
-    platformAuthStorage(),
-    Date.now,
-    { h5 },
-  );
+  const storage = platformAuthStorage();
+  const network = useNetworkStore();
+  const session = createAuthSession(state, authApi, storage, Date.now, {
+    h5,
+    // 只有明确无网才跳过冷启动刷新；未知网络按在线处理。
+    isOffline: () => network.status === "offline",
+  });
   // 认证客户端只读取这里的能力：页面与演示 store 都不直接拼接凭据。
   bindAuthSession({
     accessToken: session.accessToken,
@@ -88,6 +89,21 @@ export const useAuthStore = defineStore("platform-auth", () => {
   /** 冷启动恢复：H5 经多标签协调尝试静默 Cookie 恢复；失败平滑回到游客，不清空收藏。 */
   async function restore(): Promise<void> {
     await session.restore();
+    if (state.phase === "authenticated") {
+      logoutNotice.value = "";
+      logoutRemoteUnconfirmed.value = false;
+    }
+  }
+
+  /**
+   * 补做被离线跳过的冷启动恢复。
+   *
+   * 由 `App.vue` 在联网恢复与回前台时调用；只在“明确离线跳过且仍未登录”时生效，
+   * 因此不会重复刷新已就绪的会话。
+   */
+  async function resumeRestore(): Promise<void> {
+    if (!state.pendingRestore) return;
+    await session.resumePendingRestore();
     if (state.phase === "authenticated") {
       logoutNotice.value = "";
       logoutRemoteUnconfirmed.value = false;
@@ -160,6 +176,11 @@ export const useAuthStore = defineStore("platform-auth", () => {
     generation: computed(() => state.generation),
     errorMessage: computed(() => state.errorMessage),
     profileError: computed(() => state.profileError),
+    /** 安全存储不可用：本次仍可登录，但重启后需要重新登录。 */
+    storageDegraded: computed(() => state.storageDegraded),
+    storageErrorCode: computed(() => state.storageErrorCode),
+    /** 冷启动明确离线，凭据已保留待恢复。 */
+    pendingRestore: computed(() => state.pendingRestore),
     authenticated,
     restoring,
     nickname,
@@ -173,6 +194,7 @@ export const useAuthStore = defineStore("platform-auth", () => {
     nicknameError,
     applySchoolLogin,
     restore,
+    resumeRestore,
     reloadProfile: session.reloadProfile,
     logout,
     retryLogout,

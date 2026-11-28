@@ -29,11 +29,27 @@ export interface AuthApi {
   updateNickname(nickname: string): PendingRequest<ProfileResponse>;
 }
 
-/** 刷新凭据存储：H5 与 Android 都使用空实现，不落任何凭据。 */
+/** 刷新凭据存储：H5 使用空实现，Android 使用 Keystore 加密适配器（见 platform-storage.ts）。 */
 export interface AuthStorage {
   read(): string | null;
   write(value: string): void;
   clear(): void;
+}
+
+/**
+ * 可选的存储诊断：Android Keystore 适配器提供，H5 与测试替身可不实现。
+ * 会话层只读它来暴露 `storageDegraded`，不据此改变任何凭据处理分支。
+ */
+export interface DiagnosableAuthStorage {
+  status(): AuthStorageStatus;
+}
+
+export type AuthStorageErrorCode =
+  "KEYSTORE_UNAVAILABLE" | "DECRYPT_FAILED" | "STORAGE_IO_FAILED";
+
+export interface AuthStorageStatus {
+  state: "ready" | "degraded";
+  errorCode: AuthStorageErrorCode | null;
 }
 
 export type AuthPhase =
@@ -52,6 +68,12 @@ export interface AuthState {
   errorMessage: string | null;
   /** 已登录但资料读取失败时的说明；不影响登录态。 */
   profileError: string | null;
+  /** 平台安全存储不可用：本次仍可登录，但重启后需要重新登录。 */
+  storageDegraded: boolean;
+  /** 降级原因，仅用于诊断与文案；正常时为 null。 */
+  storageErrorCode: AuthStorageErrorCode | null;
+  /** 冷启动明确无网时保留凭据待恢复；联网后自动补恢复一次。 */
+  pendingRestore: boolean;
 }
 
 export function initialAuthState(): AuthState {
@@ -64,6 +86,9 @@ export function initialAuthState(): AuthState {
     generation: 0,
     errorMessage: null,
     profileError: null,
+    storageDegraded: false,
+    storageErrorCode: null,
+    pendingRestore: false,
   };
 }
 
@@ -76,6 +101,14 @@ export interface LogoutResult {
 export interface AuthSessionOptions {
   h5?: boolean;
   tabSyncEnv?: H5TabSyncEnv;
+  /**
+   * 冷启动恢复前的明确离线判定（`networkType === "none"`）。
+   *
+   * 只在 `restore()` 发起请求之前使用：明确无网时跳过 `refresh()` 并保留本地
+   * 刷新凭据，等联网或回到前台后补恢复一次；一旦请求实际发出，超时或结果不明
+   * 仍按 ADR 0011 清理凭据防重放，因此这里不能用来推迟已发出请求的清理。
+   */
+  isOffline?: () => boolean;
 }
 
 export const NICKNAME_MAX = 20;
@@ -146,6 +179,30 @@ export function createAuthSession(
   let inflightRefresh: Promise<string> | null = null;
   let inflightProfile: PendingRequest<ProfileResponse> | null = null;
 
+  /**
+   * 把安全存储的诊断状态同步给界面。
+   *
+   * 只读平台适配器（未实现 `status()` 的 H5／测试替身恒为 ready），
+   * 不根据它改变任何凭据分支：降级后依旧保留本次内存会话。
+   */
+  function syncStorageStatus() {
+    const diagnose = storage as Partial<DiagnosableAuthStorage>;
+    const status =
+      typeof diagnose.status === "function" ? diagnose.status() : null;
+    state.storageDegraded = status?.state === "degraded";
+    state.storageErrorCode = status?.errorCode ?? null;
+  }
+
+  /** 明确离线：只判断“发起请求前是否一定无网”，不参与已发出请求的结果处理。 */
+  function clearlyOffline(): boolean {
+    try {
+      return options.isOffline?.() === true;
+    } catch {
+      // 判定本身失败时按在线处理：宁可发请求，也不把用户永久留在待恢复态。
+      return false;
+    }
+  }
+
   /** 提升代次并取消旧账号的私人请求；不在此处改凭据，便于退出先发请求后清理。 */
   function advance(): number {
     state.generation += 1;
@@ -157,10 +214,12 @@ export function createAuthSession(
   function forgetCredentials() {
     accessToken = null;
     storage.clear();
+    syncStorageStatus();
     state.user = null;
     state.campus = null;
     state.availability = null;
     state.sessionExpiresAt = null;
+    state.pendingRestore = false;
   }
 
   function applyCredentials(
@@ -169,11 +228,13 @@ export function createAuthSession(
     accessToken = credentials.accessToken;
     if ("refreshToken" in credentials && credentials.refreshToken) {
       storage.write(credentials.refreshToken);
+      syncStorageStatus();
     }
     state.user = credentials.user;
     state.sessionExpiresAt = credentials.sessionExpiresAt;
     state.phase = "authenticated";
     state.errorMessage = null;
+    state.pendingRestore = false;
   }
 
   function applyProfile(profile: ProfileResponse) {
@@ -463,14 +524,51 @@ export function createAuthSession(
       state.phase = "anonymous";
       return;
     }
+    syncStorageStatus();
+    // 明确无网（networkType === "none"）时不发请求：保留本地刷新凭据待恢复，
+    // 否则一次差的冷启动会直接清掉仍有效的凭据。联网或回到前台后由
+    // resumePendingRestore() 补恢复一次。
+    if (clearlyOffline()) {
+      state.phase = "anonymous";
+      state.pendingRestore = true;
+      return;
+    }
     state.phase = "authenticating";
     state.errorMessage = null;
+    state.pendingRestore = false;
     try {
       await refresh();
       // refresh 成功会把会话置为 authenticated；失败则已清理凭据。
       if (currentAccessToken() !== null) await loadProfile(state.generation);
     } catch {
       // refresh 已清理本地凭据并给出说明；冷启动不额外弹错。
+      if (state.phase === "authenticating") state.phase = "anonymous";
+    }
+  }
+
+  /**
+   * 补做被离线跳过的冷启动恢复。
+   *
+   * 只在“明确离线跳过过一次且仍未登录”时生效，因此联网抖动与切前台不会重复刷新；
+   * 请求已发出后的超时／结果不明仍由 refresh() 内部清理凭据，防止重放。
+   */
+  async function resumePendingRestore(): Promise<void> {
+    if (!state.pendingRestore) return;
+    if (state.phase === "authenticated" || state.phase === "authenticating")
+      return;
+    if (clearlyOffline()) return;
+    // 先消费标记：即使恢复失败也不在下次联网时反复重试同一旧凭据。
+    state.pendingRestore = false;
+    if (!storage.read()) {
+      state.phase = "anonymous";
+      return;
+    }
+    state.phase = "authenticating";
+    state.errorMessage = null;
+    try {
+      await refresh();
+      if (currentAccessToken() !== null) await loadProfile(state.generation);
+    } catch {
       if (state.phase === "authenticating") state.phase = "anonymous";
     }
   }
@@ -598,11 +696,13 @@ export function createAuthSession(
     refresh,
     applySchoolLogin,
     restore,
+    resumePendingRestore,
     logout,
     retryRemoteLogout,
     updateNickname,
     expireIfNeeded,
     hasStoredSession: () => (isH5 ? false : storage.read() !== null),
+    storageStatus: syncStorageStatus,
     isAuthenticated: () => state.phase === "authenticated",
     dispose: () => tabSync?.dispose(),
   };
