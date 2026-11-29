@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { extname } from "node:path";
 import { nextTick } from "vue";
@@ -49,6 +49,11 @@ const { useSessionStore } = await import("../src/stores/session.ts");
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
+const overviewSource = readFileSync(
+  new URL("../src/components/ProfileOverview.vue", import.meta.url),
+  "utf8",
+);
+
 function installPlatform(uniPlatform = "web") {
   globalThis.__profileRequests = [];
   globalThis.uni = {
@@ -65,6 +70,36 @@ function installPlatform(uniPlatform = "web") {
   return () => globalThis.__profileRequests;
 }
 
+/** 收集渲染树中带指定 class 的节点，用于断言入口顺序。 */
+function collectByClass(root, className) {
+  const found = [];
+  (function walk(node) {
+    const value = node.props?.class;
+    if (
+      typeof value === "string" &&
+      value.split(/\s+/).includes(className) &&
+      node.props.role === "button"
+    )
+      found.push(node);
+    for (const child of node.children ?? []) walk(child);
+  })(root);
+  return found;
+}
+
+function collectByRole(root, role) {
+  const found = [];
+  (function walk(node) {
+    if (node.props?.role === role) found.push(node);
+    for (const child of node.children ?? []) walk(child);
+  })(root);
+  return found;
+}
+
+function keydown(node, key) {
+  assert.ok(node.props.onKeydown, "入口应绑定键盘事件");
+  node.props.onKeydown({ key, preventDefault() {} });
+}
+
 async function mountOverview(platform = "H5") {
   const app = await mount(
     "../src/components/ProfileOverview.vue",
@@ -72,28 +107,14 @@ async function mountOverview(platform = "H5") {
     platform,
   );
   const text = () => textOf(app.container);
-  const trigger = () =>
-    app.find(
-      (node) =>
-        node.props.role === "button" && node.props["aria-haspopup"] === "menu",
-    );
-  const openMenu = async () => {
-    const node = trigger();
-    assert.ok(node, "账号入口应存在");
-    node.props.onClick();
-    await nextTick();
+  const rows = () => collectByClass(app.container, "profile-link");
+  const row = (label) => {
+    const node = rows().find((item) => textOf(item).includes(label));
+    assert.ok(node, `找不到入口行：${label}`);
+    return node;
   };
-  const menuItem = (label) =>
-    app.find(
-      (n) =>
-        n.props.role === "menuitem" &&
-        n.props.onClick &&
-        textOf(n).includes(label),
-    );
-  const clickItem = async (label) => {
-    const node = menuItem(label);
-    assert.ok(node, `找不到下拉条目：${label}`);
-    node.props.onClick();
+  const clickRow = async (label) => {
+    row(label).props.onClick();
     await nextTick();
   };
   const clickButton = async (label) => {
@@ -114,51 +135,229 @@ async function mountOverview(platform = "H5") {
     else node.props.onInput({ detail: { value } });
     await nextTick();
   };
-  return {
-    app,
-    text,
-    trigger,
-    openMenu,
-    menuItem,
-    clickItem,
-    clickButton,
-    input,
-  };
+  return { app, text, rows, row, clickRow, clickButton, input };
 }
 
+function cleanup(view) {
+  view.app.unmount();
+  delete globalThis.uni;
+  delete globalThis.getCurrentPages;
+}
+
+const WELCOME = [
+  "A LITTLE SPACE FOR YOU",
+  "你好，欢迎回来",
+  "发现比赛，遇见志同道合的伙伴",
+];
+
 for (const platform of ["APP-PLUS", "H5"]) {
-  test(`${platform} 游客态区分游客与学校账号，无微信登录与联系方式授权`, async () => {
+  test(`${platform} 游客态三行欢迎文案按序显示，且没有头像下拉菜单`, async () => {
     installPlatform(platform === "H5" ? "web" : "app");
     setActivePinia(createPinia());
     const view = await mountOverview(platform);
     try {
-      assert.equal(view.trigger().props["aria-expanded"], false);
-      assert.match(view.text(), /游客浏览/);
-      await view.openMenu();
-      assert.equal(view.trigger().props["aria-expanded"], true);
-      for (const label of ["使用学校账号登录", "编辑示例资料", "关于我们"])
-        assert.ok(view.menuItem(label), label);
-      for (const gone of ["微信登录", "退出登录", "重置示例", "联系方式授权"]) {
-        assert.equal(view.menuItem(gone), undefined, gone);
-        assert.doesNotMatch(view.text(), new RegExp(gone));
+      const content = view.text();
+      const positions = WELCOME.map((line) => content.indexOf(line));
+      positions.forEach((position, index) =>
+        assert.ok(position >= 0, `缺少欢迎文案：${WELCOME[index]}`),
+      );
+      assert.deepEqual(
+        [...positions].sort((a, b) => a - b),
+        positions,
+        "欢迎文案应保持给定顺序",
+      );
+
+      // 头像下拉触发器与菜单结构整体移除。
+      assert.equal(
+        view.app.find((n) => n.props["aria-haspopup"] !== undefined),
+        undefined,
+      );
+      assert.deepEqual(collectByRole(view.app.container, "menu"), []);
+      assert.deepEqual(collectByRole(view.app.container, "menuitem"), []);
+
+      assert.match(content, /游客浏览/);
+      for (const gone of ["微信登录", "重置示例", "联系方式授权"]) {
+        assert.doesNotMatch(content, new RegExp(gone), gone);
       }
       assert.equal(
         view.app.find((n) => n.type === "switch"),
         undefined,
       );
-      assert.equal(
-        view.app.find((n) => n.props.role === "dialog"),
-        undefined,
-      );
     } finally {
-      view.app.unmount();
-      delete globalThis.uni;
-      delete globalThis.getCurrentPages;
+      cleanup(view);
     }
   });
 }
 
-test("使用学校账号登录入口跳到登录页，导航失败给出提示且可重试", async () => {
+test("游客资料卡保留登录与编辑示例资料操作，并就近提示示例资料仅保留本次会话", async () => {
+  installPlatform("app");
+  setActivePinia(createPinia());
+  const session = useSessionStore();
+  const view = await mountOverview("APP-PLUS");
+  try {
+    const content = view.text();
+    assert.match(content, /使用学校账号登录/);
+    assert.match(content, /编辑示例资料/);
+    assert.match(content, /示例资料仅保留在本次会话/);
+    // 提示紧邻操作按钮：位于按钮之后、入口列表之前。
+    assert.ok(
+      content.indexOf("编辑示例资料") <
+        content.indexOf("示例资料仅保留在本次会话"),
+    );
+    assert.ok(
+      content.indexOf("示例资料仅保留在本次会话") <
+        content.indexOf("我的收藏"),
+    );
+
+    // 资料卡内不再有独立收藏统计区。
+    assert.equal(collectByClass(view.app.container, "profile-stat").length, 0);
+    assert.doesNotMatch(content, /收藏比赛/);
+
+    // 保存示例资料仍只影响当前会话，昵称保持只读。
+    await view.clickButton("编辑示例资料");
+    const nickname = view.app.find((n) => n.props.id === "profile-nickname");
+    assert.equal(nickname.props.disabled, true);
+    assert.equal(nickname.props.value, session.profile.nickname);
+    await view.input("profile-skills", " 编程,设计、编程 ");
+    await view.clickButton("保存资料");
+    assert.equal(session.profile.skills, "编程、设计");
+    assert.match(textOf(view.app.container), /仅保留在当前会话内/);
+    assert.match(textOf(view.app.container), /刷新恢复初始示例/);
+  } finally {
+    cleanup(view);
+  }
+});
+
+test("入口列表依次为我的收藏、站内通知、关于我们，每行整行可点击且键盘可激活", async () => {
+  installPlatform("web");
+  setActivePinia(createPinia());
+  const navigations = [];
+  globalThis.uni = {
+    ...globalThis.uni,
+    navigateTo: (options) => {
+      navigations.push(options.url);
+      options.success?.({});
+    },
+  };
+  const view = await mountOverview("H5");
+  try {
+    const labels = view.rows().map(textOf);
+    assert.equal(labels.length, 3);
+    assert.deepEqual(
+      labels.map((text) =>
+        ["我的收藏", "站内通知", "关于我们"].find((label) =>
+          text.includes(label),
+        ),
+      ),
+      ["我的收藏", "站内通知", "关于我们"],
+    );
+    for (const node of view.rows()) {
+      assert.equal(node.props.role, "button");
+      assert.equal(node.props.tabindex, "0");
+    }
+
+    // 鼠标点击与 Enter / Space 都能触发整行跳转。
+    await view.clickRow("我的收藏");
+    assert.equal(navigations.at(-1), "/pages/my/favorites");
+
+    keydown(view.row("站内通知"), "Enter");
+    await nextTick();
+    assert.equal(navigations.at(-1), "/pages/notifications/index");
+
+    keydown(view.row("关于我们"), " ");
+    await nextTick();
+    assert.equal(navigations.at(-1), "/pages/about/index");
+
+    assert.doesNotMatch(view.text(), /暂时无法打开/);
+  } finally {
+    cleanup(view);
+  }
+});
+
+test("我的收藏显示会话数量并在增减后同步，空收藏显示 0 项", async () => {
+  installPlatform("web");
+  setActivePinia(createPinia());
+  const session = useSessionStore();
+  const view = await mountOverview("H5");
+  try {
+    assert.match(textOf(view.row("我的收藏")), /0 项/);
+
+    session.addFavorite("comp-a");
+    await nextTick();
+    assert.match(textOf(view.row("我的收藏")), /1 项/);
+
+    session.addFavorite("comp-b");
+    session.addFavorite("comp-a");
+    await nextTick();
+    assert.match(textOf(view.row("我的收藏")), /2 项/);
+
+    session.removeFavorite("comp-a");
+    await nextTick();
+    assert.match(textOf(view.row("我的收藏")), /1 项/);
+
+    session.removeFavorite("comp-b");
+    await nextTick();
+    assert.match(textOf(view.row("我的收藏")), /0 项/);
+    assert.equal(session.favoriteCount, 0);
+  } finally {
+    cleanup(view);
+  }
+});
+
+test("站内通知行标注暂未开放并仍可进入现有通知说明页", async () => {
+  installPlatform("web");
+  setActivePinia(createPinia());
+  const navigations = [];
+  globalThis.uni = {
+    ...globalThis.uni,
+    navigateTo: (options) => {
+      navigations.push(options.url);
+      options.success?.({});
+    },
+  };
+  const view = await mountOverview("H5");
+  try {
+    const notification = textOf(view.row("站内通知"));
+    assert.match(notification, /暂未开放/);
+    await view.clickRow("站内通知");
+    assert.equal(navigations.at(-1), "/pages/notifications/index");
+  } finally {
+    cleanup(view);
+  }
+});
+
+test("入口导航失败给出对应可重试提示，恢复后可再次打开且提示清除", async () => {
+  installPlatform("web");
+  setActivePinia(createPinia());
+  const navigations = [];
+  let fail = true;
+  globalThis.uni = {
+    ...globalThis.uni,
+    navigateTo: (options) =>
+      fail ? options.fail?.({}) : navigations.push(options.url),
+  };
+  const view = await mountOverview("H5");
+  try {
+    const cases = [
+      ["我的收藏", /暂时无法打开收藏页，请重试/],
+      ["站内通知", /暂时无法打开通知页，请重试/],
+      ["关于我们", /暂时无法打开关于页面，请重试/],
+    ];
+    for (const [label, message] of cases) {
+      await view.clickRow(label);
+      assert.match(view.text(), message, label);
+    }
+
+    fail = false;
+    await view.clickRow("关于我们");
+    assert.deepEqual(navigations, ["/pages/about/index"]);
+    assert.doesNotMatch(view.text(), /暂时无法打开/);
+  } finally {
+    cleanup(view);
+  }
+});
+
+test("使用学校账号登录按钮跳到登录页，导航失败给出提示且可重试", async () => {
   installPlatform("web");
   setActivePinia(createPinia());
   const navigations = [];
@@ -170,18 +369,14 @@ test("使用学校账号登录入口跳到登录页，导航失败给出提示�
   };
   const view = await mountOverview("H5");
   try {
-    await view.openMenu();
-    await view.clickItem("使用学校账号登录");
-    assert.match(textOf(view.app.container), /暂时无法打开登录页/);
+    await view.clickButton("使用学校账号登录");
+    assert.match(view.text(), /暂时无法打开登录页/);
     fail = false;
-    await view.openMenu();
-    await view.clickItem("使用学校账号登录");
+    await view.clickButton("使用学校账号登录");
     assert.deepEqual(navigations, ["/pages/auth/login"]);
-    assert.doesNotMatch(textOf(view.app.container), /暂时无法打开登录页/);
+    assert.doesNotMatch(view.text(), /暂时无法打开登录页/);
   } finally {
-    view.app.unmount();
-    delete globalThis.uni;
-    delete globalThis.getCurrentPages;
+    cleanup(view);
   }
 });
 
@@ -221,10 +416,19 @@ test("H5 登录态展示服务端账号与昵称，支持 PATCH 改昵称与退�
 
   const view = await mountOverview("H5");
   try {
-    assert.match(view.text(), /禾伙搭用户/);
-    assert.match(view.text(), /校园身份已验证/);
-    assert.match(view.text(), /校园账号 ••••56/);
+    const content = view.text();
+    for (const line of WELCOME) assert.match(content, new RegExp(line));
+    assert.match(content, /禾伙搭用户/);
+    assert.match(content, /校园身份已验证/);
+    assert.match(content, /校园账号 ••••56/);
+    // 登录态同样没有头像下拉菜单，账号操作都在资料卡内。
+    assert.equal(
+      view.app.find((n) => n.props["aria-haspopup"] !== undefined),
+      undefined,
+    );
+    assert.deepEqual(collectByRole(view.app.container, "menuitem"), []);
     assert.equal(session.favoriteCount, 1);
+    assert.match(textOf(view.row("我的收藏")), /1 项/);
 
     // 打开修改昵称弹窗并保存
     await view.clickButton("修改昵称");
@@ -272,6 +476,7 @@ test("H5 登录态展示服务端账号与昵称，支持 PATCH 改昵称与退�
     assert.equal(auth.logoutRemoteUnconfirmed, true);
     assert.equal(session.favoriteCount, 1, "退出不得清空游客临时收藏");
     assert.match(view.text(), /远端会话未能确认撤销/);
+    assert.match(textOf(view.row("我的收藏")), /1 项/);
 
     await view.clickButton("重试撤销远端会话");
     await tick();
@@ -281,54 +486,36 @@ test("H5 登录态展示服务端账号与昵称，支持 PATCH 改昵称与退�
     assert.equal(auth.logoutRemoteUnconfirmed, false);
     assert.equal(session.favoriteCount, 1);
   } finally {
-    view.app.unmount();
-    delete globalThis.uni;
-    delete globalThis.getCurrentPages;
+    cleanup(view);
   }
 });
 
-test("示例资料保存只影响当前会话，昵称保持只读且不写账号", async () => {
-  installPlatform("app");
-  setActivePinia(createPinia());
-  const session = useSessionStore();
-  const view = await mountOverview("APP-PLUS");
-  try {
-    assert.doesNotMatch(textOf(view.app.container), /待接入|微信用户/);
-    assert.match(textOf(view.app.container), /收藏比赛/);
-    await view.openMenu();
-    await view.clickItem("编辑示例资料");
-    const nickname = view.app.find((n) => n.props.id === "profile-nickname");
-    assert.equal(nickname.props.disabled, true);
-    assert.equal(nickname.props.value, session.profile.nickname);
-    await view.input("profile-skills", " 编程,设计、编程 ");
-    await view.clickButton("保存资料");
-    assert.equal(session.profile.skills, "编程、设计");
-    assert.match(textOf(view.app.container), /仅保留在当前会话内/);
-    assert.match(textOf(view.app.container), /刷新恢复初始示例/);
-  } finally {
-    view.app.unmount();
-    delete globalThis.uni;
-    delete globalThis.getCurrentPages;
-  }
-});
-
-test("个人中心快捷入口只剩收藏与通知，不再通往暂缓的队伍与申请", async () => {
-  installPlatform("web");
-  setActivePinia(createPinia());
-  const view = await mountOverview("H5");
-  try {
-    const labels = view.app.container.children
-      .flatMap((node) => node.children ?? [])
-      .map(textOf)
-      .join("\n");
-    assert.match(labels, /我的收藏/);
-    assert.match(labels, /站内通知/);
-    assert.doesNotMatch(labels, /我的队伍|申请与邀请/);
-  } finally {
-    view.app.unmount();
-    delete globalThis.uni;
-    delete globalThis.getCurrentPages;
-  }
+test("入口列表样式保留 44px 触控高度、行间细线与主题焦点轮廓", () => {
+  const style = overviewSource.slice(overviewSource.indexOf("<style"));
+  const link = style.slice(style.indexOf(".profile-link {"));
+  assert.match(link, /min-height: 44px;/, "整行触控高度至少 44px");
+  assert.match(
+    style,
+    /\.profile-link \+ \.profile-link \{\s*border-top: 1px solid var\(--hhr-color-line\);/,
+    "行间用主题细线分隔",
+  );
+  assert.match(
+    style,
+    /\.profile-link:focus-visible,\s*\.profile-link:focus-within \{\s*outline: 3px solid var\(--hhr-color-focus\);/,
+    "行入口需有主题焦点轮廓",
+  );
+  assert.match(
+    style,
+    /border-radius: var\(--hhr-radius-panel\);/,
+    "列表卡沿用主题圆角",
+  );
+  assert.match(
+    style,
+    /background: var\(--hhr-color-surface\);/,
+    "列表卡沿用主题白底",
+  );
+  assert.doesNotMatch(style, /profile-stats|profile-shortcut/, "旧统计区与宫格已移除");
+  assert.doesNotMatch(overviewSource, /ProfileMenu/, "不再引用头像下拉组件");
 });
 
 test("H5 会话 401 失效退回游客时保留临时收藏且不强制跳转", async () => {

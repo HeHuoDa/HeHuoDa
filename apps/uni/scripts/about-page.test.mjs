@@ -143,19 +143,15 @@ for (const platform of ["H5", "APP-PLUS"]) {
       platform,
     );
     const activate = async () => {
-      const trigger = app.find(
+      // 头像下拉已移除，「关于我们」是资料卡下方列表卡的整行入口。
+      const entry = app.find(
         (node) =>
           node.props.role === "button" &&
-          node.props["aria-haspopup"] === "menu",
+          node.props.onClick &&
+          textOf(node).includes("关于我们"),
       );
-      assert.ok(trigger, "账号入口应可操作");
-      trigger.props.onClick();
-      await nextTick();
-      const item = app.find(
-        (node) => node.props.onClick && textOf(node).includes("关于我们"),
-      );
-      assert.ok(item, "关于入口应可操作");
-      item.props.onClick();
+      assert.ok(entry, "关于入口应可操作");
+      entry.props.onClick();
       await nextTick();
     };
     try {
