@@ -205,8 +205,7 @@ test("游客资料卡保留登录与编辑示例资料操作，并就近提示�
         content.indexOf("示例资料仅保留在本次会话"),
     );
     assert.ok(
-      content.indexOf("示例资料仅保留在本次会话") <
-        content.indexOf("我的收藏"),
+      content.indexOf("示例资料仅保留在本次会话") < content.indexOf("我的收藏"),
     );
 
     // 资料卡内不再有独立收藏统计区。
@@ -514,7 +513,11 @@ test("入口列表样式保留 44px 触控高度、行间细线与主题焦点�
     /background: var\(--hhr-color-surface\);/,
     "列表卡沿用主题白底",
   );
-  assert.doesNotMatch(style, /profile-stats|profile-shortcut/, "旧统计区与宫格已移除");
+  assert.doesNotMatch(
+    style,
+    /profile-stats|profile-shortcut/,
+    "旧统计区与宫格已移除",
+  );
   assert.doesNotMatch(overviewSource, /ProfileMenu/, "不再引用头像下拉组件");
 });
 

@@ -113,8 +113,7 @@ const links = [
     label: "站内通知",
     icon: "bell" as const,
     value: () => "暂未开放",
-    action: () =>
-      openEntry("notifications", "暂时无法打开通知页，请重试。"),
+    action: () => openEntry("notifications", "暂时无法打开通知页，请重试。"),
   },
   {
     key: "about",
