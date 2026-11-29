@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from "vue";
-import { onLoad } from "@dcloudio/uni-app";
+import { onBackPress, onLoad } from "@dcloudio/uni-app";
 import ProfileOverview from "../../components/ProfileOverview.vue";
 import FormButton from "../../components/FormButton.vue";
 import { openPage } from "../../navigation/navigate";
@@ -10,6 +10,12 @@ import {
 } from "../../navigation/params";
 import { pageRouteQuery } from "../../navigation/h5-address";
 import { useNavigationStore } from "../../stores/navigation";
+import { useAndroidBack } from "../../navigation/use-android-back";
+import { useSafeAreaStyle } from "../../styles/safe-area";
+
+// Android 硬件返回键：弹窗 → 原生栈 → 主 Tab。
+const safeAreaStyle = useSafeAreaStyle();
+useAndroidBack(onBackPress);
 
 /**
  * 个人中心。
@@ -57,7 +63,7 @@ watch(
 </script>
 
 <template>
-  <view class="hhr-page hhr-page--tab">
+  <view class="hhr-page hhr-page--tab" :style="safeAreaStyle">
     <view class="hhr-page__inner">
       <view v-if="pending" class="hhr-notice mb-4" role="status">
         <text class="block"

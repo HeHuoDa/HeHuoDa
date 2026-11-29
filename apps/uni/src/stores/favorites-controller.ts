@@ -4,6 +4,10 @@ import {
   requestErrorMessage,
   type PendingRequest,
 } from "../api/http.ts";
+import {
+  isNetworkFailure,
+  type RecoveryGate,
+} from "../lifecycle/error-recovery.ts";
 import type { FavoriteRecord } from "./session.ts";
 
 export interface FavoriteRow extends FavoriteRecord {
@@ -17,11 +21,17 @@ export interface FavoritesState {
 }
 export const initialFavoritesState = (): FavoritesState => ({ rows: [] });
 
-/** 只读取收藏集合：详情失败、取消与迟到响应均不能写回收藏记录。 */
+/**
+ * 只读取收藏集合：详情失败、取消与迟到响应均不能写回收藏记录。
+ *
+ * `recovery` 仅对网络失败标记待恢复；联网或回前台时由页面重拉一次错误行，
+ * 404（已隐藏/删除）与服务错误不自动重试，保留单项「重试」入口。
+ */
 export function createFavoritesController(
   state: FavoritesState,
   records: () => readonly FavoriteRecord[],
   api: { detail(id: string): PendingRequest<CompetitionDetail> },
+  recovery?: RecoveryGate,
 ) {
   let visible = false;
   const pending = new Map<string, { row: FavoriteRow; cancel(): void }>();
@@ -57,6 +67,7 @@ export function createFavoritesController(
             );
           row.detail = data;
           row.status = "ready";
+          recovery?.markRecovered();
         } catch (error) {
           if (!current()) return;
           row.status =
@@ -69,6 +80,7 @@ export function createFavoritesController(
           );
           row.requestId =
             error instanceof RequestError ? error.requestId : null;
+          if (isNetworkFailure(error)) recovery?.markFailed();
         } finally {
           if (pending.get(row.id) === task) {
             pending.delete(row.id);

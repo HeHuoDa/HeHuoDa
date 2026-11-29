@@ -1,9 +1,16 @@
 <script setup lang="ts">
+import { onBackPress } from "@dcloudio/uni-app";
 import { openTab } from "../../navigation/navigate";
+import { useAndroidBack } from "../../navigation/use-android-back";
+import { useSafeAreaStyle } from "../../styles/safe-area";
+
+// Android 硬件返回键：弹窗 → 原生栈 → 主 Tab。
+const safeAreaStyle = useSafeAreaStyle();
+useAndroidBack(onBackPress);
 </script>
 
 <template>
-  <view class="hhr-page">
+  <view class="hhr-page" :style="safeAreaStyle">
     <view class="hhr-page__inner">
       <view class="hhr-panel">
         <text class="hhr-eyebrow">404</text>

@@ -352,7 +352,8 @@ function refreshImage() {
   width: 100%;
   max-width: 640px;
   margin: 0 auto;
-  padding: 20px 16px calc(28px + env(safe-area-inset-bottom));
+  padding: 20px 16px
+    calc(28px + var(--hhr-safe-bottom, env(safe-area-inset-bottom, 0px)));
   color: var(--hhr-color-ink);
   font-size: 14px;
   line-height: 1.7;

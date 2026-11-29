@@ -15,11 +15,12 @@ import { useSessionStore } from "../src/stores/session.ts";
  * 执行真实页面 setup，仅替换平台生命周期与不渲染的子组件。
  */
 const lifecycleUrl = `data:text/javascript,${encodeURIComponent(`
-  export const hooks = { load: [], show: [], hide: [], unload: [] };
+  export const hooks = { load: [], show: [], hide: [], unload: [], back: [] };
   export const onLoad = callback => hooks.load.push(callback);
   export const onShow = callback => hooks.show.push(callback);
   export const onHide = callback => hooks.hide.push(callback);
   export const onUnload = callback => hooks.unload.push(callback);
+  export const onBackPress = callback => hooks.back.push(callback);
 `)}`;
 const { hooks } = await import(lifecycleUrl);
 const loader = registerHooks({

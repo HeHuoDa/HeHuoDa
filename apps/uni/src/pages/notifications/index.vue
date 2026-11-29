@@ -1,7 +1,14 @@
 <script setup lang="ts">
+import { onBackPress } from "@dcloudio/uni-app";
 import FormButton from "../../components/FormButton.vue";
 import { openTab } from "../../navigation/navigate";
 import { ref } from "vue";
+import { useAndroidBack } from "../../navigation/use-android-back";
+import { useSafeAreaStyle } from "../../styles/safe-area";
+
+// Android 硬件返回键：弹窗 → 原生栈 → 主 Tab。
+const safeAreaStyle = useSafeAreaStyle();
+useAndroidBack(onBackPress);
 
 /**
  * 站内通知依赖真实的组队进展与平台投递，两者都随组队一并暂缓（ADR 0011 方案 B）。
@@ -28,7 +35,7 @@ const deferred = [
 </script>
 
 <template>
-  <view class="hhr-page notifications-unavailable">
+  <view class="hhr-page notifications-unavailable" :style="safeAreaStyle">
     <view class="notifications-unavailable__inner">
       <view class="hhr-panel notice-panel">
         <text class="hhr-badge hhr-badge--warning">暂缓开放</text>
@@ -62,7 +69,8 @@ const deferred = [
 <style scoped>
 /* 固定 px 与其它页面的对照迁移例外一致，避免 H5 根字号缩放改变留白。 */
 .notifications-unavailable {
-  padding: 24px 20px calc(24px + env(safe-area-inset-bottom, 0px));
+  padding: 24px 20px
+    calc(24px + var(--hhr-safe-bottom, env(safe-area-inset-bottom, 0px)));
   font-size: 14px;
   line-height: 1.65;
 }

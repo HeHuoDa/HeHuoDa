@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { pageRouteQuery } from "../../navigation/h5-address";
 import { computed, onScopeDispose, reactive, ref } from "vue";
-import { onLoad } from "@dcloudio/uni-app";
+import { onBackPress, onLoad } from "@dcloudio/uni-app";
 import { usePageLifecycle } from "../../lifecycle/use-page-lifecycle";
+import { useNetworkRecovery } from "../../lifecycle/use-network-recovery";
+import { failureHint } from "../../lifecycle/failure-hint";
+import { useNetworkStore } from "../../stores/network";
 import { useSessionStore } from "../../stores/session";
 import {
   collegeNames,
@@ -30,9 +33,28 @@ import { copyRouteQuery } from "../../navigation/params";
 import { useH5Query } from "../../navigation/use-h5-query";
 import { currentH5Query } from "../../navigation/h5-address";
 import { useNavigationStore } from "../../stores/navigation";
+import { useAndroidBack } from "../../navigation/use-android-back";
+import { useSafeAreaStyle } from "../../styles/safe-area";
+
+// Android 硬件返回键：弹窗 → 原生栈 → 主 Tab。
+const safeAreaStyle = useSafeAreaStyle();
+useAndroidBack(onBackPress);
 
 const state = reactive(initialDiscoveryState());
-const controller = createDiscoveryController(state, competitionApi);
+// 联网恢复或回前台时只对网络错误态重拉一次，已就绪的列表不重刷。
+const recovery = useNetworkRecovery();
+const controller = createDiscoveryController(
+  state,
+  competitionApi,
+  recovery.gate,
+);
+// 「明确离线」与「请求失败/超时」必须给不同反馈：前者重试无用，
+// 后者才需要请求编号与手动重试。
+const network = useNetworkStore();
+const failure = computed(() =>
+  failureHint({ offline: network.offline, error: state.error }),
+);
+recovery.bind(() => controller.load());
 const search = ref("");
 const navigation = useNavigationStore();
 const options = [
@@ -105,7 +127,7 @@ useH5Query(
 </script>
 
 <template>
-  <view class="hhr-page hhr-page--tab discovery-page">
+  <view class="hhr-page hhr-page--tab discovery-page" :style="safeAreaStyle">
     <view class="discovery-inner">
       <view class="discovery-header">
         <text class="hhr-eyebrow">校园里的每一种可能</text>
@@ -192,11 +214,17 @@ useH5Query(
             class="hhr-panel discovery-feedback"
             role="alert"
           >
-            <text>{{ state.error }}</text>
-            <text v-if="state.requestId" class="discovery-request-id"
+            <text class="discovery-error-title">{{ failure.title }}</text>
+            <text>{{ failure.message }}</text>
+            <text
+              v-if="failure.showRequestId && state.requestId"
+              class="discovery-request-id"
               >请求编号：{{ state.requestId }}</text
             >
-            <FormButton class="discovery-retry" @click="controller.load()"
+            <FormButton
+              v-if="failure.retryable"
+              class="discovery-retry"
+              @click="controller.load()"
               >重试加载</FormButton
             >
           </view>
@@ -314,7 +342,10 @@ useH5Query(
 /* px 对齐旧 Web 字号及间距，避免 uni H5 根字号缩放改变视觉基线。 */
 .discovery-page {
   padding: 24px 20px
-    calc(24px + var(--window-bottom, 0px) + env(safe-area-inset-bottom, 0px));
+    calc(
+      24px + var(--window-bottom, 0px) +
+        var(--hhr-safe-bottom, env(safe-area-inset-bottom, 0px))
+    );
 }
 .discovery-inner {
   max-width: 1020px;

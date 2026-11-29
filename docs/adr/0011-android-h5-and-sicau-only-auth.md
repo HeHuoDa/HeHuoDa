@@ -37,8 +37,8 @@ https://<正式域名>/api/v1/   → apps/api NestJS / Fastify API（生产不�
 
 - **协议与格式**：仅允许**无凭据（无 `username` / `password`）、无非默认端口（省略端口或标准默认 HTTPS 端口，拒绝显式非标准端口）、采用公开 DNS 域名的 `https://` URL**（**不再限于 `*.sicau.edu.cn`**），由管理员人工核实其确为赛事官方来源。
 - **仍拒绝的输入**：拒绝 `http://`、userinfo、IP 字面量（IPv4/IPv6/数字 IP）、`localhost` 或单标签内网名、保留地址、显式非默认端口、空白/控制字符、反斜杠及破损转义。
-- **严格边界**：该规则**仅适用于管理端手工维护渠道与用户端安全打开（H5 新标签页安全打开、Android 调用系统浏览器）**；**严禁**放宽 `packages/sicau-connectors/src/notices` 与官方通知自动采集入库白名单（自动采集与附件下载仍严格限制在仓库已注册且经核验的 `https://*.sicau.edu.cn` 栏目及路径）。
-- **现行代码差异注记（待 #38/#214/#219 落地对齐）**：本 ADR 确立时（`e88901c`），`apps/api/src/competitions/import.ts` 仍校验 `sicau.edu.cn` 域名，`apps/admin/src/console/review.ts`（`safeSourceUrl`）与 `apps/uni/src/source/policy.ts`（`parseSourceUrl`）对历史采集/展示入口仍包含 `http:` 或端口放行分支；后续比赛管理与用户端外链任务须按本节契约收口手工比赛外链校验。
+- **严格边界**：该规则**仅适用于管理端手工维护渠道与用户端安全打开（H5 新标签页安全打开；Android 由应用内置受控 `<web-view>` 打开，并提供原生导航栏「在系统浏览器中打开（`plus.runtime.openURL`）/ 复制链接」逃生出口及加载失败回退复制，子跳转拦截非 `https://` 协议）**；**严禁**放宽 `packages/sicau-connectors/src/notices` 与官方通知自动采集入库白名单（自动采集与附件下载仍严格限制在仓库已注册且经核验的 `https://*.sicau.edu.cn` 栏目及路径）。
+- **现行代码差异注记（待 #38/#214/#219/#220 落地对齐）**：本 ADR 确立时（`e88901c`），`apps/api/src/competitions/import.ts` 仍校验 `sicau.edu.cn` 域名，`apps/admin/src/console/review.ts`（`safeSourceUrl`）与 `apps/uni/src/source/policy.ts`（`parseSourceUrl`）对历史采集/展示入口仍包含 `http:` 或端口放行分支；后续比赛管理与用户端外链任务须按本节契约收口手工比赛外链校验（Android `<web-view>` 承载与逃生出口于 #220 修订并落地）。
 
 ### 3. 跨任务冻结契约：川农唯一登录与默认昵称
 

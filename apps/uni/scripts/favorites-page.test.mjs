@@ -10,10 +10,11 @@ import { detail } from "./fixtures/competition-detail.mjs";
 import { useSessionStore } from "../src/stores/session.ts";
 
 const lifecycleUrl = `data:text/javascript,${encodeURIComponent(`
-  export const hooks = { show: [], hide: [], unload: [] };
+  export const hooks = { show: [], hide: [], unload: [], back: [] };
   export const onShow = fn => hooks.show.push(fn);
   export const onHide = fn => hooks.hide.push(fn);
   export const onUnload = fn => hooks.unload.push(fn);
+  export const onBackPress = fn => hooks.back.push(fn);
 `)}`;
 const requests = [];
 const apiUrl = `data:text/javascript,export const competitionApi = { detail: id => globalThis.__favoritePageRequest(id) };`;

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import { onLoad } from "@dcloudio/uni-app";
+import { onBackPress, onLoad } from "@dcloudio/uni-app";
 import AuthBrandLayout from "../../layouts/AuthBrandLayout.vue";
 // #ifdef H5
 import SchoolLoginPanel from "../../components/SchoolLoginPanel.vue";
@@ -10,6 +10,10 @@ import AuthPendingNotice from "../../components/AuthPendingNotice.vue";
 // #endif
 import { pageRouteQuery } from "../../navigation/h5-address";
 import { parseSingleParam } from "../../navigation/params";
+import { useAndroidBack } from "../../navigation/use-android-back";
+
+// Android 硬件返回键：弹窗 → 原生栈 → 主 Tab。
+useAndroidBack(onBackPress);
 
 /**
  * 注册页：不开放单独注册；H5 直接进入学校统一身份认证统一登录流程（首次登录自动建号）。

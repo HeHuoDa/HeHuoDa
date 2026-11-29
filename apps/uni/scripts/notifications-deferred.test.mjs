@@ -14,10 +14,12 @@ import { useSessionStore } from "../src/stores/session.ts";
  */
 const loader = registerHooks({
   resolve(specifier, context, next) {
-    if (
-      specifier === "@dcloudio/uni-app" ||
-      specifier.endsWith("/lifecycle/use-page-lifecycle")
-    )
+    if (specifier === "@dcloudio/uni-app")
+      return {
+        url: `data:text/javascript,${encodeURIComponent("export const usePageLifecycle = () => {};export const onBackPress = () => {};export const onShow = () => {};export const onHide = () => {};export const onUnload = () => {};export const onLoad = () => {};")}`,
+        shortCircuit: true,
+      };
+    if (specifier.endsWith("/lifecycle/use-page-lifecycle"))
       return {
         url: `data:text/javascript,${encodeURIComponent("export const usePageLifecycle = () => {};")}`,
         shortCircuit: true,

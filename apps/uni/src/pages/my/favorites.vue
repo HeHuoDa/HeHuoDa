@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { onScopeDispose, reactive, ref, watch } from "vue";
+import { onBackPress } from "@dcloudio/uni-app";
 import { usePageLifecycle } from "../../lifecycle/use-page-lifecycle";
+import { useNetworkRecovery } from "../../lifecycle/use-network-recovery";
+import { failureHint } from "../../lifecycle/failure-hint";
+import { useNetworkStore } from "../../stores/network";
 import { competitionApi } from "../../api/competitions";
 import AppIcon from "../../components/AppIcon.vue";
 import FormButton from "../../components/FormButton.vue";
@@ -10,15 +14,32 @@ import {
   createFavoritesController,
   initialFavoritesState,
 } from "../../stores/favorites-controller";
+import { useAndroidBack } from "../../navigation/use-android-back";
+import { useSafeAreaStyle } from "../../styles/safe-area";
+
+// Android 硬件返回键：弹窗 → 原生栈 → 主 Tab。
+const safeAreaStyle = useSafeAreaStyle();
+useAndroidBack(onBackPress);
 
 const session = useSessionStore();
 const state = reactive(initialFavoritesState());
+// 只重拉网络失败的行；其它状态（404/服务错误）保留单项重试按钮。
+const recovery = useNetworkRecovery();
 const controller = createFavoritesController(
   state,
   () => session.favorites,
   competitionApi,
+  recovery.gate,
 );
+recovery.bind(() => {
+  for (const row of state.rows) {
+    if (row.status === "error") controller.retry(row.id);
+  }
+});
 const feedback = ref("");
+// 明确断网与请求失败要分开说：离线时重试无用，联网后会自动重拉错误行。
+const network = useNetworkStore();
+const offlineFailure = failureHint({ offline: true, error: "" });
 watch(
   () => session.favorites.map(({ id, order }) => `${id}:${order}`),
   controller.sync,
@@ -44,7 +65,7 @@ onScopeDispose(unregisterReset);
 </script>
 
 <template>
-  <view class="hhr-page">
+  <view class="hhr-page" :style="safeAreaStyle">
     <view class="hhr-page__inner">
       <view class="mb-5">
         <text class="hhr-eyebrow">SAVED FOR LATER</text>
@@ -111,10 +132,16 @@ onScopeDispose(unregisterReset);
             >
           </view>
           <view v-else-if="row.status === 'error'" role="alert">
-            <text class="block text-title-sm">暂时无法加载比赛</text>
-            <text class="block mt-2 text-body text-danger">{{
-              row.error
+            <!-- 明确断网与请求失败分开说：前者重试无用，联网后会自动重拉。 -->
+            <text v-if="network.offline" class="block text-title-sm">{{
+              offlineFailure.title
             }}</text>
+            <text v-else class="block text-title-sm">暂时无法加载比赛</text>
+            <text
+              class="block mt-2 text-body"
+              :class="network.offline ? 'text-muted' : 'text-danger'"
+              >{{ network.offline ? offlineFailure.message : row.error }}</text
+            >
             <text class="block mt-2 text-caption text-muted"
               >收藏仍保留 · 比赛编号：{{ row.id }}</text
             >
@@ -135,7 +162,10 @@ onScopeDispose(unregisterReset);
               >查看详情</FormButton
             >
             <FormButton
-              v-else-if="row.status === 'error' || row.status === 'missing'"
+              v-else-if="
+                row.status === 'missing' ||
+                (row.status === 'error' && !network.offline)
+              "
               class="favorite-action"
               variant="secondary"
               @click="controller.retry(row.id)"

@@ -1,8 +1,15 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import { onBackPress } from "@dcloudio/uni-app";
 import ProjectLogo from "../../components/ProjectLogo.vue";
 import FormButton from "../../components/FormButton.vue";
 import { openProfileSection } from "../../navigation/navigate";
+import { useAndroidBack } from "../../navigation/use-android-back";
+import { useSafeAreaStyle } from "../../styles/safe-area";
+
+// Android 硬件返回键：弹窗 → 原生栈 → 主 Tab。
+const safeAreaStyle = useSafeAreaStyle();
+useAndroidBack(onBackPress);
 
 const feedback = ref("");
 function returnToProfile() {
@@ -35,7 +42,7 @@ const steps = [
 </script>
 
 <template>
-  <view class="hhr-page about-page">
+  <view class="hhr-page about-page" :style="safeAreaStyle">
     <view class="hhr-page__inner">
       <view class="about-brand">
         <view class="about-brand__identity">

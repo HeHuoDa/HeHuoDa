@@ -9,12 +9,13 @@ import { createPinia, setActivePinia } from "pinia";
 import { detail } from "./fixtures/competition-detail.mjs";
 
 const lifecycleUrl = `data:text/javascript,${encodeURIComponent(`
-  export const hooks = { load: [], ready: [], show: [], hide: [], unload: [] };
+  export const hooks = { load: [], ready: [], show: [], hide: [], unload: [], back: [] };
   export const onLoad = fn => hooks.load.push(fn);
   export const onReady = fn => hooks.ready.push(fn);
   export const onShow = fn => hooks.show.push(fn);
   export const onHide = fn => hooks.hide.push(fn);
   export const onUnload = fn => hooks.unload.push(fn);
+  export const onBackPress = fn => hooks.back.push(fn);
 `)}`;
 const { hooks } = await import(lifecycleUrl);
 const apiUrl = new URL("../src/api/competition-client.ts", import.meta.url)
