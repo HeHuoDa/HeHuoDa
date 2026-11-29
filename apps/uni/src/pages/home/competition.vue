@@ -3,6 +3,7 @@ import { pageRouteQuery } from "../../navigation/h5-address";
 import { computed, nextTick, onScopeDispose, reactive, ref } from "vue";
 import { onBackPress, onLoad, onReady } from "@dcloudio/uni-app";
 import { usePageLifecycle } from "../../lifecycle/use-page-lifecycle";
+import { useNetworkRecovery } from "../../lifecycle/use-network-recovery";
 import {
   collegeNames,
   formatTime,
@@ -50,8 +51,13 @@ function toggleFavorite() {
     favoriteFeedback.value = "已收藏，仅在当前会话保留。";
   }
 }
-const controller = createDetailController(state, competitionApi);
+// 网络错误态在联网/回前台时静默重拉一次；404 与服务错误保留手动重试。
+const recovery = useNetworkRecovery();
+const controller = createDetailController(state, competitionApi, recovery.gate);
 const id = ref("");
+recovery.bind(() => {
+  if (id.value) void controller.load(id.value);
+});
 const parameterError = ref("");
 const stageFeedback = ref("");
 const competition = computed(() => state.detail);

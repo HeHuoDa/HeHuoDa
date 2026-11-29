@@ -3,6 +3,7 @@ import { pageRouteQuery } from "../../navigation/h5-address";
 import { computed, onScopeDispose, reactive, ref } from "vue";
 import { onBackPress, onLoad } from "@dcloudio/uni-app";
 import { usePageLifecycle } from "../../lifecycle/use-page-lifecycle";
+import { useNetworkRecovery } from "../../lifecycle/use-network-recovery";
 import { useSessionStore } from "../../stores/session";
 import {
   collegeNames,
@@ -38,7 +39,14 @@ const safeAreaStyle = useSafeAreaStyle();
 useAndroidBack(onBackPress);
 
 const state = reactive(initialDiscoveryState());
-const controller = createDiscoveryController(state, competitionApi);
+// 联网恢复或回前台时只对网络错误态重拉一次，已就绪的列表不重刷。
+const recovery = useNetworkRecovery();
+const controller = createDiscoveryController(
+  state,
+  competitionApi,
+  recovery.gate,
+);
+recovery.bind(() => controller.load());
 const search = ref("");
 const navigation = useNavigationStore();
 const options = [

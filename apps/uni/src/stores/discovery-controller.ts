@@ -7,6 +7,10 @@ import {
 } from "@hehuoda/client-domain/competition-discovery";
 import type { PendingRequest } from "../api/http.ts";
 import { RequestError, requestErrorMessage } from "../api/http.ts";
+import {
+  isNetworkFailure,
+  type RecoveryGate,
+} from "../lifecycle/error-recovery.ts";
 
 export interface DiscoveryState {
   filters: Filters;
@@ -32,10 +36,16 @@ interface DiscoveryApi {
   colleges(): PendingRequest<College[]>;
   list(filters: Filters): PendingRequest<CompetitionList>;
 }
-/** 页面实例拥有状态和目录；隐藏时中断请求，恢复时保留筛选及服务端纠正后的页码。 */
+/**
+ * 页面实例拥有状态和目录；隐藏时中断请求，恢复时保留筛选及服务端纠正后的页码。
+ *
+ * `recovery` 只在网络类失败时标记待恢复，供联网/回前台事件静默重拉一次；
+ * 4xx/5xx 等服务错误不自动重试，仍由页面上的「重试加载」按钮处理。
+ */
 export function createDiscoveryController(
   state: DiscoveryState,
   api: DiscoveryApi,
+  recovery?: RecoveryGate,
 ) {
   let generation = 0;
   let directoryRequest: PendingRequest<College[]> | null = null;
@@ -48,6 +58,8 @@ export function createDiscoveryController(
     listRequest = null;
     if (state.directoryStatus === "loading") state.directoryStatus = "idle";
     if (state.status === "loading") state.status = "idle";
+    // 取消（页面隐藏、切换筛选）不算网络错误态，恢复事件不应重拉。
+    recovery?.markRecovered();
   }
   async function load() {
     cancel();
@@ -82,6 +94,7 @@ export function createDiscoveryController(
       state.filters = { ...state.filters, page: response.page };
       state.response = response;
       state.status = "ready";
+      recovery?.markRecovered();
     } catch (error) {
       if (current !== generation) return;
       if (state.directoryStatus === "loading") state.directoryStatus = "error";
@@ -94,6 +107,8 @@ export function createDiscoveryController(
             ? error.message
             : "加载失败，请稍后重试。";
       state.requestId = error instanceof RequestError ? error.requestId : null;
+      if (isNetworkFailure(error)) recovery?.markFailed();
+      else recovery?.markRecovered();
     } finally {
       if (current === generation) {
         directoryRequest = null;

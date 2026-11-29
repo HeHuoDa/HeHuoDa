@@ -2,6 +2,7 @@
 import { onScopeDispose, reactive, ref, watch } from "vue";
 import { onBackPress } from "@dcloudio/uni-app";
 import { usePageLifecycle } from "../../lifecycle/use-page-lifecycle";
+import { useNetworkRecovery } from "../../lifecycle/use-network-recovery";
 import { competitionApi } from "../../api/competitions";
 import AppIcon from "../../components/AppIcon.vue";
 import FormButton from "../../components/FormButton.vue";
@@ -20,11 +21,19 @@ useAndroidBack(onBackPress);
 
 const session = useSessionStore();
 const state = reactive(initialFavoritesState());
+// 只重拉网络失败的行；其它状态（404/服务错误）保留单项重试按钮。
+const recovery = useNetworkRecovery();
 const controller = createFavoritesController(
   state,
   () => session.favorites,
   competitionApi,
+  recovery.gate,
 );
+recovery.bind(() => {
+  for (const row of state.rows) {
+    if (row.status === "error") controller.retry(row.id);
+  }
+});
 const feedback = ref("");
 watch(
   () => session.favorites.map(({ id, order }) => `${id}:${order}`),
