@@ -5,9 +5,10 @@ import {
   createAndroidBackHandler,
   EXIT_HINT,
   EXIT_WINDOW_MS,
+  HOME_ROUTE,
+  isTitleBarBack,
   resolveBackAction,
   TAB_ROUTES,
-  HOME_ROUTE,
 } from "../src/navigation/android-back.ts";
 import {
   createDialogStack,
@@ -241,4 +242,68 @@ test("所有页面接入页面级 onBackPress，且不切自定义导航栏", ()
     "保留原生导航栏，不切 navigationStyle: custom",
   );
   assert.ok(pagesJson.tabBar?.list?.length === 3, "保留原生 tabBar 三栏");
+});
+
+/**
+ * 缺陷 3：`onBackPress` 的 `from` 必须能区分「顶栏返回箭头」与「物理返回键」。
+ *
+ * 顶栏箭头是用户明确要求退出本页，页面不得拿去做网页后退；
+ * 物理返回键才该先试网页后退。这个判定通过 `before` 钩子的实参透传实现。
+ */
+test("from: navigateBack（顶栏返回箭头）透传到 before 钩子，可据此跳过后退", () => {
+  const seen = [];
+  const handle = createAndroidBackHandler(
+    {
+      route: () => "pages/source/index",
+      stackDepth: () => 1,
+      hasDialog: () => false,
+      closeDialog: () => "empty",
+      navigateBack: () => {},
+      backOrHome: () => seen.push("backOrHome"),
+      switchHomeTab: () => {},
+      notify: () => {},
+      now: () => 0,
+    },
+    (options) => {
+      seen.push(`before:${options?.from ?? "none"}`);
+      // 顶栏箭头：不消费，交回四级优先级 → 栈深 1 走 backOrHome。
+      return false;
+    },
+  );
+
+  assert.equal(handle({ from: "navigateBack" }), true);
+  assert.deepEqual(seen, ["before:navigateBack", "backOrHome"]);
+
+  seen.length = 0;
+  assert.equal(handle({ from: "backbutton" }), true);
+  assert.deepEqual(seen, ["before:backbutton", "backOrHome"]);
+
+  // 无实参（H5 或旧版钩子）也不能崩。
+  seen.length = 0;
+  handle();
+  assert.deepEqual(seen, ["before:none", "backOrHome"]);
+});
+
+test("isTitleBarBack 只认 navigateBack；before 返回 true 时拦截且不走四级", () => {
+  assert.equal(isTitleBarBack({ from: "navigateBack" }), true);
+  assert.equal(isTitleBarBack({ from: "backbutton" }), false);
+  assert.equal(isTitleBarBack(undefined), false);
+
+  const seen = [];
+  const handle = createAndroidBackHandler(
+    {
+      route: () => "pages/source/index",
+      stackDepth: () => 1,
+      hasDialog: () => false,
+      closeDialog: () => "empty",
+      navigateBack: () => {},
+      backOrHome: () => seen.push("backOrHome"),
+      switchHomeTab: () => {},
+      notify: () => {},
+      now: () => 0,
+    },
+    () => true,
+  );
+  assert.equal(handle({ from: "backbutton" }), true);
+  assert.deepEqual(seen, [], "before 消费后不应继续四级判断");
 });

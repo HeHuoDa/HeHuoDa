@@ -3,24 +3,41 @@
  *
  * 只在 `#ifdef APP-PLUS` 分支导入，负责三件原生事：
  * 1. `plus.runtime.openURL` 打开系统浏览器；
- * 2. 取当前页 web-view 的子 Webview 对象，用于 `canBack()` 网页后退；
+ * 2. 取当前页 web-view 的子 Webview 对象，用异步 `canBack()` 查询网页历史；
  * 3. 通过 `overrideUrlLoading` 拦截非 `https://` 子跳转。
  *
- * 这些调用的真实回调签名与 ROM 行为必须在真机上验证（见 ADR 0012 与 #226），
- * 因此这里只做最小封装，判定逻辑全部在 `source/webview-guard.ts` 的纯函数里。
+ * 两个容易写错的原生契约（见 `@dcloudio/types/html5plus/plus.d.ts`）：
+ * - `canBack(queryCallback)` 是**异步回调**接口，同步读返回值恒为 `false`，
+ *   因此必须把结果交给回调；
+ * - `overrideUrlLoading` **不看回调返回值**，是否放行完全由 `mode` + `match`
+ *   决定。要“只放行 https”，必须用 `mode: "allow"` + `match: "^https://"`，
+ *   让不匹配的跳转被原生层拦下并触发回调；`mode: "reject", match: ".*"` 会
+ *   把所有跳转（含合法 https 子页）全部拦死。
+ *
+ * 真实回调签名与各 ROM 行为仍必须在真机上验证（ADR 0012、#226）。
  */
 
 export interface AndroidWebViewPorts {
   openUrl(url: string): Promise<boolean>;
-  /** 子 WebView 是否可以网页后退。 */
-  canGoBack(): boolean;
+  /**
+   * 异步查询子 WebView 是否能网页后退。
+   * 回调收到 `true` 才能后退，否则应关闭页面。
+   */
+  canGoBack(callback: (canBack: boolean) => void): void;
   goBack(): void;
   /**
-   * 注册子跳转拦截；返回取消函数。
-   * `allow` 决定是否放行，返回 false 表示阻止该次跳转。
+   * 注册子跳转拦截：只有匹配 `^https://` 的地址继续加载，
+   * 其余（`http:`、`file:`、`content:`、`intent:`、`javascript:` 等）
+   * 由原生层拦下并回调 `blocked`。
+   *
+   * 返回取消函数以恢复“不拦截”的默认行为；子 Webview 尚未创建时
+   * 返回 `null`，调用方据此决定稍后重试。
    */
-  intercept(allow: (target: string) => boolean): () => void;
+  intercept(blocked: (target: string) => void): (() => void) | null;
 }
+
+/** 只放行 https 的拦截规则：不匹配即被原生层拦下并触发回调。 */
+export const ALLOW_HTTPS_PATTERN = "^https://";
 
 /** 当前页面里的子 Webview（内置 `<web-view>` 渲染在独立原生窗口）。 */
 function childWebview(): PlusWebviewWebviewObject | null {
@@ -35,6 +52,56 @@ function childWebview(): PlusWebviewWebviewObject | null {
   }
 }
 
+/** 从 `overrideUrlLoading` 的回调实参里取出被拦截的地址。 */
+function blockedUrlOf(result: unknown): string | null {
+  if (typeof result === "string") return result;
+  const url = (result as { url?: unknown } | null)?.url;
+  return typeof url === "string" ? url : null;
+}
+
+/**
+ * 子 Webview 创建晚于 `<web-view>` 挂载：按固定轮次重试注册拦截。
+ *
+ * 放在端口层而不是页面里，是因为这纯属平台时序细节（`children()` 首帧为空），
+ * 页面只关心“拦截是否已绑定”。返回的取消函数在最终放弃后仍可安全调用。
+ */
+export function interceptWithRetry(
+  ports: AndroidWebViewPorts,
+  blocked: (target: string) => void,
+  options: { attempts?: number; intervalMs?: number } = {},
+): () => void {
+  const attempts = options.attempts ?? 8;
+  const intervalMs = options.intervalMs ?? 120;
+  let detach: (() => void) | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let cancelled = false;
+
+  function attempt(remaining: number) {
+    if (cancelled || detach) return;
+    const registered = ports.intercept(blocked);
+    if (registered) {
+      detach = registered;
+      return;
+    }
+    if (remaining <= 0) return;
+    timer = setTimeout(() => {
+      timer = null;
+      attempt(remaining - 1);
+    }, intervalMs);
+  }
+  attempt(attempts);
+
+  return () => {
+    cancelled = true;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    detach?.();
+    detach = null;
+  };
+}
+
 export function createAndroidWebViewPorts(): AndroidWebViewPorts {
   return {
     openUrl(url) {
@@ -44,7 +111,7 @@ export function createAndroidWebViewPorts(): AndroidWebViewPorts {
           return;
         }
         try {
-          // openURL 无回调，异常才是失败信号。
+          // openURL 无成功回调，只有异常才是失败信号。
           plus.runtime.openURL(url, () => resolve(false));
           resolve(true);
         } catch {
@@ -52,20 +119,24 @@ export function createAndroidWebViewPorts(): AndroidWebViewPorts {
         }
       });
     },
-    canGoBack() {
+    canGoBack(callback) {
       const view = childWebview();
-      if (!view) return false;
-      // canBack 是异步回调接口，这里同步占位并由 goBack 决定实际动作：
-      // 与原生返回键配合时，先假设可后退，失败由调用方关闭页面。
-      let canBack = false;
+      if (!view) {
+        callback(false);
+        return;
+      }
       try {
-        view.canBack((event: { canBack?: boolean }) => {
-          canBack = event?.canBack === true;
+        // 异步接口：结果只能从回调里拿，不能同步读返回值。
+        view.canBack((result: unknown) => {
+          const canBack =
+            typeof result === "boolean"
+              ? result
+              : (result as { canBack?: unknown } | null)?.canBack === true;
+          callback(canBack);
         });
       } catch {
-        return false;
+        callback(false);
       }
-      return canBack;
     },
     goBack() {
       try {
@@ -74,20 +145,30 @@ export function createAndroidWebViewPorts(): AndroidWebViewPorts {
         /* 无历史时不抛给页面，由调用方回退到关闭页面 */
       }
     },
-    intercept(allow) {
+    intercept(blocked) {
       const view = childWebview();
-      if (!view) return () => {};
+      // 子窗口还没创建：明确返回 null，让页面稍后重试而不是静默失效。
+      if (!view) return null;
       try {
-        view.overrideUrlLoading({ mode: "reject", match: ".*" }, (event) => {
-          const url = (event as { url?: unknown })?.url;
-          // 返回 false 阻止本次跳转，由页面提示改用系统浏览器。
-          return typeof url === "string" ? allow(url) : true;
-        });
+        // allow + ^https:// ：只有 https 继续加载，其余被原生层拦下并回调。
+        view.overrideUrlLoading(
+          {
+            mode: "allow",
+            match: ALLOW_HTTPS_PATTERN,
+            effect: "instant",
+            exclude: "none",
+          },
+          (result: unknown) => {
+            const url = blockedUrlOf(result);
+            if (url) blocked(url);
+          },
+        );
       } catch {
-        return () => {};
+        return null;
       }
       return () => {
         try {
+          // 取消拦截：恢复为“允许全部 URL 继续加载”。
           view.overrideUrlLoading({ mode: "allow", match: ".*" });
         } catch {
           /* 恢复失败不影响页面关闭 */

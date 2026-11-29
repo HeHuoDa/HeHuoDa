@@ -34,6 +34,7 @@ function platform(overrides = {}) {
   const opened = [];
   const copied = [];
   globalThis.__pageLoadHooks = [];
+  globalThis.__pageReadyHooks = [];
   globalThis.__pageBackHooks = [];
   globalThis.__navButtonHooks = [];
   globalThis.uni = {

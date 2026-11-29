@@ -31,6 +31,43 @@ function requireAndroid(): typeof plus.android {
   return plus.android;
 }
 
+/** 归一化后的 Native.js 调用面。 */
+export interface NativeInvoker {
+  invoke(target: unknown, name: string, ...args: unknown[]): unknown;
+  newObject(className: string, ...args: unknown[]): unknown;
+}
+
+/**
+ * 把 `plus.android` 的可变参数调用规范集中到一处。
+ *
+ * Native.js 的 `invoke(obj, method, arg1, arg2, …)` 与
+ * `newObject(className, arg1, arg2, …)` 都是**可变参数**：多参 Java 方法
+ * （`getInstance("AES", "AndroidKeyStore")`、`getSharedPreferences(file, mode)`、
+ * `Base64.encodeToString(bytes, flags)`、`putString(key, value)` 等）必须把
+ * 每个实参各自展开传递；打包成一个 JS 数组会被当成单个参数，
+ * 导致真机上方法查找失败并整体退回 `KEYSTORE_UNAVAILABLE`。
+ *
+ * 导出为独立函数是为了让 Node 单测能验证真实传参形状，无需真机。
+ */
+export function createNativeInvoker(android: unknown): NativeInvoker {
+  const native = android as {
+    invoke: (...args: unknown[]) => unknown;
+    newObject: (...args: unknown[]) => unknown;
+  };
+  return {
+    invoke(target, name, ...args) {
+      return native.invoke(target, name, ...args);
+    },
+    newObject(className, ...args) {
+      return native.newObject(className, ...args);
+    },
+  };
+}
+
+function native(): NativeInvoker {
+  return createNativeInvoker(requireAndroid());
+}
+
 function importClass(name: string): unknown {
   return requireAndroid().importClass(name) as unknown;
 }
@@ -41,16 +78,11 @@ function constant(target: unknown, name: string): unknown {
 }
 
 function call<T>(target: unknown, method: string, ...args: unknown[]): T {
-  const android = requireAndroid();
-  return android.invoke(
-    target as never,
-    method,
-    args.length === 0 ? undefined : args.length === 1 ? args[0] : args,
-  ) as T;
+  return native().invoke(target, method, ...args) as T;
 }
 
-function newObject(className: string, args: unknown[]): unknown {
-  return requireAndroid().newObject(className, args) as unknown;
+function newObject(className: string, ...args: unknown[]): unknown {
+  return native().newObject(className, ...args);
 }
 
 function strings(value: string[]): unknown {
@@ -75,12 +107,12 @@ function decode(text: string): unknown {
 }
 
 function toBytes(text: string): unknown {
-  return call(newObject("java.lang.String", [text]), "getBytes", "UTF-8");
+  return call(newObject("java.lang.String", text), "getBytes", "UTF-8");
 }
 
 function fromBytes(bytes: unknown): string {
   return String(
-    call(newObject("java.lang.String", [bytes, "UTF-8"]), "toString"),
+    call(newObject("java.lang.String", bytes, "UTF-8"), "toString"),
   );
 }
 
@@ -102,9 +134,10 @@ function loadKey(): unknown {
     (constant(properties, "PURPOSE_DECRYPT") as number);
   const builder = newObject(
     "android.security.keystore.KeyGenParameterSpec$Builder",
-    [KEY_ALIAS, purposes],
+    KEY_ALIAS,
+    purposes,
   );
-  // varargs 参数按 Native.js 约定以数组传入。
+  // Java 签名本身要求 `String[]`，因此这里传单个数组实参而非展开。
   call(builder, "setBlockModes", strings(["GCM"]));
   call(builder, "setEncryptionPaddings", strings(["NoPadding"]));
   call(builder, "setKeySize", KEY_BITS);
@@ -210,10 +243,11 @@ export function createAndroidKeystorePort(): KeystorePort | null {
       if (!parts) throw new KeystorePortError("DECRYPT_FAILED");
       try {
         const instance = cipher("DECRYPT_MODE");
-        const parameters = newObject("javax.crypto.spec.GCMParameterSpec", [
+        const parameters = newObject(
+          "javax.crypto.spec.GCMParameterSpec",
           GCM_TAG_BITS,
           decode(parts[1]!),
-        ]);
+        );
         call(
           instance,
           "init",

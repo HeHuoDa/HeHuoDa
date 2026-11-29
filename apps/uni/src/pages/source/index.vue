@@ -1,23 +1,32 @@
 <script setup lang="ts">
 import { pageRouteQuery } from "../../navigation/h5-address";
-import { computed, ref } from "vue";
+import { computed, nextTick, onScopeDispose, ref, watch } from "vue";
 import {
   onBackPress,
   onLoad,
   onNavigationBarButtonTap,
+  onReady,
+  onUnload,
 } from "@dcloudio/uni-app";
 import CompetitionSourceAction from "../../components/CompetitionSourceAction.vue";
 import FormButton from "../../components/FormButton.vue";
-import { useAndroidBack } from "../../navigation/use-android-back";
+import {
+  isTitleBarBack,
+  useAndroidBack,
+} from "../../navigation/use-android-back";
 import { useSafeAreaStyle } from "../../styles/safe-area";
 import { backOrHome, goBack } from "../../navigation/navigate";
 import {
   createSourcePage,
   initialSourcePageState,
+  OPEN_BROWSER_FAILED_NOTICE,
   type SourcePagePorts,
 } from "../../source/webview-page";
 // #ifdef APP-PLUS
-import { createAndroidWebViewPorts } from "../../source/webview-android";
+import {
+  createAndroidWebViewPorts,
+  interceptWithRetry,
+} from "../../source/webview-android";
 // #endif
 
 /**
@@ -38,29 +47,64 @@ const platform = { app: false };
 platform.app = true;
 // #endif
 
-/** 原生能力端口；H5 分支不加载任何 `plus.*`。 */
-function createPorts(): SourcePagePorts {
-  const ports: SourcePagePorts = {
-    allowWebView: false,
-    writeClipboard: (url) =>
-      new Promise<void>((resolve, reject) => {
-        uni.setClipboardData({
-          data: url,
-          success: () => resolve(),
-          fail: reject,
-        });
-      }),
-    openInBrowser: () => Promise.resolve(false),
-  };
-  // #ifdef APP-PLUS
-  const native = createAndroidWebViewPorts();
-  ports.allowWebView = true;
-  ports.openInBrowser = (url) => native.openUrl(url);
-  // #endif
-  return ports;
+/**
+ * 原生层提示。
+ *
+ * Android `<web-view>` 是全屏原生控件，会盖住底层 Vue 视图，
+ * 因此内置页激活时页面内的 `state.notice` / `state.copied` 用户看不到，
+ * 这些反馈必须走 `uni.showToast` / `uni.showModal` 才能在原生层级可见。
+ */
+function notify(message: string) {
+  uni.showToast({ title: message, icon: "none", duration: 2500 });
 }
-const ports = createPorts();
+
+const ports: SourcePagePorts = {
+  allowWebView: false,
+  writeClipboard: (url) =>
+    new Promise<void>((resolve, reject) => {
+      uni.setClipboardData({
+        data: url,
+        success: () => resolve(),
+        fail: reject,
+      });
+    }),
+  openInBrowser: () => Promise.resolve(false),
+};
 const page = createSourcePage(state.value, ports);
+
+// #ifdef APP-PLUS
+const native = createAndroidWebViewPorts();
+ports.allowWebView = true;
+ports.openInBrowser = (url) => native.openUrl(url);
+
+/** 子 Webview 就绪前注册会失败，端口层负责短重试。 */
+let unintercept: (() => void) | null = null;
+let disposed = false;
+
+function clearIntercept() {
+  unintercept?.();
+  unintercept = null;
+}
+
+/**
+ * 绑定子跳转拦截。
+ *
+ * `overrideUrlLoading` 用 `mode: "allow" + match: "^https://"`，
+ * 非 https 跳转由原生层拦下并回调这里，再用原生提示引导用户改用
+ * 右上角「在系统浏览器中打开」。
+ *
+ * `children()` 在挂载瞬间可能为空，重试由端口层的 `interceptWithRetry` 负责，
+ * 页面只记录取消函数；不自造第二套 JS 层拦截。
+ */
+function attachIntercept() {
+  if (disposed || unintercept) return;
+  unintercept = interceptWithRetry(native, (target) => {
+    // 拦截判定仍走纯函数，保证与单测一致的 https-only 语义。
+    const verdict = page.guardNavigation(target);
+    if (verdict === "block") notify(state.value.notice);
+  });
+}
+// #endif
 
 const notice = computed(() => ({
   id: "source",
@@ -76,22 +120,53 @@ onLoad((platformQuery) => {
   page.load({ url: query?.url, title: query?.title });
 });
 
+onReady(() => {
+  // #ifdef APP-PLUS
+  if (webViewActive.value) void nextTick(() => attachIntercept());
+  // #endif
+});
+
+// #ifdef APP-PLUS
+// 进入 / 退出内置页时同步拦截生命周期，避免在面板态白挂监听。
+watch(webViewActive, (active) => {
+  if (active) void nextTick(() => attachIntercept());
+  else clearIntercept();
+});
+onUnload(() => {
+  disposed = true;
+  clearIntercept();
+});
+onScopeDispose(() => {
+  disposed = true;
+  clearIntercept();
+});
+// #endif
+
 /**
- * 硬件返回键：内置 `<web-view>` 激活时优先网页后退，
- * 没有历史或未激活时交给统四级优先级（原生栈回退 → 主 Tab）。
+ * 返回键：区分“顶栏返回箭头”与“物理返回键 / 手势”。
+ *
+ * - 顶栏箭头（`from === "navigateBack"`）：用户明确要退出本页，直接关页；
+ * - 物理返回键：内置页有网页历史则网页后退，否则关页返回上页。
+ *
+ * `canBack` 是异步回调接口，因此这里同步 `return true` 消费事件，
+ * 再在回调里决定网页后退还是关页。
  */
 useAndroidBack(onBackPress, {
   // #ifdef APP-PLUS
-  before: () => {
+  before: (options) => {
     if (!webViewActive.value) return false;
-    const native = createAndroidWebViewPorts();
-    if (native.canGoBack()) {
-      native.goBack();
-      return true;
-    }
-    // 无网页历史：关闭当前页返回上页（栈深 1 时统一回落首页）。
-    page.exitWebView();
-    backOrHome();
+    // 顶栏返回箭头：不拦，交回原生关页（四级优先级里 navigate-back 也放行）。
+    if (isTitleBarBack(options)) return false;
+    native.canGoBack((canBack) => {
+      if (canBack) {
+        native.goBack();
+        return;
+      }
+      // 无网页历史：关闭内置页并返回上页（栈深 1 时统一回落首页）。
+      page.exitWebView();
+      clearIntercept();
+      backOrHome();
+    });
     return true;
   },
   // #endif
@@ -102,20 +177,49 @@ onNavigationBarButtonTap(() => {
   uni.showActionSheet({
     itemList: ["在系统浏览器中打开", "复制官方链接"],
     success: (result) => {
-      if (result.tapIndex === 0) void page.openInBrowser();
-      else void page.copy();
+      if (result.tapIndex === 0) void openInBrowser();
+      else void copy();
     },
   });
 });
 
+async function copy() {
+  await page.copy();
+  // #ifdef APP-PLUS
+  // 内置页盖住 Vue 视图：复制结果必须走原生提示才可见。
+  if (webViewActive.value) {
+    const copied = state.value.copied;
+    notify(
+      copied?.status === "copied"
+        ? "官方链接已复制"
+        : "复制失败，请长按地址手动复制",
+    );
+  }
+  // #endif
+}
+
+async function openInBrowser() {
+  await page.openInBrowser();
+  // #ifdef APP-PLUS
+  if (webViewActive.value && state.value.notice === OPEN_BROWSER_FAILED_NOTICE)
+    notify(OPEN_BROWSER_FAILED_NOTICE);
+  // #endif
+}
+
 function closeWebView() {
   // 顶栏返回按钮直接关闭当前页，不做网页后退。
   page.exitWebView();
+  // #ifdef APP-PLUS
+  clearIntercept();
+  // #endif
   goBack(1);
 }
 
 function handleError() {
   page.fail();
+  // #ifdef APP-PLUS
+  clearIntercept();
+  // #endif
 }
 </script>
 
@@ -152,14 +256,14 @@ function handleError() {
         <FormButton
           v-if="state.url"
           :loading="state.opening"
-          @click="page.openInBrowser()"
+          @click="openInBrowser"
           >在系统浏览器中打开</FormButton
         >
         <FormButton
           v-if="state.url"
           variant="secondary"
           :loading="state.copying"
-          @click="page.copy()"
+          @click="copy"
           >复制官方链接</FormButton
         >
       </view>

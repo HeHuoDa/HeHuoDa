@@ -37,6 +37,26 @@ export interface BackPressOptions {
   now?: number;
 }
 
+/**
+ * `onBackPress` 携带的来源信息。
+ *
+ * `from === "navigateBack"` 表示用户点了原生导航栏左上角返回箭头，
+ * 这是明确的“退出本页”意图，页面不得拿去做网页后退。
+ */
+export interface BackPressSource {
+  from?: string;
+}
+
+/**
+ * 顶栏返回箭头：用户明确要退出当前页。
+ *
+ * `onBackPress` 的 `from === "navigateBack"` 表示点击了原生导航栏左上角箭头，
+ * 与物理返回键/手势（`"backbutton"`）语义不同——前者不得用于网页后退。
+ */
+export function isTitleBarBack(source: BackPressSource | undefined): boolean {
+  return source?.from === "navigateBack";
+}
+
 export type BackAction =
   /** 关闭最上层弹窗；事件继续被消费。 */
   | { kind: "close-dialog" }
@@ -102,15 +122,16 @@ export interface BackPorts {
  * 返回 `false` 表示放行——普通子页交回原生栈，首页 Tab 让系统退回桌面。
  *
  * `before` 在四级优先级之前运行：内置 `<web-view>` 页面用它先尝试网页后退，
- * 返回 true 表示已消费，false 继续走四级判断。
+ * 返回 true 表示已消费，false 继续走四级判断。`before` 会收到 `onBackPress`
+ * 的原始实参，从而区分顶栏返回箭头（`from === "navigateBack"`）与物理返回键。
  */
 export function createAndroidBackHandler(
   ports: BackPorts,
-  before?: () => boolean,
-): () => boolean {
+  before?: (options: BackPressSource | undefined) => boolean,
+): (options?: BackPressSource) => boolean {
   let lastExitAt: number | null = null;
-  return function handleBackPress(): boolean {
-    if (before?.()) return true;
+  return function handleBackPress(options?: BackPressSource): boolean {
+    if (before?.(options)) return true;
     const action = resolveBackAction(
       {
         route: ports.route(),

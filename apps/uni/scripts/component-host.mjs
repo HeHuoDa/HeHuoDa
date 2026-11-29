@@ -95,6 +95,7 @@ export async function component(file, platform = "H5") {
           "export const onPageHide = (fn) => globalThis.__formPageHooks?.push(fn);" +
           "export const onUnload = (fn) => globalThis.__formPageHooks?.push(fn);" +
           "export const onShow = (fn) => globalThis.__pageShowHooks?.push(fn);" +
+          "export const onReady = (fn) => globalThis.__pageReadyHooks?.push(fn);" +
           "export const onBackPress = (fn) => globalThis.__pageBackHooks?.push(fn);" +
           "export const onNavigationBarButtonTap = (fn) => globalThis.__navButtonHooks?.push(fn);",
       )}`;
