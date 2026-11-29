@@ -13,7 +13,19 @@
     {
       "path": "pages/source/index",
       "style": {
-        "navigationBarTitleText": "官方原文"
+        "navigationBarTitleText": "官方原文",
+        "app-plus": {
+          "titleNView": {
+            "buttons": [
+              {
+                "type": "menu",
+                "float": "right",
+                "color": "#27644b",
+                "colorPressed": "#183e30"
+              }
+            ]
+          }
+        }
       }
     },
     {

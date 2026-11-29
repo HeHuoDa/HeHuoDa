@@ -88,13 +88,15 @@ export async function component(file, platform = "H5") {
     if (name.endsWith(".vue"))
       target = await component(new URL(name, url), platform);
     else if (name === "@dcloudio/uni-app") {
-      // 页面级生命周期替身：onBackPress 单独收集，便于硬件返回键用例直接调用。
+      // 页面级生命周期替身：onBackPress 与原生导航栏按钮单独收集，
+      // 便于硬件返回键与右上角菜单用例直接调用。
       target = `data:text/javascript,${encodeURIComponent(
         "export const onLoad = (fn) => globalThis.__pageLoadHooks?.push(fn);" +
           "export const onPageHide = (fn) => globalThis.__formPageHooks?.push(fn);" +
           "export const onUnload = (fn) => globalThis.__formPageHooks?.push(fn);" +
           "export const onShow = (fn) => globalThis.__pageShowHooks?.push(fn);" +
-          "export const onBackPress = (fn) => globalThis.__pageBackHooks?.push(fn);",
+          "export const onBackPress = (fn) => globalThis.__pageBackHooks?.push(fn);" +
+          "export const onNavigationBarButtonTap = (fn) => globalThis.__navButtonHooks?.push(fn);",
       )}`;
     } else
       target = name.startsWith(".")

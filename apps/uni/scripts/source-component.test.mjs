@@ -464,16 +464,12 @@ test("H5 完整和 compact 来源使用安全原生链接，危险地址没有�
   }
 });
 
-test("来源直达页不使用路由参数绕过校验，仍提供当前链接和可操作回退", async () => {
+test("来源直达页不使用路由参数绕过校验：合法地址才挂载 web-view，非法地址只回退复制面板", async () => {
   const original = globalThis.uni;
   const originalHooks = globalThis.__pageLoadHooks;
   globalThis.__pageLoadHooks = [];
-  let copied;
   globalThis.uni = {
-    setClipboardData: (options) => {
-      copied = options.data;
-      options.fail();
-    },
+    setClipboardData: (options) => options.fail(),
     navigateTo: (options) => options.success?.(),
   };
   const app = await mount("../src/pages/source/index.vue", {}, "APP-PLUS");
@@ -481,23 +477,31 @@ test("来源直达页不使用路由参数绕过校验，仍提供当前链接�
     const load = globalThis.__pageLoadHooks[0];
     load({ url: "https://news.example.edu.cn/a", title: "真实通知标题" });
     await nextTick();
-    assert.match(textOf(app.container), /真实通知标题/);
-    app
-      .find(
+    // #220：地址复核通过后由内置 web-view 承载，不再渲染复制面板。
+    const webview = app.find((node) => node.type === "web-view");
+    assert.ok(webview);
+    assert.equal(webview.props.src, "https://news.example.edu.cn/a");
+    assert.equal(
+      app.find(
         (node) =>
           (node.type === "button" || node.props.role === "button") &&
           textOf(node).includes("复制官方链接"),
-      )
-      .props.onClick();
-    await flush();
-    assert.equal(copied, "https://news.example.edu.cn/a");
-    assert.match(textOf(app.container), /手动复制/);
+      ),
+      undefined,
+    );
+    // 路由参数无论怎么改都要重新判定：非法地址一律不挂载 web-view。
     for (const url of [
       "javascript:alert(1)",
+      "http://news.example.edu.cn/a",
       ["https://news.example.edu.cn/a", "https://evil.test"],
     ]) {
       load({ url });
       await nextTick();
+      assert.equal(
+        app.find((node) => node.type === "web-view"),
+        undefined,
+        String(url),
+      );
       assert.equal(
         app.find(
           (node) =>
@@ -505,6 +509,7 @@ test("来源直达页不使用路由参数绕过校验，仍提供当前链接�
             textOf(node).includes("复制官方链接"),
         ),
         undefined,
+        String(url),
       );
       assert.match(textOf(app.container), /地址无效/);
     }

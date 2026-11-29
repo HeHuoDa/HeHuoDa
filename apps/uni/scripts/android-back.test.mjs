@@ -228,7 +228,7 @@ test("所有页面接入页面级 onBackPress，且不切自定义导航栏", ()
     const source = readFileSync(new URL(file, pageDir), "utf8");
     assert.match(
       source,
-      /useAndroidBack\(onBackPress\)/,
+      /useAndroidBack\(onBackPress[,)]/,
       `${file} 应通过统一 composable 接入 onBackPress`,
     );
   }
