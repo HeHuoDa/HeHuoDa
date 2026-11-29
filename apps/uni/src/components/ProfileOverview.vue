@@ -18,13 +18,15 @@ import FormInput from "./FormInput.vue";
 import FormPicker from "./FormPicker.vue";
 import FormDialog from "./FormDialog.vue";
 import FormButton from "./FormButton.vue";
-import ProfileMenu from "./ProfileMenu.vue";
 
+/**
+ * 个人中心资料卡与入口列表。
+ *
+ * 账号级操作（登录、改昵称、退出）都在资料卡内就地完成，不再挂头像下拉；
+ * 收藏数量由「我的收藏」行承接，避免同一数字在页面上出现两次。
+ */
 const auth = useAuthStore();
 const session = useSessionStore();
-const stats = computed(() => [
-  { label: "收藏比赛", count: session.favoriteCount, note: "当前会话" },
-]);
 const feedback = ref("");
 const focusField = ref("");
 const {
@@ -96,20 +98,67 @@ const fields: {
     hint: "用顿号或逗号分隔，最多 8 项，每项 20 字。",
   },
 ];
+
+/** 三个整行入口：图标取本地图标字体，右侧展示状态或箭头。 */
 const links = [
   {
+    key: "favorites",
     label: "我的收藏",
-    description: "回看心动的比赛",
     icon: "star" as const,
-    action: () => openPage("favorites"),
+    value: () => `${session.favoriteCount} 项`,
+    action: () => openEntry("favorites", "暂时无法打开收藏页，请重试。"),
   },
   {
+    key: "notifications",
     label: "站内通知",
-    description: "组队恢复后开放",
     icon: "bell" as const,
-    action: () => openPage("notifications"),
+    value: () => "暂未开放",
+    action: () =>
+      openEntry("notifications", "暂时无法打开通知页，请重试。"),
   },
-];
+  {
+    key: "about",
+    label: "关于我们",
+    icon: "leaf" as const,
+    value: () => "",
+    action: () => openEntry("about", "暂时无法打开关于页面，请重试。"),
+  },
+] as const;
+
+/**
+ * 整行入口跳转。失败时把可重试提示写进同一块反馈区，
+ * 成功时清掉上一次的失败提示，避免旧文案留在页面上。
+ */
+function openEntry(
+  name: "favorites" | "notifications" | "about",
+  failure: string,
+) {
+  feedback.value = "";
+  openPage(
+    name,
+    undefined,
+    () => {
+      feedback.value = failure;
+    },
+    () => {
+      feedback.value = "";
+    },
+  );
+}
+
+/**
+ * 整行入口的键盘激活：H5 与 App-Plus 都用可聚焦 view 承担按钮角色，
+ * Enter 与 Space 走与点击相同的动作，并阻止 Space 滚动页面。
+ */
+function entryKeydown(
+  event: { key: string; repeat?: boolean; preventDefault: () => void },
+  action: () => void,
+) {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  event.preventDefault();
+  if (event.repeat) return;
+  action();
+}
 
 function openLogin() {
   feedback.value = "";
@@ -193,20 +242,9 @@ onBeforeUnmount(unregister);
 <template>
   <view class="profile-page">
     <view class="profile-heading">
-      <text class="block mb-2 text-xs tracking-[0.2em] text-brand"
-        >A LITTLE SPACE FOR YOU</text
-      >
-      <view class="flex flex-wrap items-center justify-between gap-3">
-        <text class="profile-title font-serif font-semibold">个人中心</text>
-        <ProfileMenu
-          @edit="edit"
-          @edit-nickname="openNicknameEditor"
-          @notice="feedback = $event"
-        />
-      </view>
-      <text class="block mt-2 text-sm text-muted"
-        >把自己介绍给伙伴，也把下一次相遇留给可能。</text
-      >
+      <text class="profile-eyebrow">A LITTLE SPACE FOR YOU</text>
+      <text class="profile-title font-serif font-semibold">你好，欢迎回来</text>
+      <text class="profile-subtitle">发现比赛，遇见志同道合的伙伴</text>
     </view>
 
     <view v-if="feedback" role="status" class="hhr-notice mb-4">{{
@@ -234,6 +272,7 @@ onBeforeUnmount(unregister);
 
     <view
       class="profile-panel"
+      role="region"
       :aria-label="auth.authenticated ? '学校账号与示例资料' : '游客示例资料'"
     >
       <view class="profile-identity">
@@ -310,37 +349,37 @@ onBeforeUnmount(unregister);
         </template>
       </view>
 
+      <text v-if="!auth.authenticated" class="profile-session-hint"
+        >示例资料仅保留在本次会话，刷新或重置后恢复初始示例。</text
+      >
+
       <text class="block mt-5 whitespace-pre-wrap text-sm text-muted">{{
         session.profile.bio || "还没有填写简介，期待和伙伴一起成长。"
       }}</text>
-
-      <view class="profile-stats" aria-label="个人业务统计，收藏为当前会话数量">
-        <view v-for="stat in stats" :key="stat.label" class="profile-stat">
-          <text class="profile-stat-number">{{ stat.count }}</text
-          ><text class="block text-xs text-muted">{{ stat.label }}</text
-          ><text class="block text-xs text-muted">{{ stat.note }}</text>
-        </view>
-      </view>
     </view>
 
-    <view class="profile-shortcuts">
-      <FormButton
+    <view class="profile-links" role="group" aria-label="更多个人入口">
+      <view
         v-for="link in links"
-        :key="link.label"
-        class="profile-shortcut"
-        variant="secondary"
-        @click="link.action"
+        :key="link.key"
+        class="profile-link"
+        role="button"
+        tabindex="0"
+        :aria-label="
+          link.value() ? `${link.label}，${link.value()}` : link.label
+        "
+        @click="link.action()"
+        @keydown="entryKeydown($event, link.action)"
       >
-        <view class="profile-tile-icon"
+        <view class="profile-link-icon" aria-hidden="true"
           ><AppIcon :name="link.icon" :size="20"
         /></view>
-        <view class="profile-link-text"
-          ><text class="block text-sm font-semibold">{{ link.label }}</text
-          ><text class="block text-xs text-muted">{{
-            link.description
-          }}</text></view
-        >
-      </FormButton>
+        <text class="profile-link-label">{{ link.label }}</text>
+        <text v-if="link.value()" class="profile-link-value">{{
+          link.value()
+        }}</text>
+        <text class="profile-link-arrow" aria-hidden="true">›</text>
+      </view>
     </view>
 
     <view class="mt-6 text-xs text-muted">
@@ -466,14 +505,28 @@ onBeforeUnmount(unregister);
 .profile-page .text-xs {
   font-size: 12px;
 }
-.profile-stat .text-xs {
-  font-size: 11px;
-}
 .profile-heading {
+  display: flex;
+  flex-direction: column;
   margin-bottom: 28px;
 }
+.profile-eyebrow {
+  color: var(--hhr-color-brand);
+  font-size: 12px;
+  letter-spacing: 0.2em;
+  line-height: 1.5;
+}
 .profile-title {
+  margin-top: 8px;
   font-size: 30px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.profile-subtitle {
+  margin-top: 8px;
+  color: var(--hhr-color-muted);
+  font-size: 14px;
+  line-height: 1.65;
 }
 .profile-name {
   display: block;
@@ -515,6 +568,14 @@ onBeforeUnmount(unregister);
   width: auto;
   flex: 1 1 132px;
 }
+/* 游客态的会话边界紧邻操作按钮，避免与底部说明重复阅读。 */
+.profile-session-hint {
+  display: block;
+  margin-top: 8px;
+  color: var(--hhr-color-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
 .profile-panel {
   background: var(--hhr-color-surface);
   border: 1px solid var(--hhr-color-line);
@@ -543,67 +604,76 @@ onBeforeUnmount(unregister);
   font-family: var(--hhr-font-display);
   font-size: 38px;
 }
-.profile-stats {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+/*
+ * 入口列表：白底整行，行间细线分隔。
+ * 触控高度写 px 保底 44px；焦点环用 inset，随 overflow 裁切后仍完整可见。
+ */
+.profile-links {
   margin-top: 24px;
-  text-align: center;
+  border: 1px solid var(--hhr-color-line);
+  border-radius: var(--hhr-radius-panel);
+  background: var(--hhr-color-surface);
+  overflow: hidden;
 }
-.profile-stat + .profile-stat {
-  border-left: 1px solid var(--hhr-color-line);
-}
-.profile-stat-number {
-  display: block;
-  padding: 8px 0 5px;
-  color: var(--hhr-color-brand);
-  font: 30px var(--hhr-font-display);
-}
-.profile-shortcuts {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
-  margin: 24px 0;
-}
-.profile-shortcut {
+.profile-link {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 20px;
-  border: 1px solid var(--hhr-color-line);
-  background: var(--hhr-color-surface);
-  border-radius: var(--hhr-radius-card);
-  min-width: 0;
-  margin: 0;
-  line-height: 1.5;
-  text-align: left;
+  min-height: 44px;
+  padding: 14px 20px;
   color: var(--hhr-color-ink);
-  font-weight: 400;
+  cursor: pointer;
 }
-.profile-shortcut::after {
-  border: 0;
+.profile-link + .profile-link {
+  border-top: 1px solid var(--hhr-color-line);
 }
-.profile-link-text {
-  min-width: 0;
+.profile-link:focus-visible,
+.profile-link:focus-within {
+  outline: 3px solid var(--hhr-color-focus);
+  outline-offset: -3px;
 }
-.profile-tile-icon {
+.profile-link-icon {
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  width: 40px;
-  height: 40px;
+  width: 36px;
+  height: 36px;
   border-radius: 12px;
   background: var(--hhr-color-brand-soft);
   color: var(--hhr-color-brand);
+}
+.profile-link-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.profile-link-value {
+  flex-shrink: 0;
+  color: var(--hhr-color-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.profile-link-arrow {
+  flex-shrink: 0;
+  color: var(--hhr-color-muted);
+  font-size: 18px;
+  line-height: 1;
+}
+@media (hover: hover) {
+  .profile-link:hover {
+    background: var(--hhr-color-brand-soft);
+  }
 }
 .profile-form {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
-}
-@media (max-width: 1100px) {
-  .profile-shortcuts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 @media (max-width: 600px) {
   .profile-panel {
@@ -612,18 +682,19 @@ onBeforeUnmount(unregister);
   .profile-form {
     grid-template-columns: 1fr;
   }
-  .profile-shortcut {
-    padding: 16px 12px;
-    gap: 10px;
+  .profile-links {
+    margin-top: 18px;
   }
-  .profile-shortcuts {
-    margin: 18px 0;
-    gap: 10px;
+  /* 窄屏收紧左右内边距：两个操作按钮并排时文案不被拆行。 */
+  .profile-account-actions :deep(.hhr-button) {
+    padding-left: 12px;
+    padding-right: 12px;
   }
-  .profile-tile-icon {
-    width: 35px;
-    height: 35px;
-    border-radius: 10px;
+  .profile-link {
+    padding: 12px 16px;
+  }
+  .profile-link-label {
+    font-size: 14px;
   }
   .profile-avatar {
     width: 65px;
@@ -640,20 +711,14 @@ onBeforeUnmount(unregister);
   .profile-identity-text > .text-xs {
     font-size: 13px;
   }
-  .profile-stats {
-    margin-top: 18px;
-  }
-  .profile-stat-number {
-    font-size: 26px;
-  }
   .profile-heading {
     margin-bottom: 20px;
   }
   .profile-title {
     font-size: 27px;
   }
-  .profile-heading > .text-sm {
-    font-size: 12px;
+  .profile-subtitle {
+    font-size: 13px;
   }
 }
 </style>
