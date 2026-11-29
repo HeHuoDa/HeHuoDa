@@ -86,8 +86,15 @@ export const useAuthStore = defineStore("platform-auth", () => {
     await session.applySchoolLogin(credentials);
   }
 
-  /** 冷启动恢复：H5 经多标签协调尝试静默 Cookie 恢复；失败平滑回到游客，不清空收藏。 */
+  /**
+   * 冷启动恢复：H5 经多标签协调尝试静默 Cookie 恢复；失败平滑回到游客，不清空收藏。
+   *
+   * 非 H5 分支先等首次网络探测结算，避免 `uni.getNetworkType` 还在回调途中
+   * 就把「明确断网」当成「未知 → 在线」，从而发出必然失败的刷新请求并清掉
+   * Keystore 里仍然有效的刷新凭据。H5 的凭据在服务端 Cookie 里，不受影响。
+   */
   async function restore(): Promise<void> {
+    if (!h5) await network.ensureReady();
     await session.restore();
     if (state.phase === "authenticated") {
       logoutNotice.value = "";

@@ -520,11 +520,15 @@ export function createAuthSession(
       return;
     }
 
-    if (!storage.read()) {
+    // 先读存储并立刻同步诊断状态，再判空：`read()` 在密文损坏或偏好读取
+    // 失败时返回 null，若先判空提前 return 就永远漏掉 storageDegraded，
+    // 用户看不到“重启需要重新登录”的降级说明。
+    const stored = storage.read();
+    syncStorageStatus();
+    if (!stored) {
       state.phase = "anonymous";
       return;
     }
-    syncStorageStatus();
     // 明确无网（networkType === "none"）时不发请求：保留本地刷新凭据待恢复，
     // 否则一次差的冷启动会直接清掉仍有效的凭据。联网或回到前台后由
     // resumePendingRestore() 补恢复一次。

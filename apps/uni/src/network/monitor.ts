@@ -28,6 +28,16 @@ export interface NetworkMonitor {
   status(): NetworkStatus;
   /** 在线或未知时都返回 false：只有明确无网才跳过请求。 */
   offline(): boolean;
+  /**
+   * 等待首次网络探测结算后返回当时的状态。
+   *
+   * `uni.getNetworkType` 是异步回调接口，冷启动瞬间 `status()` 仍是
+   * `unknown`。凡是“要根据是否离线决定发不发请求”的路径都必须先 await 它，
+   * 否则断网冷启动会被误判成在线，发出必然失败的请求并清掉本地凭据。
+   *
+   * 首次探测成功、失败或超时（默认 200ms）后都会结算，绝不永久挂起。
+   */
+  ensureReady(timeoutMs?: number): Promise<NetworkStatus>;
   /** 重新读取当前网络类型并广播。 */
   refresh(): void;
   /** 订阅状态变化（来自系统事件或 refresh）。 */
@@ -45,6 +55,20 @@ export function createNetworkMonitor(ports: NetworkPorts): NetworkMonitor {
   let status: NetworkStatus = "unknown";
   const listeners = new Set<(status: NetworkStatus) => void>();
 
+  // 首次网络探测的结算信号：`refresh()` 的 current() 回调（成功或失败）
+  // 或超时都会兑现，避免任何调用方永久等待。
+  let probed = false;
+  let notifyProbed: (() => void) | null = null;
+  const probedSignal = new Promise<void>((resolve) => {
+    notifyProbed = resolve;
+  });
+  function markProbed() {
+    if (probed) return;
+    probed = true;
+    notifyProbed?.();
+    notifyProbed = null;
+  }
+
   function apply(next: NetworkStatus) {
     if (next === status) return;
     // unknown 只在首次读取失败时出现；已有明确结论时不退回未知。
@@ -59,15 +83,38 @@ export function createNetworkMonitor(ports: NetworkPorts): NetworkMonitor {
 
   function refresh() {
     ports.current(
-      (networkType) => apply(networkStatusOf(networkType)),
-      () => apply("unknown"),
+      (networkType) => {
+        apply(networkStatusOf(networkType));
+        markProbed();
+      },
+      () => {
+        apply("unknown");
+        markProbed();
+      },
     );
   }
   refresh();
 
+  /** 首次探测结算或超时后返回当时的状态；重复调用立即返回。 */
+  function ensureReady(timeoutMs = 200): Promise<NetworkStatus> {
+    if (probed) return Promise.resolve(status);
+    return new Promise<NetworkStatus>((resolve) => {
+      let done = false;
+      const settle = () => {
+        if (done) return;
+        done = true;
+        resolve(status);
+      };
+      void probedSignal.then(settle);
+      // 平台回调可能不返回（原生异常、缺 uni 实现）：超时后按当前已知状态结算。
+      setTimeout(settle, timeoutMs);
+    });
+  }
+
   return {
     status: () => status,
     offline: () => status === "offline",
+    ensureReady,
     refresh,
     onChange(listener) {
       listeners.add(listener);

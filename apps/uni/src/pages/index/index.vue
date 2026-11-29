@@ -4,6 +4,8 @@ import { computed, onScopeDispose, reactive, ref } from "vue";
 import { onBackPress, onLoad } from "@dcloudio/uni-app";
 import { usePageLifecycle } from "../../lifecycle/use-page-lifecycle";
 import { useNetworkRecovery } from "../../lifecycle/use-network-recovery";
+import { failureHint } from "../../lifecycle/failure-hint";
+import { useNetworkStore } from "../../stores/network";
 import { useSessionStore } from "../../stores/session";
 import {
   collegeNames,
@@ -45,6 +47,12 @@ const controller = createDiscoveryController(
   state,
   competitionApi,
   recovery.gate,
+);
+// 「明确离线」与「请求失败/超时」必须给不同反馈：前者重试无用，
+// 后者才需要请求编号与手动重试。
+const network = useNetworkStore();
+const failure = computed(() =>
+  failureHint({ offline: network.offline, error: state.error }),
 );
 recovery.bind(() => controller.load());
 const search = ref("");
@@ -206,11 +214,17 @@ useH5Query(
             class="hhr-panel discovery-feedback"
             role="alert"
           >
-            <text>{{ state.error }}</text>
-            <text v-if="state.requestId" class="discovery-request-id"
+            <text class="discovery-error-title">{{ failure.title }}</text>
+            <text>{{ failure.message }}</text>
+            <text
+              v-if="failure.showRequestId && state.requestId"
+              class="discovery-request-id"
               >请求编号：{{ state.requestId }}</text
             >
-            <FormButton class="discovery-retry" @click="controller.load()"
+            <FormButton
+              v-if="failure.retryable"
+              class="discovery-retry"
+              @click="controller.load()"
               >重试加载</FormButton
             >
           </view>

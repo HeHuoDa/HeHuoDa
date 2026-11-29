@@ -4,6 +4,8 @@ import { computed, nextTick, onScopeDispose, reactive, ref } from "vue";
 import { onBackPress, onLoad, onReady } from "@dcloudio/uni-app";
 import { usePageLifecycle } from "../../lifecycle/use-page-lifecycle";
 import { useNetworkRecovery } from "../../lifecycle/use-network-recovery";
+import { failureHint } from "../../lifecycle/failure-hint";
+import { useNetworkStore } from "../../stores/network";
 import {
   collegeNames,
   formatTime,
@@ -54,6 +56,11 @@ function toggleFavorite() {
 // 网络错误态在联网/回前台时静默重拉一次；404 与服务错误保留手动重试。
 const recovery = useNetworkRecovery();
 const controller = createDetailController(state, competitionApi, recovery.gate);
+// 明确断网时重试必然失败，提示改为「恢复联网后自动重试」。
+const network = useNetworkStore();
+const failure = computed(() =>
+  failureHint({ offline: network.offline, error: state.error }),
+);
 const id = ref("");
 recovery.bind(() => {
   if (id.value) void controller.load(id.value);
@@ -180,11 +187,16 @@ onScopeDispose(unregisterReset);
         class="hhr-panel detail-panel"
         role="alert"
       >
-        <text class="detail-paragraph">{{ state.error }}</text>
-        <text v-if="state.requestId" class="detail-note"
+        <text class="detail-title">{{ failure.title }}</text>
+        <text class="detail-paragraph">{{ failure.message }}</text>
+        <text
+          v-if="failure.showRequestId && state.requestId"
+          class="detail-note"
           >请求编号：{{ state.requestId }}</text
         >
-        <FormButton class="detail-retry" @click="load">重试加载</FormButton>
+        <FormButton v-if="failure.retryable" class="detail-retry" @click="load"
+          >重试加载</FormButton
+        >
       </view>
       <view
         v-else-if="state.status === 'missing'"

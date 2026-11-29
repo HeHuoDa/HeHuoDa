@@ -31,6 +31,19 @@ export const useNetworkStore = defineStore("network", () => {
     status,
     offline,
     online,
+    /**
+     * 等待首次网络探测结算。
+     *
+     * 冷启动时 `uni.getNetworkType` 还是异步在途，直接读 `offline` 会把
+     * 「明确断网」误判成「未知 → 视为在线」，进而发出必然失败的刷新请求
+     * 并清掉本地凭据。凡是要据离线与否决定发不发请求的路径，都必须先
+     * await 它（缺省 200ms 超时后按当前已知状态结算）。
+     */
+    ensureReady: async (timeoutMs?: number) => {
+      const next = await monitor.ensureReady(timeoutMs);
+      status.value = next;
+      return next;
+    },
     /** 前后台切换、冷启动时同步一次当前网络。 */
     refresh: monitor.refresh,
     onChange: monitor.onChange,
