@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { fileURLToPath } from "node:url";
 import { colleges } from "../packages/client-domain/src/colleges.ts";
 import {
   verifyAdminCompetition,
@@ -660,17 +660,31 @@ try {
 
   const legacyDir = join(temporary, "legacy-release");
   mkdirSync(legacyDir);
-  const parsedCompose = parseYaml(
-    readFileSync(new URL("../compose.deploy.yaml", import.meta.url), "utf8"),
+  // 用 Compose 自身的不带插值渲染读取原始模型，保持 deploy/ 目录零第三方依赖：
+  // 该目录会被原样复制到没有 node_modules 的发布主机执行。JSON 是 YAML 子集，可直接写回。
+  const parsedCompose = JSON.parse(
+    docker([
+      "compose",
+      "-f",
+      fileURLToPath(new URL("../compose.deploy.yaml", import.meta.url)),
+      "config",
+      "--format",
+      "json",
+      "--no-interpolate",
+      "--no-normalize",
+      "--no-path-resolution",
+    ]),
   );
   delete parsedCompose.networks;
+  // 原始 compose.deploy.yaml 未声明顶层 name；保留它会改变真实历史 legacy 配置的指纹。
+  delete parsedCompose.name;
   delete parsedCompose.services.api.environment.API_TRUSTED_PROXY_CIDRS;
   delete parsedCompose.services.api.environment.ADMIN_ALLOWED_ORIGINS;
   for (const service of ["db", "api", "web"])
     delete parsedCompose.services[service].networks;
   writeFileSync(
     join(legacyDir, "compose.deploy.yaml"),
-    stringifyYaml(parsedCompose),
+    JSON.stringify(parsedCompose, null, 2),
   );
 
   const releaseState = join(temporary, "release-state");
