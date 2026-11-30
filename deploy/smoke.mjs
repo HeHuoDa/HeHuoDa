@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { colleges } from "../packages/client-domain/src/colleges.ts";
 import {
   verifyAdminCompetition,
@@ -20,6 +21,10 @@ const temporary = mkdtempSync(join(tmpdir(), "hehuoda-image-smoke-"));
 const project = `hehuoda-smoke-${randomBytes(6).toString("hex")}`;
 const password = randomBytes(24).toString("hex");
 const adminOrigin = "https://admin-smoke.invalid";
+const smokeOctet = 200 + (randomBytes(1)[0] % 50);
+const proxySubnet = `172.29.${smokeOctet}.0/24`;
+const proxyWebIp = `172.29.${smokeOctet}.10`;
+const trustedProxy = `${proxyWebIp}/32`;
 Object.assign(process.env, {
   COMPOSE_PROJECT_NAME: project,
   POSTGRES_USER: "smoke",
@@ -30,6 +35,9 @@ Object.assign(process.env, {
   HTTP_PORT: "0",
   INGESTION_ENABLED: "false",
   ADMIN_ALLOWED_ORIGINS: adminOrigin,
+  PROXY_SUBNET: proxySubnet,
+  PROXY_WEB_IP: proxyWebIp,
+  API_TRUSTED_PROXY_CIDRS: trustedProxy,
   DEPLOY_TLS: "false",
   DEPLOY_PUBLIC_URL: "",
   IMAGE_PREFIX: process.env.IMAGE_PREFIX || "hehuoda-local",
@@ -39,13 +47,25 @@ Object.assign(process.env, {
   DEPLOY_STATE_DIR:
     process.env.DEPLOY_STATE_DIR || join(import.meta.dirname, "state", project),
 });
-writeFileSync(process.env.DEPLOY_ENV_FILE, "# isolated smoke configuration\n", {
-  mode: 0o600,
-});
+writeFileSync(
+  process.env.DEPLOY_ENV_FILE,
+  [
+    "# isolated smoke configuration",
+    `ADMIN_ALLOWED_ORIGINS=${adminOrigin}`,
+    `PROXY_SUBNET=${proxySubnet}`,
+    `PROXY_WEB_IP=${proxyWebIp}`,
+    `API_TRUSTED_PROXY_CIDRS=${trustedProxy}`,
+    "",
+  ].join("\n"),
+  {
+    mode: 0o600,
+  },
+);
 const { compose, docker, waitFor } = await import("./runtime.mjs");
 const { validateDeploymentConfig, verifyApplication, verifyPublicApplication } =
   await import("./runtime.mjs");
 const { release, configurationHash } = await import("./release.mjs");
+const { maintain, defaultVerifyOriginGate } = await import("./maintain.mjs");
 const { backup, verifyBackup } = await import("./backup.mjs");
 let base;
 const imageAliases = [];
@@ -308,10 +328,18 @@ try {
     assert.equal(response.headers.get("location"), null, path);
     assert.equal(await response.text(), html, path);
   }
-  assert.equal((await json("/api/v1/health/ready")).status, "ready");
+  assert.equal((await json("/api/v1/health/ready?probe=1")).status, "ready");
   assert.equal((await json("/api/v1/health")).status, "ok");
   assert.ok((await json("/api/v1/colleges")).some((c) => c.id === "law"));
   assert.equal((await json("/api/v1/competitions")).totalCompetitions, 1);
+  assert.equal(
+    (await json("/api/v1/competitions?q=%E9%9A%94%E7%A6%BB")).totalCompetitions,
+    1,
+  );
+  assert.equal(
+    (await json("/api/v1/competitions?q=__absent__")).totalCompetitions,
+    0,
+  );
   assert.equal(
     (await json("/api/v1/competitions/smoke-competition")).id,
     "smoke-competition",
@@ -337,12 +365,283 @@ try {
     "PASS: admin routes and HTTP protocol smoke (HTTPS Origin, explicit Secure cookie, CSRF, draft/publish/hide, logout)",
   );
 
-  // Exercise actual replacement and failure recovery against the isolated stack.
-  // The only test seam replaces registry pulls with local image existence checks.
+  // Segregated network isolation: probe db's actual internal IPv4 from web, and confirm api IP changes still resolve through Nginx.
   const originalTag = process.env.IMAGE_TAG;
+  const prefix = process.env.IMAGE_PREFIX;
+  const dbContainer = compose(["ps", "-q", "db"]).trim();
+  const dbInspect = JSON.parse(docker(["inspect", dbContainer]))[0];
+  const dbIp = Object.values(dbInspect.NetworkSettings.Networks)
+    .map((entry) => entry.IPAddress)
+    .find(Boolean);
+  assert.ok(dbIp, "db internal IPv4 must exist");
+  const isolationProbe = compose([
+    "exec",
+    "-T",
+    "web",
+    "sh",
+    "-ec",
+    `command -v nc >/dev/null || exit 127; if nc -z -w 2 ${dbIp} 5432 >/dev/null 2>&1; then echo REACHABLE; else echo ISOLATED; fi`,
+  ]);
+  assert.equal(isolationProbe.trim(), "ISOLATED");
+
+  const apiBefore = compose(["ps", "-q", "api"]).trim();
+  const apiBeforeIp = JSON.parse(docker(["inspect", apiBefore]))[0]
+    .NetworkSettings.Networks[`${project}_proxy`]?.IPAddress;
+  assert.ok(apiBeforeIp, "api proxy IPv4 must exist");
+  const ipHolder = `${project}-ip-holder`;
+  compose(["stop", "api"]);
+  compose(["rm", "-f", "api"]);
+  try {
+    docker([
+      "run",
+      "-d",
+      "--network",
+      `${project}_proxy`,
+      "--ip",
+      apiBeforeIp,
+      "--name",
+      ipHolder,
+      `${prefix}/web:${originalTag}`,
+      "sleep",
+      "60",
+    ]);
+    compose(["up", "-d", "--no-deps", "--wait", "api"]);
+  } finally {
+    try {
+      docker(["rm", "-f", ipHolder]);
+    } catch {
+      /* ignore if holder creation failed */
+    }
+  }
+  const apiAfter = compose(["ps", "-q", "api"]).trim();
+  const apiAfterIp = JSON.parse(docker(["inspect", apiAfter]))[0]
+    .NetworkSettings.Networks[`${project}_proxy`]?.IPAddress;
+  assert.ok(
+    apiAfterIp && apiAfterIp !== apiBeforeIp,
+    "api proxy IPv4 must change",
+  );
+  waitFor(() => {
+    const probe = compose([
+      "exec",
+      "-T",
+      "web",
+      "wget",
+      "-q",
+      "-O",
+      "/dev/null",
+      "http://127.0.0.1/api/v1/health/ready?recreated=1",
+    ]);
+    void probe;
+    return true;
+  }, 10);
+  assert.equal(
+    (await json("/api/v1/health/ready?recreated=1")).status,
+    "ready",
+  );
+  assert.equal(
+    (await json("/api/v1/competitions?q=%E9%9A%94%E7%A6%BB")).totalCompetitions,
+    1,
+  );
+  assert.equal(
+    (await json("/api/v1/competitions?q=__absent__")).totalCompetitions,
+    0,
+  );
+
+  // Wait past the tail of the fixed 60s UTC bucket so 31 scrypt-hashed attempts stay inside one window.
+  while (new Date().getUTCSeconds() >= 40) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+  }
+  // Real Nginx -> API two-client source rate limit check with forged X-Forwarded-For.
+  compose([
+    "exec",
+    "-T",
+    "db",
+    "sh",
+    "-ec",
+    'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DELETE FROM auth_rate_limits WHERE kind LIKE \u0027admin-login-%\u0027"',
+  ]);
+  for (let i = 0; i < 30; i += 1) {
+    const r = await fetch(`${base}/api/v1/admin/auth/login`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: adminOrigin,
+        "x-forwarded-for": "203.0.113.99",
+      },
+      body: JSON.stringify({
+        username: `smoke-src-${i}`,
+        password: "wrong-password",
+      }),
+    });
+    assert.equal(r.status, 401, `host attempt ${i}`);
+  }
+  const hostThrottled = await fetch(`${base}/api/v1/admin/auth/login`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: adminOrigin,
+      "x-forwarded-for": "203.0.113.99",
+    },
+    body: JSON.stringify({
+      username: "smoke-src-30",
+      password: "wrong-password",
+    }),
+  });
+  assert.equal(hostThrottled.status, 429);
+  const secondClientStatus = compose([
+    "exec",
+    "-T",
+    "api",
+    "node",
+    "--input-type=module",
+    "-e",
+    `
+    const r = await fetch('http://web/api/v1/admin/auth/login', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: ${JSON.stringify(adminOrigin)},
+        'x-forwarded-for': '203.0.113.99',
+      },
+      body: JSON.stringify({ username: 'smoke-src-peer2', password: 'wrong-password' }),
+    });
+    console.log(r.status);
+    `,
+  ]).trim();
+  assert.equal(secondClientStatus, "401");
+  compose([
+    "exec",
+    "-T",
+    "db",
+    "sh",
+    "-ec",
+    'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DELETE FROM auth_rate_limits WHERE kind LIKE \u0027admin-login-%\u0027"',
+  ]);
+
+  // Real Nginx -> API two-client campus source rate limit check (CAMPUS_RATE_LOGIN_SOURCE=1).
+  const campusEnvOverrides = {
+    ...process.env,
+    CAMPUS_VERIFICATION_ENABLED: "true",
+    CAMPUS_RATE_LOGIN_SOURCE: "1",
+    CAMPUS_RATE_LOGIN_GLOBAL: "100",
+    CAMPUS_TERMS: JSON.stringify([
+      {
+        id: "smoke-term",
+        startAt: "2020-01-01T00:00:00+08:00",
+        endAt: "2030-01-01T00:00:00+08:00",
+      },
+    ]),
+    CAMPUS_SUBJECT_HMAC_KEY: Buffer.alloc(32, 3).toString("base64"),
+    CAMPUS_PROFILE_KEYS: JSON.stringify({
+      v1: Buffer.alloc(32, 4).toString("base64"),
+    }),
+    CAMPUS_PROFILE_KEY_ID: "v1",
+  };
+  compose(
+    ["up", "-d", "--no-deps", "--force-recreate", "--wait", "api"],
+    originalTag,
+    { env: campusEnvOverrides },
+  );
+  try {
+    waitFor(() => {
+      compose([
+        "exec",
+        "-T",
+        "web",
+        "wget",
+        "-q",
+        "-O",
+        "/dev/null",
+        "http://127.0.0.1/api/v1/health/ready?campus=1",
+      ]);
+      return true;
+    }, 10);
+    assert.equal((await json("/api/v1/health/ready?campus=1")).status, "ready");
+    while (new Date().getUTCSeconds() >= 50) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+    }
+    compose([
+      "exec",
+      "-T",
+      "db",
+      "sh",
+      "-ec",
+      'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DELETE FROM auth_rate_limits WHERE kind LIKE \u0027login-%\u0027"',
+    ]);
+    const campusFirst = await fetch(`${base}/api/v1/auth/school/challenges`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-forwarded-for": "203.0.113.99",
+      },
+      body: "{}",
+    });
+    assert.notEqual(campusFirst.status, 429);
+    const campusSecond = await fetch(`${base}/api/v1/auth/school/challenges`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-forwarded-for": "198.51.100.77, 203.0.113.99",
+      },
+      body: "{}",
+    });
+    assert.equal(campusSecond.status, 429);
+    const campusPeer2 = Number(
+      compose([
+        "exec",
+        "-T",
+        "api",
+        "node",
+        "--input-type=module",
+        "-e",
+        `
+        const r = await fetch('http://web/api/v1/auth/school/challenges', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-forwarded-for': '203.0.113.99',
+          },
+          body: '{}',
+        });
+        console.log(r.status);
+        `,
+      ]).trim(),
+    );
+    assert.notEqual(campusPeer2, 429);
+    while (new Date().getUTCSeconds() >= 50) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+    }
+    compose([
+      "exec",
+      "-T",
+      "db",
+      "sh",
+      "-ec",
+      'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DELETE FROM auth_rate_limits WHERE kind LIKE \u0027login-%\u0027"',
+    ]);
+  } finally {
+    compose(["up", "-d", "--no-deps", "--force-recreate", "--wait", "api"]);
+    waitFor(() => {
+      compose([
+        "exec",
+        "-T",
+        "web",
+        "wget",
+        "-q",
+        "-O",
+        "/dev/null",
+        "http://127.0.0.1/api/v1/health/ready?campus=0",
+      ]);
+      return true;
+    }, 10);
+  }
+  console.log(
+    "PASS: segregated proxy/internal isolation, changed API IP upstream resolution, and real-Nginx two-client rate limit",
+  );
+
+  // Exercise legacy <-> segregated transition, real failure recovery, and cross-topology rollback.
   const successTag = randomBytes(20).toString("hex");
   const failedTag = randomBytes(20).toString("hex");
-  const prefix = process.env.IMAGE_PREFIX;
   for (const [service, tag] of [
     ["api", successTag],
     ["web", successTag],
@@ -358,24 +657,107 @@ try {
     stdio: ["pipe", "pipe", "pipe"],
   });
   imageAliases.push(failedImage);
+
+  const legacyDir = join(temporary, "legacy-release");
+  mkdirSync(legacyDir);
+  // 用 Compose 自身的不带插值渲染读取原始模型，保持 deploy/ 目录零第三方依赖：
+  // 该目录会被原样复制到没有 node_modules 的发布主机执行。JSON 是 YAML 子集，可直接写回。
+  const parsedCompose = JSON.parse(
+    docker([
+      "compose",
+      "-f",
+      fileURLToPath(new URL("../compose.deploy.yaml", import.meta.url)),
+      "config",
+      "--format",
+      "json",
+      "--no-interpolate",
+      "--no-normalize",
+      "--no-path-resolution",
+    ]),
+  );
+  delete parsedCompose.networks;
+  // 原始 compose.deploy.yaml 未声明顶层 name；保留它会改变真实历史 legacy 配置的指纹。
+  delete parsedCompose.name;
+  delete parsedCompose.services.api.environment.API_TRUSTED_PROXY_CIDRS;
+  delete parsedCompose.services.api.environment.ADMIN_ALLOWED_ORIGINS;
+  for (const service of ["db", "api", "web"])
+    delete parsedCompose.services[service].networks;
+  writeFileSync(
+    join(legacyDir, "compose.deploy.yaml"),
+    JSON.stringify(parsedCompose, null, 2),
+  );
+
   const releaseState = join(temporary, "release-state");
   mkdirSync(releaseState);
+  const currentConfigHash = configurationHash(
+    JSON.parse(compose(["config", "--format", "json"], originalTag)),
+  );
+  const legacyHash = configurationHash(
+    JSON.parse(
+      compose(["config", "--format", "json"], originalTag, {
+        release: {
+          releaseDirectory: legacyDir,
+          tls: false,
+          publicUrl: "",
+          legacyConfiguration: true,
+        },
+      }),
+    ),
+  );
+  const inspectTagImageIds = (tag) => ({
+    api: docker([
+      "image",
+      "inspect",
+      "--format",
+      "{{.Id}}",
+      `${prefix}/api:${tag}`,
+    ]),
+    web: docker([
+      "image",
+      "inspect",
+      "--format",
+      "{{.Id}}",
+      `${prefix}/web:${tag}`,
+    ]),
+  });
+
+  const initialRecord = {
+    sha: originalTag,
+    releaseDirectory: resolve(import.meta.dirname, ".."),
+    imageIds: inspectTagImageIds(originalTag),
+    configurationHash: currentConfigHash,
+    settings: {
+      ADMIN_ALLOWED_ORIGINS: adminOrigin,
+      H5_ALLOWED_ORIGINS: "",
+      API_TRUSTED_PROXY_CIDRS: trustedProxy,
+      PROXY_SUBNET: proxySubnet,
+      PROXY_WEB_IP: proxyWebIp,
+    },
+    tls: false,
+    publicUrl: "",
+    history: [
+      {
+        sha: originalTag,
+        releaseDirectory: legacyDir,
+        imageIds: inspectTagImageIds(originalTag),
+        configurationHash: legacyHash,
+        tls: false,
+        publicUrl: "",
+      },
+    ],
+  };
   writeFileSync(
     join(releaseState, "current.json"),
-    JSON.stringify({
-      sha: originalTag,
-      releaseDirectory: resolve(import.meta.dirname, ".."),
-      configurationHash: configurationHash(
-        JSON.parse(compose(["config", "--format", "json"], originalTag)),
-      ),
-    }),
+    JSON.stringify(initialRecord),
   );
+
   const localOperations = {
     // The smoke seam uses locally built tags instead of a registry manifest.
-    releaseContext(_tag, record) {
+    releaseContext(tag, record) {
       return (
         record || {
           releaseDirectory: resolve(import.meta.dirname, ".."),
+          imageIds: inspectTagImageIds(tag),
           tls: false,
           publicUrl: "",
         }
@@ -398,12 +780,137 @@ try {
     verifyApplication,
     verifyPublicApplication,
   };
-  await release(successTag, localOperations, releaseState);
-  assert.equal(
-    JSON.parse(readFileSync(join(releaseState, "current.json"), "utf8")).sha,
-    successTag,
+  const maintainOps = {
+    ...localOperations,
+    verifyOriginGate: defaultVerifyOriginGate,
+  };
+
+  // Roll back across topology to legacy default network while preserving smoke-competition.
+  await maintain(
+    "rollback",
+    {
+      sha: originalTag,
+      configurationHash: legacyHash,
+      skipManagedDirCheck: true,
+    },
+    maintainOps,
+    releaseState,
   );
-  await assert.rejects(release(failedTag, localOperations, releaseState));
+  base = `http://${compose(["port", "web", "80"]).trim()}`;
+  assert.equal(
+    (await json("/api/v1/competitions/smoke-competition")).id,
+    "smoke-competition",
+  );
+  const legacyDbNet = Object.keys(
+    JSON.parse(docker(["inspect", compose(["ps", "-q", "db"]).trim()]))[0]
+      .NetworkSettings.Networks,
+  );
+  assert.deepEqual(legacyDbNet, [`${project}_default`]);
+
+  // Migrate from legacy default topology -> segregated proxy/internal + rotated Origin.
+  const rotatedOrigin = "https://admin-rotated.invalid";
+  await maintain(
+    "apply",
+    {
+      sha: successTag,
+      proxySubnet,
+      proxyWebIp,
+      trustedProxy,
+      adminOrigins: rotatedOrigin,
+      skipManagedDirCheck: true,
+    },
+    maintainOps,
+    releaseState,
+  );
+  base = `http://${compose(["port", "web", "80"]).trim()}`;
+  assert.equal(
+    (
+      await fetch(`${base}/api/v1/admin/auth/login`, {
+        method: "OPTIONS",
+        headers: {
+          origin: rotatedOrigin,
+          "access-control-request-method": "POST",
+        },
+      })
+    ).status,
+    204,
+  );
+  assert.equal(
+    (
+      await fetch(`${base}/api/v1/admin/auth/login`, {
+        method: "OPTIONS",
+        headers: {
+          origin: adminOrigin,
+          "access-control-request-method": "POST",
+        },
+      })
+    ).status,
+    403,
+  );
+
+  // Inject real Stage 2 failure on maintain("apply") and confirm rollback preserves successTag & rotatedOrigin.
+  await assert.rejects(
+    maintain(
+      "apply",
+      {
+        sha: successTag,
+        proxySubnet,
+        proxyWebIp,
+        trustedProxy,
+        adminOrigins: adminOrigin,
+        skipManagedDirCheck: true,
+      },
+      {
+        ...maintainOps,
+        async verifyOriginGate(ctx, baseUrl, runComposeArg, tagArg, extraArg) {
+          if (ctx?.settings?.ADMIN_ALLOWED_ORIGINS === adminOrigin) {
+            throw new Error("Injected stage 2 origin failure");
+          }
+          await maintainOps.verifyOriginGate(
+            ctx,
+            baseUrl,
+            runComposeArg,
+            tagArg,
+            extraArg,
+          );
+        },
+      },
+      releaseState,
+    ),
+    (error) =>
+      /Maintenance failed; release state was not advanced/.test(
+        error.message,
+      ) &&
+      !/ROLLBACK FAILED/.test(error.message) &&
+      !/ROLLBACK FAILED/.test(error.cause?.message || ""),
+  );
+  assert.equal(
+    JSON.parse(readFileSync(join(releaseState, "current.json"), "utf8"))
+      .settings.ADMIN_ALLOWED_ORIGINS,
+    rotatedOrigin,
+  );
+
+  // Restore adminOrigin via maintain("apply"), then exercise failedTag rejection in regular release().
+  await maintain(
+    "apply",
+    {
+      sha: successTag,
+      proxySubnet,
+      proxyWebIp,
+      trustedProxy,
+      adminOrigins: adminOrigin,
+      skipManagedDirCheck: true,
+    },
+    maintainOps,
+    releaseState,
+  );
+  await assert.rejects(
+    release(failedTag, localOperations, releaseState),
+    (error) =>
+      /Deployment failed; release state was not advanced/.test(error.message) &&
+      !/ROLLBACK FAILED/.test(error.message) &&
+      !/ROLLBACK FAILED/.test(error.cause?.message || ""),
+  );
   assert.equal(
     JSON.parse(readFileSync(join(releaseState, "current.json"), "utf8")).sha,
     successTag,
@@ -415,7 +922,7 @@ try {
     "smoke-competition",
   );
   console.log(
-    "PASS: actual isolated release, failed candidate recovery and preserved business data",
+    "PASS: legacy<->segregated maintenance transition, real failure recovery, cross-topology rollback, and preserved business data",
   );
 
   compose(["stop", "db"]);

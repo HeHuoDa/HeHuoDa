@@ -15,6 +15,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB}
     volumes:
       - database:/var/lib/postgresql/data
+    networks:
+      - internal
     restart: unless-stopped
     healthcheck:
       test:
@@ -45,6 +47,7 @@ services:
       ADMIN_RATE_LOGIN_ACCOUNT: ${ADMIN_RATE_LOGIN_ACCOUNT:-5}
       ADMIN_RATE_LOGIN_SOURCE: ${ADMIN_RATE_LOGIN_SOURCE:-30}
       ADMIN_RATE_LOGIN_GLOBAL: ${ADMIN_RATE_LOGIN_GLOBAL:-100}
+      API_TRUSTED_PROXY_CIDRS: ${API_TRUSTED_PROXY_CIDRS:-}
       INGESTION_ENABLED: ${INGESTION_ENABLED:-false}
       INGESTION_RAW_DAYS: ${INGESTION_RAW_DAYS:-30}
       # 磁盘余量告警门槛（MiB），只影响日志告警，不改变就绪判定。
@@ -74,6 +77,9 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    networks:
+      - proxy
+      - internal
     restart: unless-stopped
     stop_grace_period: 30s
     healthcheck:
@@ -100,6 +106,9 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    networks:
+      proxy:
+        ipv4_address: ${PROXY_WEB_IP:-172.29.227.10}
     restart: unless-stopped
     healthcheck:
       test: [CMD, wget, -q, --spider, http://127.0.0.1/_health]
@@ -107,6 +116,16 @@ services:
       timeout: 5s
       retries: 12
     logging: *logging
+
+networks:
+  proxy:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${PROXY_SUBNET:-172.29.227.0/24}
+  internal:
+    driver: bridge
+    internal: true
 
 volumes:
   database:

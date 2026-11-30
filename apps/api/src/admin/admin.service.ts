@@ -7,6 +7,7 @@ import { ConfigService } from "@nestjs/config";
 import { randomBytes } from "node:crypto";
 import type { PoolClient } from "pg";
 import { DatabaseService } from "../database/database.service.js";
+import { AuthClock } from "../auth/auth-clock.js";
 import { AuthRepository } from "../auth/auth.repository.js";
 import { AuthRateLimiter } from "../auth/auth-rate-limiter.js";
 import { createApiError } from "../common/api-error.js";
@@ -38,6 +39,7 @@ export class AdminService {
     private readonly config: ConfigService,
     private readonly students: AuthRepository,
     private readonly limiter: AuthRateLimiter,
+    private readonly clock: AuthClock,
   ) {}
 
   origins(): string[] {
@@ -94,7 +96,7 @@ export class AdminService {
     requestId: string,
     oldCookie?: string,
   ) {
-    const now = new Date();
+    const now = this.clock.now();
     await this.database.pool.query(
       "DELETE FROM auth_rate_limits WHERE kind LIKE 'admin-login-%' AND window_started_at < $1",
       [new Date(now.getTime() - 3600000)],

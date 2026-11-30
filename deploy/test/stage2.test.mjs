@@ -11,6 +11,7 @@ import {
   listTaskResources,
   parseEnv,
   readLabel,
+  stage2ComposeEnv,
 } from "../stage2.mjs";
 
 const valid = {
@@ -24,6 +25,9 @@ const valid = {
     "postgresql://stage2:synthetic-password@db:5432/hehuoda_stage2_test",
   HTTP_BIND: "127.0.0.1",
   HTTP_PORT: "18080",
+  PROXY_SUBNET: "172.29.228.0/24",
+  PROXY_WEB_IP: "172.29.228.10",
+  API_TRUSTED_PROXY_CIDRS: "172.29.228.10/32",
   INGESTION_ENABLED: "false",
   WECHAT_LOGIN_ENABLED: "false",
   CAMPUS_VERIFICATION_ENABLED: "false",
@@ -67,6 +71,15 @@ test("production identity, public binding and enabled integrations are rejected"
       /POSTGRES_USER/,
     ],
     [{ IMAGE_TAG: "abc" }, /40 位/],
+    [
+      {
+        PROXY_SUBNET: "172.29.227.0/24",
+        PROXY_WEB_IP: "172.29.227.10",
+        API_TRUSTED_PROXY_CIDRS: "172.29.227.10/32",
+      },
+      /172\.29\.227\.0\/24/,
+    ],
+    [{ API_TRUSTED_PROXY_CIDRS: "172.29.228.0/24" }, /PROXY_WEB_IP\/32/],
   ];
   for (const [patch, pattern] of cases) {
     const result = checkStage2Env({ ...valid, ...patch });
@@ -351,4 +364,45 @@ test("cleanup reports resources it failed to delete", () => {
   assert.equal(result.failed.length, 1);
   assert.match(result.failed[0], /hehuoda-stage2-api-1/);
   assert.match(result.failed[0], /in use/);
+});
+
+test("stage2ComposeEnv uses strict host allowlist so ambient app/compose variables cannot override .env", () => {
+  const sanitized = stage2ComposeEnv({
+    PATH: "/usr/bin",
+    DOCKER_HOST: "unix:///var/run/docker.sock",
+    PROXY_SUBNET: "172.29.227.0/24",
+    PROXY_WEB_IP: "172.29.227.10",
+    API_TRUSTED_PROXY_CIDRS: "172.29.227.10/32",
+    ADMIN_ALLOWED_ORIGINS: "https://hehuoda.xyz",
+    H5_ALLOWED_ORIGINS: "https://h5.hehuoda.xyz",
+    COMPOSE_PROJECT_NAME: "hehuoda-deploy",
+    IMAGE_TAG: "deadbeef",
+    IMAGE_PREFIX: "prod",
+    HTTP_PORT: "80",
+    HTTP_BIND: "0.0.0.0",
+    CAMPUS_VERIFICATION_ENABLED: "true",
+    API_IMAGE: "evil/api:latest",
+    WEB_IMAGE: "evil/web:latest",
+    DATABASE_URL: "postgresql://wrong:pw@db:5432/wrong",
+  });
+  assert.equal(sanitized.PATH, "/usr/bin");
+  assert.equal(sanitized.DOCKER_HOST, "unix:///var/run/docker.sock");
+  for (const key of [
+    "PROXY_SUBNET",
+    "PROXY_WEB_IP",
+    "API_TRUSTED_PROXY_CIDRS",
+    "ADMIN_ALLOWED_ORIGINS",
+    "H5_ALLOWED_ORIGINS",
+    "COMPOSE_PROJECT_NAME",
+    "IMAGE_TAG",
+    "IMAGE_PREFIX",
+    "HTTP_PORT",
+    "HTTP_BIND",
+    "CAMPUS_VERIFICATION_ENABLED",
+    "API_IMAGE",
+    "WEB_IMAGE",
+    "DATABASE_URL",
+  ]) {
+    assert.equal(key in sanitized, false);
+  }
 });

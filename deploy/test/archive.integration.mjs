@@ -27,6 +27,8 @@ test(
     const root = mkdtempSync(join(tmpdir(), "hehuoda-archive-integration-"));
     const project = `hehuoda-archive-${randomBytes(6).toString("hex")}`;
     const password = randomBytes(24).toString("hex");
+    const proxyNetwork = `172.30.${randomBytes(1)[0]}`;
+    const proxyWebIp = `${proxyNetwork}.10`;
     const env = {
       ...process.env,
       COMPOSE_PROJECT_NAME: project,
@@ -37,6 +39,9 @@ test(
       HTTP_BIND: "127.0.0.1",
       HTTP_PORT: "0",
       INGESTION_ENABLED: "false",
+      PROXY_SUBNET: `${proxyNetwork}.0/24`,
+      PROXY_WEB_IP: proxyWebIp,
+      API_TRUSTED_PROXY_CIDRS: `${proxyWebIp}/32`,
       DEPLOY_ROOT: root,
       DEPLOY_ENV_FILE: join(root, ".env"),
       DEPLOY_STATE_DIR: join(root, "state"),
@@ -47,7 +52,14 @@ test(
     };
     writeFileSync(
       env.DEPLOY_ENV_FILE,
-      "# isolated integration configuration\n",
+      // Retained releases without a snapshot read proxy settings from the env file.
+      [
+        "# isolated integration configuration",
+        `PROXY_SUBNET=${env.PROXY_SUBNET}`,
+        `PROXY_WEB_IP=${env.PROXY_WEB_IP}`,
+        `API_TRUSTED_PROXY_CIDRS=${env.API_TRUSTED_PROXY_CIDRS}`,
+        "",
+      ].join("\n"),
       { mode: 0o600 },
     );
     const aliases = [];
