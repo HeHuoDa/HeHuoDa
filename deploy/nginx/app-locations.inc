@@ -3,7 +3,9 @@ absolute_redirect off;
 location = /api { return 404; }
 location = /_health { access_log off; return 200 "ok\n"; }
 location ^~ /api/ {
-    proxy_pass http://api:3001;
+    resolver 127.0.0.11 valid=5s ipv6=off;
+    set $api_upstream http://api:3001;
+    proxy_pass $api_upstream;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
