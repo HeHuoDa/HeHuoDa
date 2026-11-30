@@ -18,6 +18,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertIpInsideSubnet, cidrsOverlap } from "./maintain.mjs";
 
 export const STAGE2_TASK = "issue206-stage2";
 export const STAGE_TASK_LABEL = "hehuoda.task";
@@ -61,7 +62,11 @@ const REQUIRED_KEYS = [
   "DATABASE_URL",
   "HTTP_BIND",
   "HTTP_PORT",
+  "PROXY_SUBNET",
+  "PROXY_WEB_IP",
+  "API_TRUSTED_PROXY_CIDRS",
 ];
+const PRODUCTION_DEFAULT_PROXY_SUBNET = "172.29.227.0/24";
 
 /**
  * 校验测试环境配置与生产隔离。返回 { ok, failures, warnings }；
@@ -106,6 +111,25 @@ export function checkStage2Env(env) {
     !/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(env.ADMIN_ALLOWED_ORIGINS)
   )
     warnings.push("ADMIN_ALLOWED_ORIGINS 不是精确 HTTPS Origin");
+
+  if (env.PROXY_SUBNET && env.PROXY_WEB_IP) {
+    try {
+      assertIpInsideSubnet(env.PROXY_WEB_IP, env.PROXY_SUBNET);
+      if (cidrsOverlap(env.PROXY_SUBNET, PRODUCTION_DEFAULT_PROXY_SUBNET)) {
+        failures.push(
+          "PROXY_SUBNET 不能与生产默认代理网段 172.29.227.0/24 重叠",
+        );
+      }
+      if (
+        env.API_TRUSTED_PROXY_CIDRS &&
+        env.API_TRUSTED_PROXY_CIDRS !== `${env.PROXY_WEB_IP}/32`
+      ) {
+        failures.push("API_TRUSTED_PROXY_CIDRS 必须精确等于 PROXY_WEB_IP/32");
+      }
+    } catch {
+      failures.push("PROXY_SUBNET 或 PROXY_WEB_IP 格式无效");
+    }
+  }
 
   if (!(env.POSTGRES_DB ?? "").endsWith("_test"))
     warnings.push("POSTGRES_DB 建议以 _test 结尾，便于区分生产库");
@@ -331,8 +355,47 @@ function preflight(envFile) {
   return report;
 }
 
+// 仅透传宿主与 Docker CLI 传输所需的最小环境变量，阻断任何未枚举的应用/Compose 环境变量覆盖 --env-file。
+const STAGE2_HOST_ENV_ALLOWLIST = [
+  "PATH",
+  "PATHEXT",
+  "HOME",
+  "USERPROFILE",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "SYSTEMROOT",
+  "WINDIR",
+  "COMSPEC",
+  "TEMP",
+  "TMP",
+  "TMPDIR",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "DOCKER_HOST",
+  "DOCKER_CONTEXT",
+  "DOCKER_CONFIG",
+  "DOCKER_TLS_VERIFY",
+  "DOCKER_CERT_PATH",
+  "DOCKER_API_VERSION",
+  "XDG_RUNTIME_DIR",
+  "LANG",
+  "LC_ALL",
+];
+
+export function stage2ComposeEnv(baseEnv = process.env) {
+  const env = {};
+  for (const key of STAGE2_HOST_ENV_ALLOWLIST) {
+    if (baseEnv[key] !== undefined) env[key] = baseEnv[key];
+  }
+  return env;
+}
+
 function composeStatus(envFile, args, options = {}) {
-  return docker([...composeArgs(envFile), ...args], options);
+  loadGuardedEnv(envFile);
+  return docker([...composeArgs(envFile), ...args], {
+    ...options,
+    env: stage2ComposeEnv(options.env ?? process.env),
+  });
 }
 
 /**
