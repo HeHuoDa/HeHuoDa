@@ -1,3 +1,5 @@
+import { jest } from "@jest/globals";
+import { AuthClock } from "../src/auth/auth-clock.js";
 import { createHttpAdapter } from "../src/config/http-adapter.js";
 import { authTestApp } from "./auth-fixture.js";
 import { schoolLoginFixture } from "./school-login-fixture.js";
@@ -52,6 +54,10 @@ describe("HTTP 来源预算的可信单层代理", () => {
       ADMIN_RATE_LOGIN_ACCOUNT: "100",
       ADMIN_RATE_LOGIN_GLOBAL: "100",
     });
+    // 固定同一限流窗口，避免请求跨真实时间的整分钟边界。
+    const clock = jest
+      .spyOn(test.app.get(AuthClock), "now")
+      .mockReturnValue(new Date("2026-11-30T13:11:59.900Z"));
     try {
       const attempt = (username: string, remoteAddress: string, xff: string) =>
         test.request(
@@ -86,7 +92,13 @@ describe("HTTP 来源预算的可信单层代理", () => {
       expect(
         (await attempt("user-f", "172.29.227.99", "198.51.100.4")).statusCode,
       ).toBe(429);
+
+      clock.mockReturnValue(new Date("2026-11-30T13:12:00.000Z"));
+      expect(
+        (await attempt("user-g", "172.29.227.10", "198.51.100.1")).statusCode,
+      ).toBe(401);
     } finally {
+      clock.mockRestore();
       await test.close();
     }
   });
