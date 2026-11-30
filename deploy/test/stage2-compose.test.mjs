@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { stage2ComposeEnv } from "../stage2.mjs";
 
 const docker = process.env.DOCKER_BIN || "docker";
 const available =
@@ -31,6 +32,9 @@ test(
         "DATABASE_URL=postgresql://stage2:synthetic-password@db:5432/hehuoda_stage2_test",
         "HTTP_BIND=127.0.0.1",
         "HTTP_PORT=18080",
+        "PROXY_SUBNET=172.29.228.0/24",
+        "PROXY_WEB_IP=172.29.228.10",
+        "API_TRUSTED_PROXY_CIDRS=172.29.228.10/32",
         "INGESTION_ENABLED=false",
         "",
       ].join("\n"),
@@ -39,8 +43,6 @@ test(
       docker,
       [
         "compose",
-        "--project-name",
-        "hehuoda-stage2",
         "--env-file",
         envFile,
         "-f",
@@ -53,12 +55,23 @@ test(
         "--format",
         "json",
       ],
-      { encoding: "utf8" },
+      {
+        encoding: "utf8",
+        env: stage2ComposeEnv({
+          ...process.env,
+          HTTP_BIND: "0.0.0.0",
+          CAMPUS_VERIFICATION_ENABLED: "true",
+          API_IMAGE: "evil/api:latest",
+          PROXY_SUBNET: "172.29.227.0/24",
+          COMPOSE_PROJECT_NAME: "hehuoda-deploy",
+        }),
+      },
     );
     assert.equal(result.status, 0, result.stderr);
     const config = JSON.parse(result.stdout);
 
-    // 独立项目名；数据库不发布端口；入口只在回环地址。
+    // 独立项目名只来自 `.env` 模板：这里故意在宿主环境泄漏生产项目名，
+    // 且不再显式传 --project-name，由 `stage2ComposeEnv` 白名单真正阻断。
     assert.equal(config.name, "hehuoda-stage2");
     assert.equal(config.services.db.ports, undefined);
     assert.equal(config.services.api.ports, undefined);
@@ -89,9 +102,18 @@ test(
         config.services[service].labels["hehuoda.task"],
         "issue206-stage2",
       );
+    for (const network of ["proxy", "internal"])
+      assert.equal(
+        config.networks[network].labels["hehuoda.task"],
+        "issue206-stage2",
+      );
     assert.equal(
-      config.networks.default.labels["hehuoda.task"],
-      "issue206-stage2",
+      config.services.web.networks.proxy.ipv4_address,
+      "172.29.228.10",
+    );
+    assert.equal(
+      config.services.api.environment.API_TRUSTED_PROXY_CIDRS,
+      "172.29.228.10/32",
     );
     assert.equal(
       config.volumes.database.labels["hehuoda.task"],
@@ -119,7 +141,15 @@ test(
     // 磁盘告警门槛必须真的注入容器，否则写在模板里也只是死配置。
     assert.equal(config.services.api.environment.DISK_WARNING_MIB, "5120");
     assert.equal(config.services.api.environment.DISK_CRITICAL_MIB, "1024");
-    // 生产项目名不会被覆盖文件写成默认值。
+    // 生产项目名与代理段不会被覆盖，镜像来自 .env 模板而非宿主环境。
     assert.notEqual(config.name, "hehuoda-deploy");
+    assert.equal(
+      config.services.api.image,
+      `hehuoda-local/api:${"b".repeat(40)}`,
+    );
+    assert.equal(
+      config.networks.proxy.ipam.config[0].subnet,
+      "172.29.228.0/24",
+    );
   },
 );

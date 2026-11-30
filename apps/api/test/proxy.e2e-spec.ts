@@ -1,4 +1,7 @@
 import { createHttpAdapter } from "../src/config/http-adapter.js";
+import { authTestApp } from "./auth-fixture.js";
+import { schoolLoginFixture } from "./school-login-fixture.js";
+
 describe("HTTP 来源预算的可信单层代理", () => {
   it("默认直接模式忽略客户端伪造转发头", async () => {
     const server = createHttpAdapter().getInstance();
@@ -39,6 +42,93 @@ describe("HTTP 来源预算的可信单层代理", () => {
       }
     } finally {
       await server.close();
+    }
+  });
+
+  it("真实管理端登录限流按可信代理转发来源隔离计数，且不信任非指定最近一跳", async () => {
+    const test = await authTestApp({
+      API_TRUSTED_PROXY_CIDRS: "172.29.227.10/32",
+      ADMIN_RATE_LOGIN_SOURCE: "1",
+      ADMIN_RATE_LOGIN_ACCOUNT: "100",
+      ADMIN_RATE_LOGIN_GLOBAL: "100",
+    });
+    try {
+      const attempt = (username: string, remoteAddress: string, xff: string) =>
+        test.request(
+          "POST",
+          "admin/auth/login",
+          { username, password: "wrong-password" },
+          { origin: "http://localhost:5173", "x-forwarded-for": xff },
+          remoteAddress,
+        );
+
+      // 同一可信 Nginx 代理转发的两个不同客户端来源各自拥有独立预算
+      expect(
+        (await attempt("user-a", "172.29.227.10", "198.51.100.1")).statusCode,
+      ).toBe(401);
+      expect(
+        (await attempt("user-b", "172.29.227.10", "198.51.100.1")).statusCode,
+      ).toBe(429);
+      expect(
+        (await attempt("user-c", "172.29.227.10", "198.51.100.2")).statusCode,
+      ).toBe(401);
+
+      // 客户端伪造前缀不能绕过最近一跳来源限流
+      expect(
+        (await attempt("user-d", "172.29.227.10", "203.0.113.50, 198.51.100.1"))
+          .statusCode,
+      ).toBe(429);
+
+      // 非指定最近一跳携带 X-Forwarded-For 时忽略转发头，按直连地址限流
+      expect(
+        (await attempt("user-e", "172.29.227.99", "198.51.100.3")).statusCode,
+      ).toBe(401);
+      expect(
+        (await attempt("user-f", "172.29.227.99", "198.51.100.4")).statusCode,
+      ).toBe(429);
+    } finally {
+      await test.close();
+    }
+  });
+
+  it("真实校园认证限流按可信代理转发来源隔离计数，且不信任伪造转发头", async () => {
+    const test = await schoolLoginFixture({
+      API_TRUSTED_PROXY_CIDRS: "172.29.227.10/32",
+      CAMPUS_RATE_CHALLENGE_SOURCE: 1,
+      CAMPUS_RATE_LOGIN_SOURCE: 1,
+    });
+    try {
+      const challenge = (remoteAddress: string, xff: string) =>
+        test.request(
+          "POST",
+          "auth/school/challenges",
+          {},
+          { origin: "https://h5.example", "x-forwarded-for": xff },
+          remoteAddress,
+        );
+
+      expect(
+        (await challenge("172.29.227.10", "198.51.100.11")).statusCode,
+      ).toBe(201);
+      expect(
+        (await challenge("172.29.227.10", "198.51.100.11")).statusCode,
+      ).toBe(429);
+      expect(
+        (await challenge("172.29.227.10", "198.51.100.12")).statusCode,
+      ).toBe(201);
+      expect(
+        (await challenge("172.29.227.10", "203.0.113.50, 198.51.100.11"))
+          .statusCode,
+      ).toBe(429);
+
+      expect(
+        (await challenge("172.29.227.99", "198.51.100.13")).statusCode,
+      ).toBe(201);
+      expect(
+        (await challenge("172.29.227.99", "198.51.100.14")).statusCode,
+      ).toBe(429);
+    } finally {
+      await test.close();
     }
   });
 });

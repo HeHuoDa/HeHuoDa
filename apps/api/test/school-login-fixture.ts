@@ -1,10 +1,7 @@
 import { Module } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { NestFactory } from "@nestjs/core";
-import {
-  FastifyAdapter,
-  type NestFastifyApplication,
-} from "@nestjs/platform-fastify";
+import { type NestFastifyApplication } from "@nestjs/platform-fastify";
 import {
   SchoolAuthClient,
   type AuthHttpResponse,
@@ -27,6 +24,7 @@ import { SchoolLoginController } from "../src/campus/school-login.controller.js"
 import { SchoolLoginService } from "../src/campus/school-login.service.js";
 import { DatabaseService } from "../src/database/database.service.js";
 import { configureApp } from "../src/configure-app.js";
+import { createHttpAdapter } from "../src/config/http-adapter.js";
 import { testDatabase } from "./competition-fixture.js";
 import {
   challengeResponse,
@@ -185,7 +183,11 @@ export async function schoolLoginFixture(
   class TestModule {}
   const app = await NestFactory.create<NestFastifyApplication>(
     TestModule,
-    new FastifyAdapter(),
+    createHttpAdapter(
+      typeof overrides.API_TRUSTED_PROXY_CIDRS === "string"
+        ? overrides.API_TRUSTED_PROXY_CIDRS
+        : undefined,
+    ),
     { logger: false, abortOnError: false },
   );
   configureApp(app);
@@ -196,10 +198,12 @@ export async function schoolLoginFixture(
     path: string,
     payload?: unknown,
     tokenOrHeaders?: string | Record<string, string>,
+    remoteAddress?: string,
   ) =>
     app.inject({
       method,
       url: "/api/v1/" + path,
+      ...(remoteAddress ? { remoteAddress } : {}),
       headers: {
         ...(typeof tokenOrHeaders === "string"
           ? { authorization: "Bearer " + tokenOrHeaders }

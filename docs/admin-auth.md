@@ -26,7 +26,7 @@ Origin 包含协议、主机和必要端口，不含路径或结尾斜杠，不�
 
 三个预算均为 PostgreSQL 持久化的60秒固定窗口；失败同样计数，跨窗口边界最多可能出现双倍瞬时预算。先检查全局预算，再分配账号／来源键，避免随机用户名无限增加窗口行；旧管理员窗口在下次登录时清理，保留约1小时。管理员键有独立前缀，不与学生键混用。来源取 Fastify `request.ip`，仅 `API_TRUSTED_PROXY_CIDRS` 明确允许的最近一跳代理可提供转发来源；不能无条件相信 `X-Forwarded-For`。
 
-现行生产 Compose 暂未划分隔离网络与注入可信代理网段（由 #227 落实），Nginx 后的管理请求会合并计入同一来源预算；账号与全局预算仍生效，但来源限频暂不区分真实客户端。正式开放管理后台前须按 #227 完成网络分段与最近一跳边界验证。
+`compose.deploy.yaml` 已划定 `proxy`（`web` 固定地址）与 `internal`（`internal: true`）隔离网络并透传 `API_TRUSTED_PROXY_CIDRS`。启用线上管理端来源或切换网络拓扑时，须通过 `deploy/maintain.mjs`（见[部署与恢复](deployment.md#http-与-https)）将 `ADMIN_ALLOWED_ORIGINS` 与 `API_TRUSTED_PROXY_CIDRS` 写入版本级非秘密配置快照，避免改动共享 `.env` 导致保留版本的历史指纹漂移。
 
 ## HTTP 契约
 

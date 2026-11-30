@@ -1,11 +1,9 @@
 import { NestFactory } from "@nestjs/core";
-import {
-  FastifyAdapter,
-  type NestFastifyApplication,
-} from "@nestjs/platform-fastify";
+import { type NestFastifyApplication } from "@nestjs/platform-fastify";
 import type { LightMyRequestResponse } from "fastify";
 import type { Pool } from "pg";
 import { configureApp } from "../src/configure-app.js";
+import { createHttpAdapter } from "../src/config/http-adapter.js";
 import { testDatabase } from "./competition-fixture.js";
 
 const ENV_KEYS = [
@@ -27,6 +25,7 @@ const ENV_KEYS = [
   "ADMIN_RATE_LOGIN_SOURCE",
   "ADMIN_RATE_LOGIN_ACCOUNT",
   "ADMIN_RATE_LOGIN_GLOBAL",
+  "API_TRUSTED_PROXY_CIDRS",
   "CAMPUS_VERIFICATION_ENABLED",
   "CAMPUS_TERMS",
 ] as const;
@@ -61,6 +60,7 @@ export interface AuthTestApp {
     url: string,
     payload?: unknown,
     headers?: Record<string, string>,
+    remoteAddress?: string,
   ): Promise<LightMyRequestResponse>;
   close(): Promise<void>;
   restart(): Promise<void>;
@@ -85,7 +85,7 @@ export async function authTestApp(
   const { AppModule } = await import("../src/app.module.js");
   let app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
-    new FastifyAdapter(),
+    createHttpAdapter(process.env.API_TRUSTED_PROXY_CIDRS ?? ""),
     { logger: false, abortOnError: false },
   );
   try {
@@ -107,7 +107,7 @@ export async function authTestApp(
       await app.close();
       app = await NestFactory.create<NestFastifyApplication>(
         AppModule,
-        new FastifyAdapter(),
+        createHttpAdapter(process.env.API_TRUSTED_PROXY_CIDRS ?? ""),
         { logger: false, abortOnError: false },
       );
       configureApp(app);
@@ -116,10 +116,11 @@ export async function authTestApp(
       instance = app.getHttpAdapter().getInstance();
       test.app = app;
     },
-    request(method, url, payload, headers) {
+    request(method, url, payload, headers, remoteAddress) {
       return instance.inject({
         method,
         url: "/api/v1/" + url,
+        ...(remoteAddress ? { remoteAddress } : {}),
         payload: payload === undefined ? undefined : JSON.stringify(payload),
         headers:
           payload === undefined
