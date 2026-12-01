@@ -12,11 +12,16 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { colleges } from "../packages/client-domain/src/colleges.ts";
+import { captureBuildSource, h5BuildInfo } from "./build-source.mjs";
 import {
   verifyAdminCompetition,
   verifyAdminRoutes,
 } from "./test/admin-smoke.mjs";
 
+const buildSource = captureBuildSource(resolve(import.meta.dirname, ".."), {
+  sha: process.env.IMAGE_TAG,
+  tag: process.env.RELEASE_GIT_TAG,
+});
 const temporary = mkdtempSync(join(tmpdir(), "hehuoda-image-smoke-"));
 const project = `hehuoda-smoke-${randomBytes(6).toString("hex")}`;
 const password = randomBytes(24).toString("hex");
@@ -41,7 +46,10 @@ Object.assign(process.env, {
   DEPLOY_TLS: "false",
   DEPLOY_PUBLIC_URL: "",
   IMAGE_PREFIX: process.env.IMAGE_PREFIX || "hehuoda-local",
-  IMAGE_TAG: process.env.IMAGE_TAG || "0".repeat(40),
+  IMAGE_TAG: buildSource.gitSha,
+  RELEASE_GIT_SHA: buildSource.gitSha,
+  RELEASE_GIT_TAG: buildSource.gitTag || "",
+  RELEASE_LOCK_SHA256: buildSource.lockSha256,
   DEPLOY_ENV_FILE: join(temporary, ".env"),
   DEPLOY_BACKUP_DIR: join(temporary, "backups"),
   DEPLOY_STATE_DIR:
@@ -69,8 +77,18 @@ const { maintain, defaultVerifyOriginGate } = await import("./maintain.mjs");
 const { backup, verifyBackup } = await import("./backup.mjs");
 let base;
 const imageAliases = [];
+let webImageId;
 try {
-  if (!process.argv.includes("--no-build")) compose(["build", "api", "web"]);
+  if (!process.argv.includes("--no-build")) {
+    compose(["build", "api", "web"]);
+    assert.deepEqual(
+      captureBuildSource(resolve(import.meta.dirname, ".."), {
+        sha: buildSource.gitSha,
+        tag: buildSource.gitTag,
+      }),
+      buildSource,
+    );
+  }
   compose(["up", "-d", "--wait", "--wait-timeout", "120", "db"]);
   compose(["up", "-d", "--no-deps", "api"]);
   waitFor(() => {
@@ -95,6 +113,34 @@ try {
     ]);
   compose(["up", "-d", "--wait", "--wait-timeout", "180", "api", "web"]);
   compose(["exec", "-T", "web", "nginx", "-t"]);
+  const webContainer = compose(["ps", "-q", "web"]);
+  webImageId = docker(["inspect", "--format", "{{.Image}}", webContainer]);
+  assert.match(webImageId, /^sha256:[a-f0-9]{64}$/);
+  assert.equal(
+    webImageId,
+    docker([
+      "image",
+      "inspect",
+      "--format",
+      "{{.Id}}",
+      `${process.env.IMAGE_PREFIX}/web:${buildSource.gitSha}`,
+    ]),
+  );
+  compose([
+    "exec",
+    "-T",
+    "web",
+    "sh",
+    "-ec",
+    `cd /usr/share/nginx/html
+     maps=$(find . -iname '*.map')
+     test -z "$maps" || { echo 'Public source map files found'; exit 1; }
+     if grep -rlE '(//|/[*])[[:space:]]*[#@][[:space:]]*sourceMappingURL[[:space:]]*=' .; then
+       echo 'Public source map references found'; exit 1
+     else
+       test "$?" -eq 1
+     fi`,
+  ]);
   // Exercise the deployed package rather than workspace source or host dist.
   compose([
     "exec",
@@ -290,6 +336,7 @@ try {
     return response.json();
   }
   const home = await fetch(base);
+  assert.deepEqual(await json("/h5-build.json"), h5BuildInfo(buildSource));
   assert.equal(home.status, 200);
   assert.match(home.headers.get("cache-control") || "", /no-store/);
   const html = await home.text();
@@ -1004,4 +1051,12 @@ try {
     }
   }
   rmSync(temporary, { recursive: true, force: true });
+}
+
+if (!process.exitCode && process.env.H5_SMOKE_EVIDENCE) {
+  writeFileSync(
+    process.env.H5_SMOKE_EVIDENCE,
+    JSON.stringify({ ...h5BuildInfo(buildSource), webImageId }) + "\n",
+    { flag: "wx" },
+  );
 }

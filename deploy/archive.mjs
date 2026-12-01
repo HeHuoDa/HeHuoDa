@@ -5,12 +5,14 @@ import {
   mkdirSync,
   renameSync,
   statSync,
+  readFileSync,
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readManifest, validateManifest } from "./manifest.mjs";
+import { h5BuildInfo } from "./build-source.mjs";
 
 const shaPattern = /^[a-f0-9]{40}$/;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -68,6 +70,7 @@ export async function createArchiveManifest({
   runAttempt,
   imagePrefix,
   inspectImage,
+  h5SmokeEvidence,
 }) {
   requireRunMetadata({ sha, repository, runId, runAttempt, imagePrefix });
   const archivePath = join(directory, "images.tar.gz");
@@ -83,6 +86,16 @@ export async function createArchiveManifest({
   };
   const api = readImageMetadata(inspectImage, images.api);
   const web = readImageMetadata(inspectImage, images.web);
+  if (h5SmokeEvidence !== undefined) {
+    h5BuildInfo(h5SmokeEvidence);
+    if (
+      h5SmokeEvidence.version !== 1 ||
+      h5SmokeEvidence.apiBaseUrl !== "/api/v1" ||
+      h5SmokeEvidence.gitSha !== sha ||
+      h5SmokeEvidence.webImageId !== web.id
+    )
+      throw new Error("H5 smoke evidence differs from the archive Web image");
+  }
   if (api.platform !== web.platform)
     throw new Error("API and Web images must have the same platform");
 
@@ -166,6 +179,8 @@ async function runCli(args) {
     throw new Error("Invalid archive command arguments");
   const targetDirectory = resolve(directory);
   if (operation === "create") {
+    const evidencePath = process.env.H5_SMOKE_EVIDENCE;
+    if (!evidencePath) throw new Error("H5 smoke evidence is required");
     mkdirSync(targetDirectory, { recursive: true, mode: 0o700 });
     await createArchiveManifest({
       directory: targetDirectory,
@@ -175,6 +190,7 @@ async function runCli(args) {
       runAttempt: process.env.GITHUB_RUN_ATTEMPT,
       imagePrefix: process.env.IMAGE_PREFIX,
       inspectImage: inspectDockerImage,
+      h5SmokeEvidence: JSON.parse(readFileSync(evidencePath, "utf8")),
     });
     process.stdout.write("Verified archive manifest created.\n");
     return;

@@ -1,5 +1,6 @@
 .git
 .worktrees
+.orca
 .agents
 .codex
 .claude
@@ -31,9 +32,13 @@
 **/.secrets
 **/.aws
 **/*.p12
+**/*.jks
+**/*.keystore
+**/*.apk
 **/*.dump
 **/project.private.config.json
 apps/uni/src/manifest.json
+apps/uni/src/static/hehuoda-android-build.json
 apps/uni/unpackage
 .pnpm-store
 .data

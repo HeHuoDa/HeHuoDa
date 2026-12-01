@@ -101,6 +101,10 @@ services:
     build:
       context: .
       target: web
+      args:
+        RELEASE_GIT_SHA: ${RELEASE_GIT_SHA:-}
+        RELEASE_GIT_TAG: ${RELEASE_GIT_TAG:-}
+        RELEASE_LOCK_SHA256: ${RELEASE_LOCK_SHA256:-}
     ports:
       - "${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:-8080}:80"
     depends_on:

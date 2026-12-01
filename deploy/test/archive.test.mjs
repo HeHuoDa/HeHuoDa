@@ -10,20 +10,39 @@ test("archive manifest records the verified images and binds them to exact workf
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const sha = "a".repeat(40);
   writeFileSync(join(directory, "images.tar.gz"), "verified image archive");
-  const manifest = await createArchiveManifest({
+  const options = {
     directory,
     sha,
     repository: "HeHuoDa/HeHuoDa",
     runId: "123456",
     runAttempt: "2",
     imagePrefix: "hehuoda-local",
+    h5SmokeEvidence: {
+      version: 1,
+      gitSha: sha,
+      gitTag: null,
+      lockSha256: "f".repeat(64),
+      apiBaseUrl: "/api/v1",
+      webImageId: `sha256:2`.padEnd(71, "0"),
+    },
     inspectImage(reference) {
       return {
         id: `sha256:${reference.includes("/api:") ? "1" : "2"}`.padEnd(71, "0"),
         platform: "linux/amd64",
       };
     },
-  });
+  };
+  await assert.rejects(
+    createArchiveManifest({
+      ...options,
+      h5SmokeEvidence: {
+        ...options.h5SmokeEvidence,
+        webImageId: `sha256:${"3".repeat(64)}`,
+      },
+    }),
+    /differs from the archive Web image/,
+  );
+  const manifest = await createArchiveManifest(options);
   assert.equal(manifest.version, 2);
   assert.equal(manifest.delivery, "archive");
   assert.equal(manifest.repository, "HeHuoDa/HeHuoDa");
