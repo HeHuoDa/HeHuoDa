@@ -8,6 +8,7 @@ import { ConfigService } from "@nestjs/config";
 import { Cron, ScheduleModule } from "@nestjs/schedule";
 import { DatabaseService } from "../database/database.service.js";
 import { ChannelRoundRunner } from "./channel-scheduler.js";
+import { INGESTION_SCHEDULE_HOUR } from "./schedule-window.js";
 import { runRetentionCleanup } from "./retention-cleanup.js";
 import {
   assessDirectoryDisk,
@@ -23,7 +24,7 @@ export class IngestionScheduler implements BeforeApplicationShutdown {
     private readonly database: DatabaseService,
     private readonly config: ConfigService,
   ) {}
-  @Cron("0 0 9,18 * * *", {
+  @Cron(`0 0 ${INGESTION_SCHEDULE_HOUR} * * *`, {
     timeZone: "Asia/Shanghai",
     name: "official-notices",
     waitForCompletion: true,

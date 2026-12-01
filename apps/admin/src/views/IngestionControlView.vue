@@ -567,7 +567,7 @@ watch(() => route.fullPath, load, { immediate: true });
       <section class="panel console-pad">
         <h2>服务端注册来源</h2>
         <p class="field-help">
-          每天北京时间 09:00、18:00 调度。frequency 仅表示最小调度间隔，不编辑
+          每天北京时间 12:00 调度。frequency 仅表示最小调度间隔，不编辑
           cron。来源停用将在下一次请求前停止，不杀进程。
         </p>
         <p v-if="sourceStatus === 'loading'" role="status">正在加载来源配置…</p>
