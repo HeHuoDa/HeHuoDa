@@ -9,6 +9,7 @@
     "build": "pnpm check:toolchain && pnpm build:h5",
     "build:h5": "node scripts/run-uni.mjs build h5",
     "build:app": "node scripts/run-uni.mjs build app",
+    "release:android": "node scripts/prepare-android-release.mjs",
     "typecheck": "vue-tsc --noEmit",
     "lint": "eslint .",
     "test:unit": "node --test",

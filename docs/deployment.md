@@ -220,6 +220,43 @@ CI 在隔离 loopback SSH 服务器运行真实 rsync，使用不可压缩文件
 
 仓库验证入口为 `pnpm install --frozen-lockfile`、`pnpm test:deployment`、`pnpm format:check`、`pnpm lint` 和 `pnpm test:images`。本地镜像冒烟要求 Docker 可用，并在随机项目名、测试密码和隔离卷内运行；不得连接生产 `.env`。
 
+### 客户端发布产物对照
+
+在目标提交的干净工作树中执行 `pnpm test:images`。`IMAGE_TAG` 默认为 HEAD；
+显式设置时必须是与 HEAD 一致的完整 Git SHA。可设置 `RELEASE_GIT_TAG`，
+其本地 Tag 须指向该提交。镜像构建使用冻结锁文件，H5 使用同源 `/api/v1`。
+冒烟从实际 Nginx 容器请求 `/h5-build.json`，核对 Git SHA、可选 Tag 和
+锁文件 SHA-256（LF 行尾），验证 H5、`/admin/` 及 API 路由，并扫描最终静态根目录
+及其引用，拒绝公开 `.map` 和内联 sourcemap。当前流程不生成映射归档。
+
+CI 在完整冒烟通过后记录该容器的 Web 镜像 ID，同一作业保存已经验证的镜像。
+生成部署用 `release.json` 时须通过镜像 ID 和 Git SHA 比对，部署清单沿用版本 2。
+本地演练可向 `H5_SMOKE_EVIDENCE` 传入一个尚不存在的文件路径，成功后得到同样的核验记录。
+从 CI 下载归档后可用以下步骤以本机 Docker 复核。请将示例中的变量改为实际归档目录。
+
+```powershell
+$h5Directory = 'E:\path\to\release-archive'
+$androidDirectory = 'E:\path\to\android-5'
+$h5 = Get-Content -Raw (Join-Path $h5Directory 'release.json') | ConvertFrom-Json
+$android = Get-Content -Raw (Join-Path $androidDirectory 'release.json') | ConvertFrom-Json
+node deploy/archive.mjs verify $h5Directory $h5.sha
+if ($LASTEXITCODE -ne 0) { throw 'Image archive checksum verification failed' }
+docker image load --input (Join-Path $h5Directory $h5.archive.file)
+if ($LASTEXITCODE -ne 0) { throw 'Image archive could not be loaded' }
+$webId = docker image inspect --format '{{.Id}}' $h5.images.web
+if ($LASTEXITCODE -ne 0 -or $webId -cne $h5.imageIds.web) { throw 'Web image ID mismatch' }
+$buildJson = docker run --rm --network none --entrypoint cat $webId /usr/share/nginx/html/h5-build.json
+if ($LASTEXITCODE -ne 0) { throw 'H5 build metadata unavailable' }
+$build = $buildJson | ConvertFrom-Json
+if ($build.gitSha -cne $h5.sha -or $build.apiBaseUrl -cne '/api/v1') { throw 'H5 source mismatch' }
+foreach ($field in @('gitSha', 'gitTag', 'lockSha256')) {
+  if ($build.$field -cne $android.$field) { throw "H5 / Android source mismatch: $field" }
+}
+```
+
+在 [Android 归档](android-app-build.md#3-校验签名-apk-并原子归档)的 `changes.md`
+记录 H5 归档对应的运行 ID、Web 镜像 ID 和比对结果。两端使用 Tag 时，传入同一个本地 Tag。
+
 最终交付须分别报告本地测试、完整远端 CI、artifact 来源和摘要、服务器 `prepare` 演练、激活记录、生产发布与必要的回滚证据。演练未执行时写明待办；不以 CI 通过、PR 合并或 workflow 存在推断服务器状态。Issue #143 全部真实验收完成前保持开放。
 
 rsync over SSH 不需要 rsync 守护进程或额外开放端口。runner 按需安装 rsync/sshpass，服务器只读检查 rsync；双方最低兼容版本为 **3.1**（进度参数兼容门槛），应使用发行版提供的安全更新包。服务器未安装时，以 `dependency-missing` 停止；版本不兼容以 `dependency-version` 停止，不自动安装生产依赖。需由维护者按系统包管理方式安装 rsync，再重新执行 prepare；认证、主机校验或连接失败使用各自类别，不归为缺少依赖。当前实现不修改部署变量、凭据或激活开关，rsync 生产 prepare 与正式发布已有成功证据（见上），生产回滚仍待验收。
