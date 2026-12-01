@@ -631,6 +631,8 @@ function buildTargetSettings(options, prior, priorConfig) {
     API_TRUSTED_PROXY_CIDRS: trustedProxy,
     ADMIN_ALLOWED_ORIGINS: adminOrigins,
     H5_ALLOWED_ORIGINS: h5Origins,
+    INGESTION_ENABLED:
+      options.ingestionEnabled ?? prior?.settings?.INGESTION_ENABLED,
   });
 }
 
@@ -2133,7 +2135,11 @@ export function parseMaintainArgs(argv) {
     else if (flag === "--trusted-proxy") options.trustedProxy = next;
     else if (flag === "--admin-origins") options.adminOrigins = next;
     else if (flag === "--h5-origins") options.h5Origins = next;
-    else throw new Error(`Unknown maintenance option: ${flag}`);
+    else if (flag === "--ingestion-enabled") {
+      if (next !== "true" && next !== "false")
+        throw new Error("--ingestion-enabled must be true or false");
+      options.ingestionEnabled = next;
+    } else throw new Error(`Unknown maintenance option: ${flag}`);
   }
   return { action, options };
 }

@@ -38,7 +38,7 @@ describe("多栏目任务、全局预算与公平持续扫描", () => {
     await db?.close();
   });
   beforeEach(async () => {
-    clock = Date.parse("2026-10-28T01:00:00Z");
+    clock = Date.parse("2026-10-28T04:00:00Z");
     source.channels = [...original, second];
     await db.pool.query("TRUNCATE ingestion_sources CASCADE");
     await db.pool.query("TRUNCATE ingestion_rounds CASCADE");
@@ -308,7 +308,7 @@ describe("多栏目任务、全局预算与公平持续扫描", () => {
       sliceRequests: 2,
     });
     expect(requests).toHaveLength(0);
-    clock = Date.parse("2026-10-28T10:00:00Z");
+    clock = Date.parse("2026-10-29T04:00:00Z");
     await new ChannelRoundRunner(db.pool, runner, () => new Date(clock)).run({
       requests: 2,
       sliceRequests: 2,

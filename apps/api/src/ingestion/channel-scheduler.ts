@@ -3,24 +3,8 @@ import type { Pool } from "pg";
 import { initializeSources } from "./store.js";
 import { IngestionRunner, type ScanPhase } from "./runner.js";
 import { queueDueAttachments } from "./attachment-store.js";
+import { scheduledWindow } from "./schedule-window.js";
 
-/** 北京时间最近的09/18时隙；nextDueAt是该轮必须完成的下个触发点。 */
-export function scheduledWindow(now: Date) {
-  const day =
-    Math.floor((now.getTime() + 8 * 3600000) / 86400000) * 86400000 -
-    8 * 3600000;
-  const hour9 = day + 9 * 3600000,
-    hour18 = day + 18 * 3600000;
-  const dueAt =
-    now.getTime() >= hour18
-      ? hour18
-      : now.getTime() >= hour9
-        ? hour9
-        : day - 6 * 3600000;
-  const nextDueAt =
-    dueAt === hour18 ? day + 33 * 3600000 : dueAt === hour9 ? hour18 : hour9;
-  return { dueAt: new Date(dueAt), nextDueAt: new Date(nextDueAt) };
-}
 interface FreshCheck {
   status: string;
   taskId?: string;

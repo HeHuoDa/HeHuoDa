@@ -118,7 +118,7 @@ describe("附件版本与通知证据集合 PostgreSQL 行为", () => {
     }
   });
   it("手动和调度请求共用持久时段预算，重建进程不能重置额度", async () => {
-    const at = new Date("2026-10-28T10:00:00Z");
+    const at = new Date("2026-10-28T04:00:00Z");
     await db.pool.query(
       "INSERT INTO ingestion_network_windows(due_at,requests) VALUES($1,199)",
       [at],
@@ -129,7 +129,7 @@ describe("附件版本与通知证据集合 PostgreSQL 行为", () => {
     );
     await reserveAttachmentNetworkRequest(
       db.pool,
-      new Date("2026-10-29T01:00:00Z"),
+      new Date("2026-10-29T04:00:00Z"),
     );
   });
   it("相同内容幂等、内容变化追加版本并使旧批准失效", async () => {
