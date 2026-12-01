@@ -694,6 +694,7 @@ function segregatedConfig(
             settings.H5_ALLOWED_ORIGINS ?? "https://h5.hehuoda.xyz",
           API_TRUSTED_PROXY_CIDRS:
             settings.API_TRUSTED_PROXY_CIDRS ?? "172.29.227.10/32",
+          INGESTION_ENABLED: settings.INGESTION_ENABLED ?? "false",
         },
         networks: { proxy: null, internal: null },
       },
@@ -1155,6 +1156,33 @@ test("apply transitions, supports same-SHA snapshot history, deploys web on cros
   await release(fourthSha, f.operations, f.directory);
   assert.equal(f.state().sha, fourthSha);
   assert.equal(f.state().settings.ADMIN_ALLOWED_ORIGINS, "https://hehuoda.xyz");
+});
+
+test("same-SHA maintenance enables ingestion and later releases inherit it", async (t) => {
+  const f = fixture(t);
+  const options = { sha: nextSha, skipManagedDirCheck: true };
+  await maintain("apply", options, f.operations, f.directory);
+  const previous = f.state();
+  assert.equal(previous.settings.INGESTION_ENABLED, undefined);
+
+  const enable = { ...options, ingestionEnabled: "true" };
+  const plan = await maintain("preflight", enable, f.operations, f.directory);
+  assert.equal(plan.topologyChanged, false);
+  assert.equal(plan.settings.INGESTION_ENABLED, "true");
+  assert.deepEqual(f.state(), previous);
+
+  await maintain("apply", enable, f.operations, f.directory);
+  assert.equal(f.state().settings.INGESTION_ENABLED, "true");
+  assert.ok(
+    f
+      .state()
+      .history.some(
+        (item) => item.configurationHash === previous.configurationHash,
+      ),
+  );
+
+  await release("3".repeat(40), f.operations, f.directory);
+  assert.equal(f.state().settings.INGESTION_ENABLED, "true");
 });
 
 test("apply restores db/api/web back to default topology when stage 2 fails", async (t) => {

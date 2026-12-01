@@ -18,12 +18,15 @@ export const SNAPSHOT_KEYS = [
   "API_TRUSTED_PROXY_CIDRS",
   "PROXY_SUBNET",
   "PROXY_WEB_IP",
+  "INGESTION_ENABLED",
 ];
 
 export function normalizeSnapshotSettings(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const normalized = {};
   for (const key of SNAPSHOT_KEYS) {
+    // Older releases still render this key from their shared environment file.
+    if (key === "INGESTION_ENABLED" && raw[key] === undefined) continue;
     normalized[key] = raw[key] === undefined ? "" : String(raw[key]);
   }
   return normalized;
@@ -883,6 +886,9 @@ export function validateDeploymentConfig(tag, context, options = {}) {
     "H5_ALLOWED_ORIGINS",
     httpsOnly,
   );
+  const ingestion = config.services.api.environment.INGESTION_ENABLED;
+  if (ingestion !== undefined && !["true", "false"].includes(ingestion))
+    throw new Error("INGESTION_ENABLED must be true or false");
   const trustedCidrs = config.services.api.environment.API_TRUSTED_PROXY_CIDRS;
   const webIp = config.services.web?.networks?.proxy?.ipv4_address;
   const hasProxyNetwork = Boolean(config.networks?.proxy);
