@@ -46,6 +46,11 @@ COPY apps/uni ./apps/uni
 COPY packages ./packages
 ENV VITE_API_BASE_URL=/api/v1 UNI_RELEASE=false
 RUN pnpm --filter @hehuoda/uni check:toolchain && pnpm --filter @hehuoda/uni build:h5
+COPY deploy/build-source.mjs ./deploy/build-source.mjs
+ARG RELEASE_GIT_SHA
+ARG RELEASE_GIT_TAG
+ARG RELEASE_LOCK_SHA256
+RUN node deploy/build-source.mjs write-h5 apps/uni/dist/build/h5
 
 FROM dependencies AS admin-build
 COPY apps/admin ./apps/admin

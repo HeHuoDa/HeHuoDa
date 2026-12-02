@@ -171,6 +171,11 @@ test("the deployable archive is attempt-scoped, self-describing and retained for
   const save = smoke.steps.find((step) =>
     step.name?.startsWith("Save the verified images"),
   );
+  const build = smoke.steps.find((step) =>
+    step.name?.startsWith("Build actual images"),
+  );
+  assert.ok(build.env.H5_SMOKE_EVIDENCE);
+  assert.equal(save.env.H5_SMOKE_EVIDENCE, build.env.H5_SMOKE_EVIDENCE);
   assert.match(save.run, /docker image save/);
   assert.match(save.run, /node deploy\/archive\.mjs create/);
 });

@@ -92,6 +92,7 @@ desktop.ini
 
 # uni-app generated configuration (keep templates and public source config)
 /apps/uni/src/manifest.json
+/apps/uni/src/static/hehuoda-android-build.json
 /apps/uni/**/project.private.config.json
 
 # uni-app/HBuilderX output, local tools, caches and development artifacts.

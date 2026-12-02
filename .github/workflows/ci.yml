@@ -91,6 +91,7 @@ jobs:
       - name: Build actual images and run isolated smoke checks
         env:
           DEPLOY_STATE_DIR: ${{ runner.temp }}/smoke-state
+          H5_SMOKE_EVIDENCE: ${{ runner.temp }}/h5-smoke.json
         run: node deploy/smoke.mjs
       - name: Verify real archive preparation, rollback and retention in isolation
         run: node --test deploy/test/archive.integration.mjs
@@ -106,6 +107,8 @@ jobs:
       - name: Save the verified images with their archive manifest
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         shell: bash
+        env:
+          H5_SMOKE_EVIDENCE: ${{ runner.temp }}/h5-smoke.json
         run: |
           set -euo pipefail
           directory="$RUNNER_TEMP/release-archive"
