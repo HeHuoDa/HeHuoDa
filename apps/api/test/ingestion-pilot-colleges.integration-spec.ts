@@ -20,6 +20,9 @@ const sciencePage = (rows: string, next?: string) =>
   `<ul>${rows}</ul><div class="pb_sys_common"><span class="p_pages">${next ? `<span class="p_next p_fun"><a href="${next}">下页</a></span>` : `<span class="p_next_d p_fun_d">下页</span>`}</span></div>`;
 const scienceArticle = (title: string, date = "2026-09-22") =>
   `<p class="burl">${title}</p><p class="time">${date}</p><div class="wenzan" id="vsb_content"><div class="v_news_content">${body(title)}</div></div>`;
+const scienceLectureTitle = "【学术报告】理学讲堂第36期";
+const scienceLecturePoster =
+  '<p><img class="img_vsb_content" src="/__local/A/12/34/POSTER.jpg"></p>';
 const artsRow = (id: number, title: string, date: string) =>
   `<li id="line_u5_${id}"><span>${date}</span><a href="../../info/1053/${id}.htm" title="${title}">${title}</a></li>`;
 const artsPage = (rows: string) =>
@@ -98,6 +101,68 @@ describe("四院试点新来源的隔离库扫描", () => {
       () => new Date(clock),
     );
   }
+
+  it("理学讲堂纯海报记为跳过，首页仍采集后续竞赛通知", async () => {
+    const poster = `https://${science.host}/info/1071/21793.htm`;
+    const competition = "2026年测试竞赛报名通知";
+    const competitionUrl = `https://${science.host}/info/1071/101.htm`;
+    const requests: string[] = [];
+    const runner = scanner(
+      {
+        [science.listUrl]: sciencePage(
+          scienceRow(21793, scienceLectureTitle, "2026年09月22日") +
+            scienceRow(101, competition, "2026年09月22日"),
+        ),
+        [poster]: scienceArticle(scienceLectureTitle).replace(
+          body(scienceLectureTitle),
+          scienceLecturePoster,
+        ),
+        [competitionUrl]: scienceArticle(competition),
+      },
+      requests,
+    );
+
+    expect(
+      await runner.scan({ sourceId: science.id, phase: "fresh" }),
+    ).toMatchObject({
+      status: "succeeded",
+      counts: { ignored: 1, new: 1, failed: 0 },
+      errors: [
+        { url: poster, kind: "skipped", code: "science-academic-poster" },
+      ],
+      cursor: { pending: [] },
+    });
+    expect(requests).toEqual([
+      `https://${science.host}/robots.txt`,
+      science.listUrl,
+      poster,
+      competitionUrl,
+    ]);
+  });
+
+  it.each([
+    [scienceLectureTitle, ""],
+    ["2026年测试竞赛报名通知", scienceLecturePoster],
+  ])("理学院 %s 缺少可读正文时保留错误", async (title, content) => {
+    const url = `https://${science.host}/info/1071/101.htm`;
+    const runner = scanner(
+      {
+        [science.listUrl]: sciencePage(
+          scienceRow(101, title, "2026年09月22日"),
+        ),
+        [url]: scienceArticle(title).replace(body(title), content),
+      },
+      [],
+    );
+
+    expect(
+      await runner.scan({ sourceId: science.id, phase: "fresh" }),
+    ).toMatchObject({
+      status: "partial",
+      counts: { ignored: 0, new: 0, failed: 1 },
+      errors: [{ url, code: "empty-article" }],
+    });
+  });
 
   it("理学院首页与历史页去重后保留置顶旧通知，日期与正文入库", async () => {
     const pinned = "【置顶】2025年旧竞赛报名通知";
