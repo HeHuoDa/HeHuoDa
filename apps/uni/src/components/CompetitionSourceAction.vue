@@ -138,6 +138,7 @@ function openSourcePage() {
         class="source-link"
         :class="{ 'source-publisher': compact }"
       >
+        <slot name="link-icon" />
         {{
           detailAction === "link"
             ? linkLabel
@@ -171,6 +172,7 @@ function openSourcePage() {
         class="source-button"
         @click="openSourcePage"
       >
+        <slot name="link-icon" />
         {{ linkLabel }}
       </FormButton>
       <FormButton

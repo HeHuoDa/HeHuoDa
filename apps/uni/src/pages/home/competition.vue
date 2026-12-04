@@ -31,6 +31,7 @@ import {
   detailPrimaryStatus,
   initialStageExpansion,
   openRegistrationNotice,
+  noticeLabels,
 } from "../../components/competition-detail-model";
 import { resolvePublicSourceUrl } from "../../source/public-url";
 // #ifdef H5
@@ -82,17 +83,11 @@ const originLabels = {
   historical: "官方历史信息",
   demo: "虚构交互样例",
 };
-const noticeLabels = {
-  registration: "报名通知",
-  supplement: "补充通知",
-  award: "获奖公示",
-  news: "新闻回顾",
-};
 const stage = ref<unknown>();
 const stageExpansion = computed(() =>
   competition.value
     ? initialStageExpansion(competition.value, stage.value)
-    : { ids: [], message: "" },
+    : { ids: [], message: "", targetId: null },
 );
 const primaryStatus = computed(() =>
   detailPrimaryStatus(competition.value?.stages ?? []),
@@ -209,7 +204,7 @@ onScopeDispose(unregisterReset);
     :style="safeAreaStyle"
   >
     <view class="detail-inner">
-      <view class="detail-navigation"
+      <view v-if="state.status !== 'ready'" class="detail-navigation"
         ><FormButton variant="reveal" @click="returnToList"
           >← 返回比赛列表</FormButton
         ></view
@@ -251,39 +246,60 @@ onScopeDispose(unregisterReset);
       </view>
       <template v-else-if="competition">
         <view class="detail-panel detail-overview">
-          <view class="detail-overview-content">
-            <view class="detail-meta">
-              <text class="detail-badge">{{ competition.category }}</text>
-              <text
-                v-if="competition.edition"
-                class="detail-note detail-edition"
-                >{{ competition.edition }}</text
-              >
-              <text
-                class="detail-badge detail-status"
-                :data-status="primaryStatus"
-                >{{ statuses[primaryStatus] }}</text
-              >
+          <view class="detail-overview__content">
+            <view class="detail-meta-row">
+              <view class="detail-meta-left">
+                <text class="detail-cat-pill">{{ competition.category }}</text>
+                <text v-if="competition.edition" class="detail-edition">{{
+                  competition.edition
+                }}</text>
+              </view>
+              <text class="detail-status-pill" :data-status="primaryStatus">{{
+                statuses[primaryStatus]
+              }}</text>
             </view>
             <text class="detail-title" role="heading" aria-level="1">{{
               competition.name
             }}</text>
-            <text v-if="competition.organizer" class="detail-paragraph"
-              >主办 / 组织单位：{{ competition.organizer }}</text
-            >
-            <view class="detail-campus" aria-hidden="true" />
+            <view v-if="competition.organizer" class="detail-org-row">
+              <view class="detail-icon-layers" aria-hidden="true">
+                <view class="detail-icon-layers__a" />
+                <view class="detail-icon-layers__b" />
+              </view>
+              <text class="detail-org-text"
+                >主办 / 组织：{{ competition.organizer }}</text
+              >
+            </view>
+            <view class="detail-campus-art" aria-hidden="true">
+              <view class="detail-campus-hill" />
+              <view class="detail-campus-tree detail-campus-tree--sm" />
+              <view class="detail-campus-tree detail-campus-tree--lg" />
+              <view class="detail-campus-wing" />
+              <view class="detail-campus-tower">
+                <view class="detail-campus-spire" />
+                <view class="detail-campus-roof" />
+                <view class="detail-campus-clock" />
+              </view>
+            </view>
           </view>
           <view class="detail-actions">
             <FormButton
-              :variant="
-                session.isFavorite(competition.id) ? 'soft' : 'secondary'
-              "
+              variant="reveal"
+              class="detail-action-cell"
+              :class="{ 'is-active': session.isFavorite(competition.id) }"
               :aria-pressed="session.isFavorite(competition.id)"
               @click="toggleFavorite"
-              >{{
-                session.isFavorite(competition.id) ? "已收藏比赛" : "收藏比赛"
-              }}</FormButton
             >
+              <view
+                class="detail-icon-bookmark"
+                :class="{ 'is-filled': session.isFavorite(competition.id) }"
+                aria-hidden="true"
+              />
+              <text>{{
+                session.isFavorite(competition.id) ? "已收藏比赛" : "收藏比赛"
+              }}</text>
+            </FormButton>
+            <view class="detail-action-divider" aria-hidden="true" />
             <CompetitionSourceAction
               v-if="primaryNotice && primarySource"
               :notice="primaryNotice"
@@ -291,14 +307,27 @@ onScopeDispose(unregisterReset);
               detail-action="link"
               link-label="查看官方通知 ↗"
               class="detail-notice-link"
-            />
+            >
+              <template #link-icon
+                ><view class="detail-icon-ext" aria-hidden="true"
+              /></template>
+            </CompetitionSourceAction>
+            <text v-else class="detail-action-empty">暂无官方原文入口</text>
           </view>
-          <FormButton
-            variant="reveal"
-            class="detail-favorites"
-            @click="openFavorites"
-            >查看我的收藏</FormButton
+          <view
+            v-if="favoriteFeedback || session.favoriteCount"
+            class="detail-fav-strip"
           >
+            <text v-if="favoriteFeedback" role="status">{{
+              favoriteFeedback
+            }}</text>
+            <FormButton
+              variant="reveal"
+              class="detail-favorites"
+              @click="openFavorites"
+              >查看我的收藏（{{ session.favoriteCount }}）›</FormButton
+            >
+          </view>
           <!-- #ifdef H5 -->
           <!-- DCloud H5 的原生导航图标不可聚焦，提供同一动作的键盘入口。 -->
           <FormButton
@@ -308,10 +337,6 @@ onScopeDispose(unregisterReset);
             >分享比赛</FormButton
           >
           <!-- #endif -->
-          <text class="detail-note">收藏仅在当前会话保留。</text>
-          <text v-if="favoriteFeedback" class="detail-note" role="status">{{
-            favoriteFeedback
-          }}</text>
         </view>
         <view v-if="shareFallback" class="detail-panel" role="status">
           <text class="detail-note"
@@ -324,26 +349,34 @@ onScopeDispose(unregisterReset);
             >{{ shareFallback }}</text
           >
         </view>
-        <text
-          v-if="stageExpansion.message"
-          class="detail-location-feedback"
-          role="status"
-          >{{ stageExpansion.message }}</text
-        >
-        <view class="detail-panel">
-          <view class="detail-source-header">
-            <view class="detail-source-meta">
-              <text class="detail-heading" role="heading" aria-level="2">{{
-                primarySource && primaryNotice?.checkedAt
-                  ? "官方来源已核验"
-                  : "官方来源"
-              }}</text>
-              <text v-if="primaryNotice" class="detail-paragraph">{{
-                primaryNotice.publisher
-              }}</text>
-              <text v-if="primarySource" class="detail-note">{{
-                primarySource.hostname
-              }}</text>
+        <view class="detail-panel detail-source">
+          <view class="detail-source__top">
+            <view class="detail-source__info">
+              <view class="detail-source__title-row">
+                <view
+                  v-if="primarySource && primaryNotice?.checkedAt"
+                  class="detail-icon-shield"
+                  aria-hidden="true"
+                >
+                  <view class="detail-icon-shield__check" />
+                </view>
+                <text
+                  class="detail-source__heading"
+                  role="heading"
+                  aria-level="2"
+                  >{{
+                    primarySource && primaryNotice?.checkedAt
+                      ? "官方来源已核验"
+                      : "官方来源"
+                  }}</text
+                >
+              </view>
+              <text v-if="primaryNotice" class="detail-source__domain"
+                >{{ primaryNotice.publisher
+                }}{{
+                  primarySource ? ` · ${primarySource.hostname}` : ""
+                }}</text
+              >
             </view>
             <CompetitionSourceAction
               v-if="primaryNotice && primarySource"
@@ -353,32 +386,34 @@ onScopeDispose(unregisterReset);
               class="detail-source-copy"
             />
           </view>
-          <text v-if="!primarySource" class="detail-paragraph muted">{{
+          <text v-if="!primarySource" class="detail-source__domain">{{
             competition.origin === "demo"
               ? "此记录为虚构交互样例，没有官方来源或真实报名入口。"
               : "暂无可打开的官方原文，请向组织单位核对报名安排。"
           }}</text>
-          <text class="detail-disclaimer"
-            >平台展示不等于官方报名。报名资格、名额和最新安排以官方通知为准。</text
-          >
-          <text class="detail-note"
-            >信息来源：{{ originLabels[competition.origin] }}</text
-          >
-          <text class="detail-note"
-            >状态计算时间：{{
-              formatEvaluatedAt(competition.evaluatedAt)
-            }}（北京时间）</text
-          >
-          <view v-if="extraNotices.length" class="detail-extra-sources">
-            <text class="detail-note">其他官方通知</text>
-            <CompetitionSourceAction
-              v-for="notice in extraNotices"
-              :key="notice.id"
-              :notice="notice"
-              compact
-              detail-action="link"
-              :link-label="`${noticeLabels[notice.kind]} · ${notice.title} ↗`"
-            />
+          <view class="detail-disclaimer-box">
+            <view class="detail-icon-info" aria-hidden="true">i</view>
+            <text class="detail-disclaimer-text"
+              >提示：平台展示不等于官方报名，具体报名要求以官方通知为准。</text
+            >
+          </view>
+          <view class="detail-source__foot">
+            <text class="detail-source__meta"
+              >信息来源：{{ originLabels[competition.origin] }} · 状态计算：{{
+                formatEvaluatedAt(competition.evaluatedAt)
+              }}（北京时间）</text
+            >
+            <view v-if="extraNotices.length" class="detail-extra-notices">
+              <text class="detail-extra-label">补充文件：</text>
+              <CompetitionSourceAction
+                v-for="notice in extraNotices"
+                :key="notice.id"
+                :notice="notice"
+                compact
+                detail-action="link"
+                :link-label="`${notice.publisher}·${noticeLabels[notice.kind]}`"
+              />
+            </view>
           </view>
         </view>
         <CompetitionRequirements
@@ -388,6 +423,8 @@ onScopeDispose(unregisterReset);
         <CompetitionTimeline
           :competition="competition"
           :initial-expanded-ids="stageExpansion.ids"
+          :target-stage-id="stageExpansion.targetId"
+          :hint="stageExpansion.message"
           class="detail-panel"
         />
         <view v-if="canApply && primaryNotice" class="detail-apply">
@@ -409,19 +446,251 @@ onScopeDispose(unregisterReset);
     --hhr-safe-bottom,
     env(safe-area-inset-bottom, 0px)
   );
-  padding: 12px 16px calc(16px + var(--detail-safe-bottom));
+  padding: 12px 16px calc(74px + var(--detail-safe-bottom));
   font-family: var(--hhr-font-body);
   font-size: 14px;
-  line-height: 1.55;
+  line-height: 1.65;
 }
 .detail-page--apply {
-  padding-bottom: calc(80px + var(--detail-safe-bottom));
+  padding-bottom: calc(136px + var(--detail-safe-bottom));
 }
 .detail-inner {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 12px;
-  max-width: 680px;
+  max-width: 480px;
   margin: 0 auto;
+}
+.detail-panel {
+  position: relative;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--hhr-color-line);
+  border-radius: 16px;
+  background: var(--hhr-color-surface);
+}
+.detail-overview {
+  padding: 16px 16px 0;
+  overflow: hidden;
+}
+.detail-overview__content {
+  position: relative;
+  isolation: isolate;
+}
+.detail-campus-art {
+  position: absolute;
+  right: -8px;
+  bottom: -14px;
+  width: 120px;
+  height: 72px;
+  pointer-events: none;
+  z-index: -1;
+  opacity: 0.45;
+}
+.detail-campus-hill {
+  position: absolute;
+  right: -14px;
+  bottom: 0;
+  width: 132px;
+  height: 22px;
+  border-radius: 50% 50% 0 0;
+  background: var(--hhr-color-brand-soft);
+}
+.detail-campus-tree {
+  position: absolute;
+  bottom: 6px;
+  border-radius: 50% 50% 45% 45%;
+  background: var(--hhr-color-brand-soft);
+  background: color-mix(
+    in oklab,
+    var(--hhr-color-brand) 22%,
+    var(--hhr-color-brand-soft)
+  );
+}
+.detail-campus-tree--lg {
+  right: 6px;
+  width: 24px;
+  height: 28px;
+}
+.detail-campus-tree--sm {
+  right: 24px;
+  width: 16px;
+  height: 18px;
+}
+.detail-campus-wing {
+  position: absolute;
+  right: 34px;
+  bottom: 4px;
+  width: 58px;
+  height: 18px;
+  border-radius: 3px 3px 0 0;
+  background: var(--hhr-color-brand-soft);
+}
+.detail-campus-tower {
+  position: absolute;
+  right: 52px;
+  bottom: 4px;
+  width: 22px;
+  height: 44px;
+  border-radius: 3px 3px 0 0;
+  background: var(--hhr-color-brand-soft);
+  background: color-mix(
+    in oklab,
+    var(--hhr-color-brand) 20%,
+    var(--hhr-color-brand-soft)
+  );
+}
+.detail-campus-spire {
+  position: absolute;
+  left: 9px;
+  top: -13px;
+  width: 4px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--hhr-color-brand-soft);
+  background: color-mix(
+    in oklab,
+    var(--hhr-color-brand) 26%,
+    var(--hhr-color-brand-soft)
+  );
+}
+.detail-campus-roof {
+  position: absolute;
+  left: 3px;
+  top: -7px;
+  width: 16px;
+  height: 9px;
+  border-radius: 8px 8px 0 0;
+  background: var(--hhr-color-brand-soft);
+  background: color-mix(
+    in oklab,
+    var(--hhr-color-brand) 24%,
+    var(--hhr-color-brand-soft)
+  );
+}
+.detail-campus-clock {
+  position: absolute;
+  left: 7px;
+  top: 7px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--hhr-color-surface);
+}
+
+.detail-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.detail-meta-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.detail-cat-pill {
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: var(--hhr-color-brand-soft);
+  color: var(--hhr-color-brand);
+  font-size: 12px;
+  font-weight: 600;
+}
+.detail-edition {
+  font-size: 12px;
+  color: var(--hhr-color-muted);
+}
+.detail-status-pill {
+  flex-shrink: 0;
+  padding: 3px 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--hhr-color-page);
+  color: var(--hhr-color-muted);
+}
+.detail-status-pill[data-status="open"] {
+  background: var(--hhr-color-brand-soft);
+  color: var(--hhr-color-brand);
+}
+.detail-status-pill:not([data-status="open"], [data-status="closed"]) {
+  background: var(--hhr-color-accent-soft);
+  color: var(--hhr-color-status-amber);
+}
+.detail-title {
+  display: block;
+  margin-top: 10px;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.38;
+  color: var(--hhr-color-ink);
+}
+.detail-org-row {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.detail-org-text {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--hhr-color-muted);
+}
+
+.detail-actions {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr);
+  align-items: stretch;
+  margin-top: 14px;
+  border-top: 1px solid var(--hhr-color-line);
+}
+.detail-action-cell,
+.detail-notice-link :deep(.source-link),
+.detail-notice-link :deep(.source-button) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  padding: 4px;
+  color: var(--hhr-color-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+  text-decoration: none;
+  word-break: normal;
+}
+.detail-action-cell.is-active {
+  color: var(--hhr-color-brand);
+}
+.detail-action-divider {
+  margin: 10px 0;
+  background: var(--hhr-color-line);
+}
+.detail-action-empty {
+  align-self: center;
+  text-align: center;
+  font-size: 12px;
+  color: var(--hhr-color-muted);
+}
+.detail-fav-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  padding: 0 0 4px;
+  border-top: 1px solid var(--hhr-color-line);
+  font-size: 12px;
+  color: var(--hhr-color-brand);
 }
 .detail-navigation :deep(.hhr-button),
 .detail-favorites,
@@ -430,6 +699,11 @@ onScopeDispose(unregisterReset);
   display: inline-flex;
   padding: 0;
   margin: 0;
+}
+.detail-favorites {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
 }
 .detail-share:not(:focus) {
   position: absolute;
@@ -443,167 +717,226 @@ onScopeDispose(unregisterReset);
 .detail-share:focus {
   margin-left: 10px;
 }
-.detail-panel {
-  box-sizing: border-box;
-  min-width: 0;
-  padding: 16px;
-  border: 1px solid var(--hhr-color-line);
-  border-radius: 16px;
-  background: var(--hhr-color-surface);
+
+.detail-source {
+  padding: 14px 16px;
 }
-.detail-overview-content {
+.detail-source__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.detail-source__info {
+  flex: 1;
+  min-width: 0;
+}
+.detail-source__title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.detail-source__heading {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--hhr-color-ink);
+}
+.detail-source__domain {
+  display: block;
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--hhr-color-muted);
+}
+
+.detail-source__top {
+  flex-wrap: wrap;
+}
+.detail-source__info {
+  flex-basis: 140px;
+}
+.detail-source-copy :deep(.source-button) {
   position: relative;
   isolation: isolate;
-}
-.detail-campus {
-  position: absolute;
-  z-index: -1;
-  right: 0;
-  bottom: 0;
-  width: 72px;
-  height: 46px;
-  background: var(--hhr-color-brand);
-  opacity: 0.09;
-  pointer-events: none;
-  clip-path: polygon(
-    0 100%,
-    0 54%,
-    22% 54%,
-    22% 40%,
-    36% 40%,
-    36% 24%,
-    50% 0,
-    64% 24%,
-    64% 40%,
-    78% 40%,
-    78% 54%,
-    100% 54%,
-    100% 100%
-  );
-}
-.detail-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-  margin-bottom: 10px;
-}
-.detail-edition {
-  flex: 1 1 auto;
-}
-.detail-badge {
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: var(--hhr-color-brand-soft);
+  margin: 0;
+  min-height: 44px;
+  padding: 0 12px;
   color: var(--hhr-color-brand);
   font-size: 12px;
   font-weight: 600;
 }
-.detail-status {
-  background: var(--hhr-color-accent-soft);
-  color: var(--hhr-color-status-amber);
+.detail-source-copy :deep(.source-button)::before {
+  position: absolute;
+  z-index: -1;
+  inset: 6px 0;
+  border-radius: 8px;
+  background: var(--hhr-color-brand-soft);
+  content: "";
 }
-.detail-status[data-status="closed"] {
+.detail-source-copy:has(.source-url) {
+  width: 100%;
+}
+.detail-disclaimer-box {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
   background: var(--hhr-color-page);
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+.detail-disclaimer-text {
+  font-size: 12px;
+  line-height: 1.5;
   color: var(--hhr-color-muted);
 }
-.detail-status[data-status="open"] {
-  background: var(--hhr-color-brand-soft);
-  color: var(--hhr-color-brand);
+.detail-source__foot {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
-.detail-title,
-.detail-heading,
+.detail-source__meta {
+  font-size: 11.5px;
+  color: var(--hhr-color-muted);
+}
+.detail-extra-notices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.detail-extra-label {
+  color: var(--hhr-color-muted);
+}
+.detail-icon-layers {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.detail-icon-layers__a,
+.detail-icon-layers__b {
+  position: absolute;
+  left: 2px;
+  width: 9px;
+  height: 9px;
+  border: 1.4px solid var(--hhr-color-muted);
+  border-radius: 2px;
+  transform: rotate(45deg) skew(-10deg, -10deg);
+}
+.detail-icon-layers__a {
+  top: 0;
+  background: var(--hhr-color-surface);
+}
+.detail-icon-layers__b {
+  top: 5px;
+}
+.detail-icon-layers--brand .detail-icon-layers__a,
+.detail-icon-layers--brand .detail-icon-layers__b {
+  border-color: var(--hhr-color-brand);
+}
+.detail-icon-bookmark {
+  width: 11px;
+  height: 14px;
+  flex-shrink: 0;
+  position: relative;
+  border: 1.5px solid currentColor;
+  border-bottom: 0;
+  border-radius: 2px 2px 0 0;
+}
+.detail-icon-bookmark::after {
+  content: "";
+  position: absolute;
+  left: -1.5px;
+  right: -1.5px;
+  bottom: -1px;
+  height: 5px;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 30%, 0 100%);
+}
+.detail-icon-bookmark.is-filled {
+  background: currentColor;
+  border-bottom: 0;
+}
+.detail-icon-bookmark.is-filled::after {
+  bottom: -4px;
+  height: 5px;
+}
+.detail-icon-ext {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  position: relative;
+  border-left: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  border-top: 1.5px solid transparent;
+  border-right: 1.5px solid transparent;
+  border-radius: 2px;
+}
+.detail-icon-ext::before {
+  content: "";
+  position: absolute;
+  right: -1px;
+  top: -1px;
+  width: 6px;
+  height: 6px;
+  border-top: 1.5px solid currentColor;
+  border-right: 1.5px solid currentColor;
+}
+.detail-icon-ext::after {
+  content: "";
+  position: absolute;
+  right: 1px;
+  top: 2px;
+  width: 7px;
+  height: 1.5px;
+  background: currentColor;
+  transform: rotate(-45deg);
+  transform-origin: right center;
+}
+.detail-icon-shield {
+  width: 14px;
+  height: 16px;
+  flex-shrink: 0;
+  border-radius: 3px 3px 8px 8px;
+  background: var(--hhr-color-brand);
+  position: relative;
+}
+.detail-icon-shield__check {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  width: 6px;
+  height: 3.5px;
+  border-left: 1.6px solid var(--hhr-color-surface);
+  border-bottom: 1.6px solid var(--hhr-color-surface);
+  transform: rotate(-45deg);
+}
+.detail-icon-info {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  margin-top: 2px;
+  border-radius: 50%;
+  border: 1.3px solid var(--hhr-color-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--hhr-color-muted);
+}
+
 .detail-paragraph,
 .detail-note,
-.detail-disclaimer,
 .detail-manual-link {
   display: block;
-  overflow-wrap: anywhere;
-}
-.detail-title {
-  font-size: 20px;
-  font-weight: 700;
-  line-height: 1.4;
-}
-.detail-heading {
-  font-size: 17px;
-  font-weight: 700;
-  line-height: 1.4;
-}
-.detail-paragraph,
-.detail-note {
   margin-top: 4px;
 }
 .detail-note {
   font-size: 12px;
   color: var(--hhr-color-muted);
-}
-.detail-actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
-  gap: 8px;
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--hhr-color-line);
-}
-.detail-actions :deep(.hhr-button) {
-  padding: 8px;
-}
-.detail-notice-link :deep(.source-link),
-.detail-apply :deep(.source-link),
-.detail-apply :deep(.hhr-button) {
-  box-sizing: border-box;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  width: 100%;
-  margin: 0;
-  min-height: 44px;
-  padding: 8px;
-  border-radius: 9px;
-  background: var(--hhr-color-brand);
-  color: var(--hhr-color-surface);
-  font: 600 14px/1.5 var(--hhr-font-body);
-  text-align: center;
-  text-decoration: none;
-}
-.detail-notice-link :deep(.hhr-button) {
-  width: 100%;
-  margin: 0;
-}
-.detail-source-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 4px 12px;
-}
-.detail-source-meta {
-  flex: 1 1 145px;
-  min-width: 0;
-}
-.detail-source-copy :deep(.source-button) {
-  margin: 0;
-}
-.detail-source-copy:has(.source-url) {
-  width: 100%;
-}
-.detail-disclaimer,
-.detail-location-feedback {
-  display: block;
-  padding: 8px 10px;
-  border-radius: 8px;
-  color: var(--hhr-color-status-amber);
-  background: var(--hhr-color-accent-soft);
-}
-.detail-disclaimer {
-  margin: 10px 0;
-  font-size: 12px;
-}
-.detail-extra-sources {
-  margin-top: 8px;
-  border-top: 1px solid var(--hhr-color-line);
 }
 .detail-manual-link {
   user-select: text;
@@ -618,8 +951,24 @@ onScopeDispose(unregisterReset);
 }
 .detail-apply > :deep(.source-action) {
   position: relative;
-  max-width: 648px;
+  max-width: 448px;
   margin: 0 auto;
+}
+.detail-apply :deep(.source-link),
+.detail-apply :deep(.source-button) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  width: 100%;
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: var(--hhr-color-brand);
+  color: var(--hhr-color-surface);
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: none;
 }
 .detail-apply :deep(.source-feedback) {
   position: absolute;

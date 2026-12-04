@@ -49,11 +49,8 @@ const loader = registerHooks({
 after(() => loader.deregister());
 const pageUrl = new URL("../src/pages/home/competition.vue", import.meta.url);
 const pageSource = readFileSync(pageUrl, "utf8");
-const pageTemplate = pageSource.slice(
-  pageSource.indexOf("<template>"),
-  pageSource.indexOf("</template>"),
-);
-const { descriptor } = parse(readFileSync(pageUrl, "utf8"));
+const { descriptor } = parse(pageSource);
+const pageTemplate = descriptor.template.content;
 const compiled = compileScript(descriptor, { id: "competition-page" });
 const source = stripTypeScriptTypes(compiled.content).replace(
   /from\s+(["'])([^"']+)\1/g,
@@ -80,12 +77,14 @@ test("详情页不再提供关联演示招募入口，收藏入口通往当前�
   assert.doesNotMatch(pageTemplate, /openTabWithQuery\('teams'/);
   assert.match(pageTemplate, /收藏比赛|取消收藏/);
   assert.match(pageTemplate, /查看我的收藏/);
-  assert.match(pageTemplate, /仅在当前会话保留/);
 
   const original = globalThis.uni;
   const navigations = [];
   globalThis.uni = {
-    request: () => ({ abort() {} }),
+    request(options) {
+      options.success({ statusCode: 200, data: detail() });
+      return { abort() {} };
+    },
     navigateTo(options) {
       navigations.push(options.url);
       options.success?.();
@@ -103,6 +102,9 @@ test("详情页不再提供关联演示招募入口，收藏入口通往当前�
   try {
     hooks.load.forEach((fn) => fn({ id: "competition-a" }));
     hooks.show.forEach((fn) => fn());
+    await flush();
+    page.toggleFavorite();
+    assert.match(page.favoriteFeedback.value, /仅在当前会话保留/);
     page.openFavorites();
     assert.deepEqual(navigations, ["/pages/my/favorites"]);
   } finally {
@@ -138,6 +140,7 @@ test("有效赛段默认展开但不滚动，无效赛段保留详情，隐藏�
     await flush();
     assert.equal(scrolls.length, 0);
     assert.deepEqual(page.stageExpansion.value, {
+      targetId: "stage-a",
       ids: ["stage-a"],
       message: "",
     });

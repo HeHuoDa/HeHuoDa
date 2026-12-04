@@ -4,6 +4,7 @@ import { resolveStageTarget } from "../navigation/competition-detail.ts";
 export function initialStageExpansion(detail: CompetitionDetail, raw: unknown) {
   const target = resolveStageTarget(detail, raw);
   return {
+    targetId: target.id,
     ids: target.id
       ? [target.id]
       : detail.stages
@@ -11,6 +12,25 @@ export function initialStageExpansion(detail: CompetitionDetail, raw: unknown) {
           .map(({ id }) => id),
     message: target.message,
   };
+}
+
+export const noticeLabels = {
+  registration: "报名通知",
+  supplement: "补充通知",
+  award: "获奖公示",
+  news: "新闻回顾",
+};
+
+export function sameParticipationScope(
+  left: CompetitionStage["scope"],
+  right: CompetitionStage["scope"],
+) {
+  return (
+    left.kind === right.kind &&
+    left.note === right.note &&
+    left.colleges.length === right.colleges.length &&
+    left.colleges.every((college) => right.colleges.includes(college))
+  );
 }
 
 export function toggleStageExpansion(ids: string[], id: string) {
