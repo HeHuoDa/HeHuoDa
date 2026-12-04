@@ -3,6 +3,14 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { colleges } from "@hehuoda/client-domain/colleges";
+import { parseFilters } from "@hehuoda/client-domain/competition-discovery";
+import { createMemoryHistory, createRouter } from "vue-router";
+import {
+  readH5PageQuery,
+  resolveH5Address,
+} from "../src/navigation/h5-address.ts";
+import { installH5Router } from "../src/navigation/h5-router.ts";
 
 import {
   resolveSourceAddress,
@@ -29,6 +37,51 @@ const code = (source) =>
 const pages = JSON.parse(read("src/pages.json"));
 const theme = read("src/styles/theme.css");
 const routes = Object.values(routeRegistry);
+
+test("H5 学院链接与路由守卫接受单选、多选、全选和显式空值", async () => {
+  globalThis.location = { origin: "https://example.test" };
+  globalThis.document = { title: "" };
+  const { path } = routeRegistry.home;
+  const nested = "/source?next=%2Fteams";
+  const q = "竞赛 A+B, C&/#?";
+  const ids = colleges.map(({ id }) => id);
+  assert.equal(ids.length, 27);
+  const cases = ["all", [], ...ids.map((_, i) => ids.slice(0, i + 1))];
+  for (const hosts of cases) {
+    const value = Array.isArray(hosts) ? hosts.join(",") : hosts;
+    const canonical = `${path}?next=%2Fsource%3Fnext%3D%252Fteams&hosts=${encodeURIComponent(value)}&q=${encodeURIComponent(q)}`;
+    const withCommas = canonical.replace(
+      `hosts=${encodeURIComponent(value)}`,
+      `hosts=${value}`,
+    );
+    assert.equal(
+      resolveH5Address(`https://example.test/#${canonical}`),
+      canonical,
+    );
+    assert.equal(
+      resolveH5Address(`https://example.test/#${withCommas}`),
+      canonical,
+    );
+
+    const history = createMemoryHistory();
+    const router = createRouter({
+      history,
+      routes: [{ path, component: {} }],
+    });
+    installH5Router(router);
+    await router.push(`${path}?hosts=all`);
+    await router.replace(canonical);
+    assert.equal(router.currentRoute.value.redirectedFrom, undefined);
+    assert.equal(history.location, canonical);
+    // Vue Router uses fullPath to save and restore scroll across history entries.
+    assert.equal(router.currentRoute.value.fullPath, history.location);
+    const query = readH5PageQuery(router.currentRoute.value.fullPath);
+    assert.equal(query.next, nested);
+    assert.equal(parseFilters(query).q, q);
+    assert.deepEqual(parseFilters(query).hosts, hosts);
+  }
+});
+
 const themeColor = (token) => {
   const value = theme.match(
     new RegExp(`--hhr-color-${token}:\\s*(#[0-9a-f]{3,6});`),

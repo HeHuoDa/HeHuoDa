@@ -3,6 +3,7 @@ import { onHide, onShow } from "@dcloudio/uni-app";
 import type { Router } from "vue-router";
 import {
   canonicalH5Query,
+  normalizeH5AddressEncoding,
   readH5PageQuery,
   writeH5Query,
 } from "./h5-address.ts";
@@ -76,7 +77,10 @@ export function useH5Query(
       const query = canonicalH5Query(name, merged());
       const search = writeH5Query(query);
       const target = path + (search ? `?${search}` : "");
-      if (target !== router.currentRoute.value.fullPath)
+      if (
+        normalizeH5AddressEncoding(router.currentRoute.value.fullPath) !==
+        target
+      )
         void router.replace(target);
     },
     { deep: true, flush: "post" },
