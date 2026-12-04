@@ -93,3 +93,21 @@ export class CompetitionListDto {
   @ApiProperty() totalPages: number;
   @ApiProperty() evaluatedAt: string;
 }
+export class GroupedCompetitionEntryDto {
+  @ApiProperty({ type: CompetitionSummaryDto })
+  competition: CompetitionSummaryDto;
+  @ApiProperty({ type: [StageSummaryDto] }) stages: StageSummaryDto[];
+  @ApiProperty({ enum: statusValues }) primaryStatus: Status;
+  @ApiProperty() totalMatchedStages: number;
+}
+export class GroupedCompetitionListDto {
+  @ApiProperty({ type: [GroupedCompetitionEntryDto] })
+  items: GroupedCompetitionEntryDto[];
+  @ApiProperty() page: number;
+  @ApiProperty() pageSize: number;
+  @ApiProperty() hasMore: boolean;
+  @ApiProperty() totalCompetitions: number;
+  @ApiProperty() totalStages: number;
+  @ApiProperty() totalPages: number;
+  @ApiProperty() evaluatedAt: string;
+}

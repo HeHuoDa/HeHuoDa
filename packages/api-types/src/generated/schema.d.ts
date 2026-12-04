@@ -70,6 +70,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/competitions/grouped": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["CompetitionController_listGrouped"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/competitions/{id}": {
         parameters: {
             query?: never;
@@ -1188,6 +1204,23 @@ export interface components {
             hasMore: boolean;
             totalStages: number;
             totalCompetitions: number;
+            totalPages: number;
+            evaluatedAt: string;
+        };
+        GroupedCompetitionEntryDto: {
+            competition: components["schemas"]["CompetitionSummaryDto"];
+            stages: components["schemas"]["StageSummaryDto"][];
+            /** @enum {string} */
+            primaryStatus: "upcoming" | "open" | "closed" | "unknown" | "conflict";
+            totalMatchedStages: number;
+        };
+        GroupedCompetitionListDto: {
+            items: components["schemas"]["GroupedCompetitionEntryDto"][];
+            page: number;
+            pageSize: number;
+            hasMore: boolean;
+            totalCompetitions: number;
+            totalStages: number;
             totalPages: number;
             evaluatedAt: string;
         };
@@ -2887,6 +2920,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CompetitionListDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    CompetitionController_listGrouped: {
+        parameters: {
+            query?: {
+                /** @description 单值1–50，缺省20；单位是比赛届次而非赛段 */
+                pageSize?: number;
+                /** @description 单值正安全整数；超过页数返回最后有效页（按届次计） */
+                page?: number;
+                status?: "upcoming" | "open" | "closed" | "unknown" | "conflict";
+                /** @description 单值，字面包含，最长100字符；匹配比赛名、届次、赛段名与届次主办方 */
+                q?: string;
+                /** @description 缺省/all 不限；空值无结果；支持重复与逗号合并，合法自选优先 */
+                hosts?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupedCompetitionListDto"];
                 };
             };
             400: {

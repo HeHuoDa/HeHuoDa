@@ -5,6 +5,10 @@ export type HealthResponse =
   paths["/api/v1/health"]["get"]["responses"][200]["content"]["application/json"];
 export type College = components["schemas"]["CollegeDto"];
 export type CompetitionList = components["schemas"]["CompetitionListDto"];
+export type GroupedCompetitionList =
+  components["schemas"]["GroupedCompetitionListDto"];
+export type GroupedCompetitionEntry =
+  components["schemas"]["GroupedCompetitionEntryDto"];
 export type CompetitionDetail = components["schemas"]["CompetitionDetailDto"];
 export type Time = components["schemas"]["TimeDto"];
 export type CompetitionStage = components["schemas"]["StageDto"];
