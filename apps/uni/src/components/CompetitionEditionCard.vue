@@ -7,7 +7,6 @@ import { computed } from "vue";
 import type { GroupedCompetitionEntry } from "@hehuoda/api-types";
 import {
   collegeNames,
-  formatTime,
   statuses,
   type Status,
 } from "@hehuoda/client-domain/competition-discovery";
@@ -31,12 +30,6 @@ function variant(status: Status) {
     : status === "closed"
       ? "is-closed"
       : "is-warning";
-}
-function chipMeta(stage: GroupedCompetitionEntry["stages"][number]) {
-  const deadline = stage.conflict
-    ? "时间待核对"
-    : formatTime(stage.deadline).replace(/（.*?）/, "");
-  return `${statuses[stage.status]} · ${deadline}`;
 }
 function keydown(
   event: { key: string; repeat?: boolean; preventDefault: () => void },
@@ -99,7 +92,7 @@ function keydown(
         "
       >
         <text class="stage-chip__name">{{ stage.name }}</text>
-        <text class="stage-chip__meta">{{ chipMeta(stage) }}</text>
+        <text class="stage-chip__meta">{{ statuses[stage.status] }}</text>
       </view>
     </view>
   </view>

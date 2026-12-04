@@ -279,7 +279,7 @@ useH5Query(
   margin: 0 auto;
 }
 .discovery-hero {
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 .discovery-title {
   display: block;
@@ -298,14 +298,14 @@ useH5Query(
 }
 .discovery-results {
   min-width: 0;
-  margin-top: 14px;
+  margin-top: 12px;
 }
 .discovery-results-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 .discovery-section-heading {
   font-family: var(--hhr-font-display);

@@ -275,7 +275,7 @@ onBeforeUnmount(scheduler.dispose);
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 .filter-card__heading {
   display: flex;
@@ -465,7 +465,7 @@ onBeforeUnmount(scheduler.dispose);
 }
 .filter-card__divider {
   height: 1px;
-  margin: 10px 0;
+  margin: 8px 0;
   background: var(--hhr-color-line);
 }
 .filter-card__search {
