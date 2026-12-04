@@ -33,6 +33,19 @@ export function detailPrimaryStatus(stages: CompetitionStage[]) {
   );
 }
 
+export function openRegistrationNotice(detail: CompetitionDetail) {
+  const sourceIds = new Set(
+    detail.stages
+      .filter(({ status }) => status === "open")
+      .flatMap((stage) => stage.sourceIds),
+  );
+  const linked = detail.notices.filter(({ id }) => sourceIds.has(id));
+  return (
+    linked.find(({ kind }) => kind === "registration") ??
+    linked.find(({ kind }) => kind === "supplement")
+  );
+}
+
 type TrackText = Pick<
   CompetitionDetail["tracks"][number],
   "mode" | "members" | "rules"
@@ -49,9 +62,12 @@ export function parseTrackRequirements({ mode, members, rules }: TrackText) {
     ),
   ];
   const text = bullets.join("；");
+  const clauses = text.split(/[，,；、（(）)]/);
   const metrics: { label: string; value: string }[] = [];
-  const individual = /(?:^|[，、；（(或及和可\s])(?:个人|单人|独立)参赛/.test(
-    text,
+  const individual = clauses.some(
+    (clause) =>
+      /(?:^|[或及和可\s])(?:个人|单人|独立)参赛/.test(clause) &&
+      !/(?:不可|不得|严禁|禁止|不支持|不允许|不接受)/.test(clause),
   );
   const teamRules = bullets.filter((line) =>
     /(?:每(?:组|队|支队伍)|(?:组队|团队|参赛)人数)/.test(line),
@@ -85,17 +101,27 @@ export function parseTrackRequirements({ mode, members, rules }: TrackText) {
   } else if (exact) {
     metrics.push({ label: "每支队伍", value: `${exact[1]} 人` });
   }
-  if (/(?:^|[^不未无])含队长/.test(text))
+  if (
+    clauses.some(
+      (clause) =>
+        /(?:包括|含)队长/.test(clause) &&
+        !/(?:不|未|无)(?:包括|包含|含)队长/.test(clause),
+    )
+  )
     metrics.push({ label: "队长", value: "含队长" });
-  const mentor = text.match(
-    /(?<![\d.])([1-9]\d*(?:\s*[–—－\-~～至到]\s*[1-9]\d*)?)\s*名\s*指导(?:老师|教师)/,
-  );
+  const mentor = clauses
+    .filter((clause) => !/(?:不需要|不要求|无需|无须|不设|取消)/.test(clause))
+    .map((clause) =>
+      clause.match(
+        /(?:^|[^\d.])(不超过|最多|至多|不少于|至少)?\s*([1-9]\d*(?:\s*[–—－\-~～至到]\s*[1-9]\d*)?)\s*名\s*指导(?:老师|教师)/,
+      ),
+    )
+    .find((match) => match !== null);
   if (mentor) {
-    const qualifier =
-      text
-        .slice(0, mentor.index)
-        .match(/(不超过|最多|至多|不少于|至少)\s*$/)?.[1] ?? "";
-    metrics.push({ label: "指导教师", value: `${qualifier}${mentor[1]} 名` });
+    metrics.push({
+      label: "指导教师",
+      value: `${mentor[1] ?? ""}${mentor[2]} 名`,
+    });
   }
   if (/每人只能参加[一1]支/.test(text))
     metrics.push({ label: "每人限报", value: "1 支" });

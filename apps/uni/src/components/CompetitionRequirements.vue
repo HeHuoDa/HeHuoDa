@@ -15,7 +15,7 @@ const track = computed(
 const requirements = computed(
   () => track.value && parseTrackRequirements(track.value),
 );
-const scope = computed(() => props.competition.stages[0]?.scope);
+const firstStage = computed(() => props.competition.stages[0]);
 </script>
 
 <template>
@@ -76,9 +76,14 @@ const scope = computed(() => props.competition.stages[0]?.scope);
       class="requirements-empty"
       >赛道与人数要求待公布，请核对官方通知。</text
     >
-    <view v-if="scope" class="requirements-scope">
-      <text>参赛范围：{{ scopeLabel(scope) }}</text>
-      <text v-if="scope.note">参赛对象：{{ scope.note }}</text>
+    <view v-if="firstStage" class="requirements-scope">
+      <text v-if="competition.stages.length > 1" class="requirements-label"
+        >{{ firstStage.name }}的参赛资格</text
+      >
+      <text>参赛范围：{{ scopeLabel(firstStage.scope) }}</text>
+      <text v-if="firstStage.scope.note"
+        >参赛对象：{{ firstStage.scope.note }}</text
+      >
     </view>
   </view>
 </template>

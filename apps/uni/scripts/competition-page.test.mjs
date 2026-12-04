@@ -184,6 +184,43 @@ test("详情页原生顶栏在两个目标端提供分享入口", () => {
   }
 });
 
+test("Android 顶栏复制可公开访问的比赛和赛段地址，剪贴板失败保留可手抄地址", async () => {
+  const original = globalThis.uni;
+  const clipboard = [];
+  globalThis.uni = {
+    request(options) {
+      options.success({ statusCode: 200, data: detail() });
+      return { abort() {} };
+    },
+    setClipboardData(options) {
+      clipboard.push(options);
+    },
+  };
+  Object.values(hooks).forEach((list) => {
+    list.length = 0;
+  });
+  const scope = effectScope();
+  setActivePinia(createPinia());
+  const page = scope.run(() => Page.setup({}, { expose() {} }));
+  try {
+    hooks.load[0]({ id: "competition-a", stage: "stage-a" });
+    await hooks.navigationButton[0]();
+    assert.equal(clipboard.length, 0);
+    hooks.show[0]();
+    await flush();
+    await hooks.navigationButton[0]();
+    const expected =
+      "https://hehuoda.xyz/home/competitions/competition-a?stage=stage-a";
+    assert.equal(clipboard[0].data, expected);
+    clipboard[0].fail();
+    assert.equal(page.shareFallback.value, expected);
+  } finally {
+    hooks.unload.forEach((fn) => fn());
+    scope.stop();
+    globalThis.uni = original;
+  }
+});
+
 test("从收藏返回已打开的详情时重新查询，隐藏后显示未找到", async () => {
   const original = globalThis.uni;
   const requests = [];

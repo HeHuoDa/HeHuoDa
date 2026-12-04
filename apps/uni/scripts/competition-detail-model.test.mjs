@@ -3,9 +3,31 @@ import { test } from "node:test";
 import { detail } from "./fixtures/competition-detail.mjs";
 import {
   initialStageExpansion,
+  openRegistrationNotice,
   parseTrackRequirements,
   toggleStageExpansion,
 } from "../src/components/competition-detail-model.ts";
+
+test("开放赛段的报名入口只采用该赛段引用的报名或补充通知", () => {
+  const competition = detail();
+  const source = competition.notices[0];
+  const news = { ...source, id: "news", kind: "news" };
+  const unrelated = { ...source, id: "unrelated", kind: "registration" };
+  const supplement = { ...source, id: "supplement", kind: "supplement" };
+  const registration = { ...source, id: "registration", kind: "registration" };
+  const openStage = {
+    ...competition.stages[0],
+    status: "open",
+    sourceIds: ["news", "supplement", "registration"],
+  };
+  competition.stages = [openStage];
+  competition.notices = [news, unrelated, supplement, registration];
+  assert.equal(openRegistrationNotice(competition), registration);
+  competition.notices.pop();
+  assert.equal(openRegistrationNotice(competition), supplement);
+  competition.notices.pop();
+  assert.equal(openRegistrationNotice(competition), undefined);
+});
 
 test("只从赛道原文提取明确指标", () => {
   assert.deepEqual(
@@ -38,6 +60,8 @@ test("只从赛道原文提取明确指标", () => {
     ["team", "", "赛场最多容纳 100 人", undefined],
     ["team", "", "选出 3–10 人评委；不限报一支", undefined],
     ["team", "", "不超过 5 名学生", "≤ 5 人"],
+    ["team", "不包含队长", "无需配备 1 名指导老师", undefined],
+    ["mixed", "", "不可个人参赛", undefined],
   ]) {
     assert.equal(
       parseTrackRequirements({ mode, members, rules }).metrics[0]?.value,

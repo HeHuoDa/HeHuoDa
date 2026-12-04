@@ -30,6 +30,7 @@ import CompetitionTimeline from "../../components/CompetitionTimeline.vue";
 import {
   detailPrimaryStatus,
   initialStageExpansion,
+  openRegistrationNotice,
 } from "../../components/competition-detail-model";
 import { resolvePublicSourceUrl } from "../../source/public-url";
 // #ifdef H5
@@ -96,12 +97,23 @@ const stageExpansion = computed(() =>
 const primaryStatus = computed(() =>
   detailPrimaryStatus(competition.value?.stages ?? []),
 );
-const primaryNotice = computed(() => competition.value?.notices[0]);
+const registrationNotice = computed(
+  () => competition.value && openRegistrationNotice(competition.value),
+);
+const primaryNotice = computed(
+  () => registrationNotice.value ?? competition.value?.notices[0],
+);
 const primarySource = computed(() =>
   resolvePublicSourceUrl(primaryNotice.value?.url),
 );
-const canApply = computed(
-  () => primaryStatus.value === "open" && Boolean(primarySource.value),
+const canApply = computed(() =>
+  Boolean(registrationNotice.value && primarySource.value),
+);
+const extraNotices = computed(
+  () =>
+    competition.value?.notices.filter(
+      ({ id }) => id !== primaryNotice.value?.id,
+    ) ?? [],
 );
 const shareFallback = ref("");
 let sourceQuery: RouteQuery = {};
@@ -123,7 +135,7 @@ function openFavorites() {
   });
 }
 
-onNavigationBarButtonTap(async () => {
+async function shareCompetition() {
   const item = competition.value;
   if (!item) return;
   shareFallback.value = "";
@@ -162,7 +174,8 @@ onNavigationBarButtonTap(async () => {
     },
   });
   // #endif
-});
+}
+onNavigationBarButtonTap(shareCompetition);
 
 onLoad((platformQuery) => {
   const query = pageRouteQuery(platformQuery ?? {});
@@ -286,6 +299,15 @@ onScopeDispose(unregisterReset);
             @click="openFavorites"
             >查看我的收藏</FormButton
           >
+          <!-- #ifdef H5 -->
+          <!-- DCloud H5 的原生导航图标不可聚焦，提供同一动作的键盘入口。 -->
+          <FormButton
+            variant="reveal"
+            class="detail-share"
+            @click="shareCompetition"
+            >分享比赛</FormButton
+          >
+          <!-- #endif -->
           <text class="detail-note">收藏仅在当前会话保留。</text>
           <text v-if="favoriteFeedback" class="detail-note" role="status">{{
             favoriteFeedback
@@ -347,13 +369,10 @@ onScopeDispose(unregisterReset);
               formatEvaluatedAt(competition.evaluatedAt)
             }}（北京时间）</text
           >
-          <view
-            v-if="competition.notices.length > 1"
-            class="detail-extra-sources"
-          >
+          <view v-if="extraNotices.length" class="detail-extra-sources">
             <text class="detail-note">其他官方通知</text>
             <CompetitionSourceAction
-              v-for="notice in competition.notices.slice(1)"
+              v-for="notice in extraNotices"
               :key="notice.id"
               :notice="notice"
               compact
@@ -405,11 +424,24 @@ onScopeDispose(unregisterReset);
   margin: 0 auto;
 }
 .detail-navigation :deep(.hhr-button),
-.detail-favorites {
+.detail-favorites,
+.detail-share {
   width: auto;
   display: inline-flex;
   padding: 0;
   margin: 0;
+}
+.detail-share:not(:focus) {
+  position: absolute;
+  width: 1px;
+  min-height: 0;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.detail-share:focus {
+  margin-left: 10px;
 }
 .detail-panel {
   box-sizing: border-box;
