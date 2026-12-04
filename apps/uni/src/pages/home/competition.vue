@@ -779,7 +779,8 @@ onScopeDispose(unregisterReset);
   margin-top: 10px;
   padding: 8px 10px;
   border-radius: 10px;
-  background: var(--hhr-color-page);
+  background: var(--hhr-color-accent-soft);
+  color: var(--hhr-color-status-amber);
   display: flex;
   align-items: flex-start;
   gap: 7px;
@@ -787,7 +788,6 @@ onScopeDispose(unregisterReset);
 .detail-disclaimer-text {
   font-size: 12px;
   line-height: 1.5;
-  color: var(--hhr-color-muted);
 }
 .detail-source__foot {
   margin-top: 8px;
@@ -919,13 +919,12 @@ onScopeDispose(unregisterReset);
   flex-shrink: 0;
   margin-top: 2px;
   border-radius: 50%;
-  border: 1.3px solid var(--hhr-color-muted);
+  border: 1.3px solid currentColor;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-size: 9px;
   font-weight: 700;
-  color: var(--hhr-color-muted);
 }
 
 .detail-paragraph,

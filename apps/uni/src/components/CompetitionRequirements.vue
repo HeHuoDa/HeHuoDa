@@ -68,22 +68,6 @@ const hasDifferentScope = computed(
           :key="metric.label"
           class="requirements-metric"
         >
-          <AppIcon
-            v-if="
-              metric.label === '每支队伍' ||
-              metric.label === '个人参赛' ||
-              metric.label === '参赛规模'
-            "
-            name="user"
-            :size="15"
-            color="var(--hhr-color-brand)"
-          />
-          <view
-            v-else-if="metric.label === '队长'"
-            class="requirements-icon-crown"
-            aria-hidden="true"
-          />
-          <view v-else class="requirements-icon-layers" aria-hidden="true" />
           <view class="requirements-metric-body">
             <text class="requirements-value">{{ metric.value }}</text>
             <text class="requirements-label">{{ metric.label }}</text>
@@ -192,7 +176,7 @@ const hasDifferentScope = computed(
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  text-align: center;
 }
 .requirements-metric-body {
   display: flex;
@@ -280,41 +264,6 @@ const hasDifferentScope = computed(
 }
 .requirements-scope-item > :first-child {
   margin-top: 2px;
-}
-.requirements-icon-layers {
-  position: relative;
-  width: 14px;
-  height: 14px;
-  flex: 0 0 auto;
-}
-.requirements-icon-layers::before,
-.requirements-icon-layers::after {
-  position: absolute;
-  left: 2px;
-  width: 9px;
-  height: 9px;
-  border: 1.4px solid var(--hhr-color-brand);
-  border-radius: 2px;
-  transform: rotate(45deg) skew(-10deg, -10deg);
-  content: "";
-}
-.requirements-icon-layers::after {
-  top: 5px;
-}
-.requirements-icon-crown {
-  width: 15px;
-  height: 12px;
-  flex-shrink: 0;
-  background: var(--hhr-color-brand);
-  clip-path: polygon(
-    0% 25%,
-    25% 60%,
-    50% 10%,
-    75% 60%,
-    100% 25%,
-    90% 90%,
-    10% 90%
-  );
 }
 .requirements-icon-target {
   width: 12px;
