@@ -924,21 +924,33 @@ export class IngestionRunner {
           cursor.pending.shift();
           await checkpoint();
         } catch (error) {
-          sourceFailed ||= isSourceFailure(error);
-          if (!(error instanceof BudgetExhaustedError)) counts.failed++;
+          const skippedPoster =
+            error instanceof NoticeParseError &&
+            error.code === "science-academic-poster";
+          if (skippedPoster) counts.ignored++;
+          else {
+            sourceFailed ||= isSourceFailure(error);
+            if (!(error instanceof BudgetExhaustedError)) counts.failed++;
+          }
           errors.push({
             url: item.url,
             message: errorSummary(error),
             ...(error instanceof NoticeParseError ? { code: error.code } : {}),
-            ...(error instanceof BudgetExhaustedError
-              ? { kind: "budget" as const }
-              : {}),
+            ...(skippedPoster && { kind: "skipped" as const }),
+            ...(error instanceof BudgetExhaustedError && {
+              kind: "budget" as const,
+            }),
           });
           if (!input.preview && !(error instanceof BudgetExhaustedError))
             await this.pool.query(
               "UPDATE ingestion_notices SET health='needs-check' WHERE source_id=$1 AND url=$2",
               [source.id, item.url],
             );
+          if (skippedPoster) {
+            cursor.pending.shift();
+            await checkpoint();
+            continue;
+          }
           // 限流、拦截和预算终止来源，不继续请求其他通知。
           if (
             /停止|预算|时长|拒绝|验证码|登录|robots|危险|白名单|Retry-After|限流/.test(

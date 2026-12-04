@@ -42,6 +42,7 @@ export class NoticeParseError extends Error {
       | "list-selector"
       | "pagination"
       | "article-selector"
+      | "science-academic-poster"
       | "empty-article",
     message: string,
   ) {
@@ -452,10 +453,24 @@ export function extractArticle(
   if (!paragraphs.length)
     paragraphs.push(...clean(content.text()).split(/\n+/).filter(Boolean));
   const text = paragraphs.join("\n");
-  if (text.length < 20 && !embeddedPdfs.length)
-    throw new NoticeParseError("empty-article", "通知正文为空或过短");
-  const attachments: Article["attachments"] = [];
   const wrapper = $(selectors.attachments).first();
+  if (text.length < 20 && !embeddedPdfs.length) {
+    if (
+      source.id === "science" &&
+      /^【学术报告】\s*理学讲堂第\s*\d+\s*期$/.test(title) &&
+      !text &&
+      content.find('img.img_vsb_content[src^="/__local/"][src$=".jpg"]')
+        .length &&
+      !content.add(wrapper).find("a[href], iframe, object, embed, img[alt]")
+        .length
+    )
+      throw new NoticeParseError(
+        "science-academic-poster",
+        "理学讲堂学术报告仅含海报，跳过该条",
+      );
+    throw new NoticeParseError("empty-article", "通知正文为空或过短");
+  }
+  const attachments: Article["attachments"] = [];
   (wrapper.length ? wrapper : content).find("a[href]").each((_, element) => {
     const anchor = $(element),
       href = anchor.attr("href")!;
