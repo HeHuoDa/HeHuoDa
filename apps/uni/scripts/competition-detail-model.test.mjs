@@ -62,6 +62,9 @@ test("只从赛道原文提取明确指标", () => {
     ["team", "", "不超过 5 名学生", "≤ 5 人"],
     ["team", "不包含队长", "无需配备 1 名指导老师", undefined],
     ["mixed", "", "不可个人参赛", undefined],
+    ["team", "每队 3 人以上", "", undefined],
+    ["team", "每组 4 人（含队长）", "", "4 人"],
+    ["team", "每队 3–10 人，指导教师不超过 2 人", "", "3–10 人"],
   ]) {
     assert.equal(
       parseTrackRequirements({ mode, members, rules }).metrics[0]?.value,
