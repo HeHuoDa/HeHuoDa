@@ -1,6 +1,10 @@
 import { nextTick } from "vue";
 import type { Router } from "vue-router";
-import { resolveH5Address, writeH5Query } from "./h5-address.ts";
+import {
+  matchesH5Address,
+  resolveH5Address,
+  writeH5Query,
+} from "./h5-address.ts";
 import type { RouteQuery } from "./params.ts";
 import type { TabRouteName } from "./routes.ts";
 import { routeRegistry } from "./routes.ts";
@@ -47,7 +51,7 @@ export function installH5Router(router: Router): void {
       const target = resolveH5Address(
         `${globalThis.location.origin}/#${pending}`,
       );
-      if (target !== to.fullPath) return router.resolve(target);
+      if (!matchesH5Address(to.fullPath, target)) return router.resolve(target);
     }
     // uni H5 的 tabBar 把入口页（首页）归一化成根路径 `/` 提交给 router，
     // 而 `/` 不在页面注册表里。先按地址规则转成首页，再判断是否未知页面，
@@ -63,7 +67,7 @@ export function installH5Router(router: Router): void {
     const target = resolveH5Address(
       `${globalThis.location.origin}/#${to.fullPath}`,
     );
-    if (target !== to.fullPath) return router.resolve(target);
+    if (!matchesH5Address(to.fullPath, target)) return router.resolve(target);
   });
   const title = async () => {
     await nextTick();

@@ -33,6 +33,18 @@ export function readH5PageQuery(address: string): RouteQuery {
   return readH5Query(index < 0 ? "" : address.slice(index + 1));
 }
 
+/** Vue Router 重序列化时可能保留逗号、斜杠或用 + 表示空格。 */
+export function matchesH5Address(
+  address: string,
+  canonicalTarget: string,
+): boolean {
+  const index = address.indexOf("?");
+  if (index < 0) return address === canonicalTarget;
+  const query = writeH5Query(readH5Query(address.slice(index + 1)));
+  const path = address.slice(0, index);
+  return path + (query ? `?${query}` : "") === canonicalTarget;
+}
+
 export function canonicalH5Query(name: RouteName, raw: RouteQuery): RouteQuery {
   const query = copyRouteQuery(raw);
   delete query.category;
