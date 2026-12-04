@@ -20,6 +20,8 @@ export type Filters = {
 };
 
 export const PAGE_SIZE = 4;
+// 届次聚合接口以比赛届次为分页单位，与赛段平铺的 PAGE_SIZE 分开命名。
+export const GROUPED_PAGE_SIZE = 4;
 // category、eligible 是已移除的筛选参数；规范化旧链接时一并清理。
 const owned = ["hosts", "q", "category", "status", "eligible", "page"];
 const first = (value: Query[string]) =>

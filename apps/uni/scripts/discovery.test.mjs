@@ -47,7 +47,7 @@ function setup() {
       dirs.push(p);
       return p.request;
     },
-    list(filters) {
+    listGrouped(filters) {
       const p = pending();
       lists.push({ ...p, filters });
       return p.request;

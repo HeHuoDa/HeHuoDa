@@ -1,4 +1,4 @@
-import type { College, CompetitionList } from "@hehuoda/api-types";
+import type { College, GroupedCompetitionList } from "@hehuoda/api-types";
 import { colleges } from "@hehuoda/client-domain/colleges";
 import {
   parseFilters,
@@ -16,7 +16,7 @@ export interface DiscoveryState {
   filters: Filters;
   directoryStatus: "idle" | "loading" | "ready" | "error";
   status: "idle" | "loading" | "ready" | "error";
-  response: CompetitionList | null;
+  response: GroupedCompetitionList | null;
   directory: College[];
   error: string;
   requestId: string | null;
@@ -34,7 +34,7 @@ export function initialDiscoveryState(): DiscoveryState {
 }
 interface DiscoveryApi {
   colleges(): PendingRequest<College[]>;
-  list(filters: Filters): PendingRequest<CompetitionList>;
+  listGrouped(filters: Filters): PendingRequest<GroupedCompetitionList>;
 }
 /**
  * 页面实例拥有状态和目录；隐藏时中断请求，恢复时保留筛选及服务端纠正后的页码。
@@ -49,7 +49,7 @@ export function createDiscoveryController(
 ) {
   let generation = 0;
   let directoryRequest: PendingRequest<College[]> | null = null;
-  let listRequest: PendingRequest<CompetitionList> | null = null;
+  let listRequest: PendingRequest<GroupedCompetitionList> | null = null;
   function cancel() {
     ++generation;
     directoryRequest?.cancel();
@@ -88,7 +88,7 @@ export function createDiscoveryController(
         state.directoryStatus = "ready";
         directoryRequest = null;
       }
-      listRequest = api.list(state.filters);
+      listRequest = api.listGrouped(state.filters);
       const response = await listRequest.promise;
       if (current !== generation) return;
       state.filters = { ...state.filters, page: response.page };
