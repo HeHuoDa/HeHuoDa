@@ -11,13 +11,13 @@ import { resolveStageTarget } from "../src/navigation/competition-detail.ts";
 
 test("只定位当前详情的稳定赛段 ID，无效或重复冲突定位保留完整详情", () => {
   assert.deepEqual(resolveStageTarget(detail(), "stage-a"), {
-    selector: "#competition-stage-0",
+    id: "stage-a",
     message: "",
   });
   assert.equal(resolveStageTarget(detail(), undefined).message, "");
   for (const value of ["stage-old", "stage-a,stage-b", "<script>"]) {
     assert.match(resolveStageTarget(detail(), value).message, /赛段/);
-    assert.equal(resolveStageTarget(detail(), value).selector, null);
+    assert.equal(resolveStageTarget(detail(), value).id, null);
   }
 });
 

@@ -43,7 +43,13 @@
     {
       "path": "pages/home/competition",
       "style": {
-        "navigationBarTitleText": "比赛详情"
+        "navigationBarTitleText": "比赛详情",
+        "h5": {
+          "titleNView": { "buttons": [{ "type": "share", "float": "right" }] }
+        },
+        "app-plus": {
+          "titleNView": { "buttons": [{ "type": "share", "float": "right" }] }
+        }
       }
     },
     {

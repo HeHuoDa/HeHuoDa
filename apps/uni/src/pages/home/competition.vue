@@ -1,19 +1,19 @@
 <script setup lang="ts">
 import { pageRouteQuery } from "../../navigation/h5-address";
-import { computed, nextTick, onScopeDispose, reactive, ref } from "vue";
-import { onBackPress, onLoad, onReady } from "@dcloudio/uni-app";
+import { computed, onScopeDispose, reactive, ref } from "vue";
+import {
+  onBackPress,
+  onLoad,
+  onNavigationBarButtonTap,
+} from "@dcloudio/uni-app";
 import { usePageLifecycle } from "../../lifecycle/use-page-lifecycle";
 import { useNetworkRecovery } from "../../lifecycle/use-network-recovery";
 import { failureHint } from "../../lifecycle/failure-hint";
 import { useNetworkStore } from "../../stores/network";
 import {
-  collegeNames,
-  formatTime,
   formatEvaluatedAt,
-  materialDeadlineLabel,
   parseFilters,
   writeFilters,
-  scopeLabel,
   statuses,
 } from "@hehuoda/client-domain/competition-discovery";
 import CompetitionSourceAction from "../../components/CompetitionSourceAction.vue";
@@ -25,7 +25,16 @@ import {
   initialDetailState,
 } from "../../stores/detail-controller";
 import { openPage, returnToCompetitions } from "../../navigation/navigate";
-import { resolveStageTarget } from "../../navigation/competition-detail";
+import CompetitionRequirements from "../../components/CompetitionRequirements.vue";
+import CompetitionTimeline from "../../components/CompetitionTimeline.vue";
+import {
+  detailPrimaryStatus,
+  initialStageExpansion,
+} from "../../components/competition-detail-model";
+import { resolvePublicSourceUrl } from "../../source/public-url";
+// #ifdef H5
+import { writeH5Clipboard } from "../../source/clipboard-h5";
+// #endif
 import {
   copyRouteQuery,
   paramMessage,
@@ -66,7 +75,6 @@ recovery.bind(() => {
   if (id.value) void controller.load(id.value);
 });
 const parameterError = ref("");
-const stageFeedback = ref("");
 const competition = computed(() => state.detail);
 const originLabels = {
   official: "官方通知",
@@ -79,41 +87,31 @@ const noticeLabels = {
   award: "获奖公示",
   news: "新闻回顾",
 };
-let stage: unknown;
+const stage = ref<unknown>();
+const stageExpansion = computed(() =>
+  competition.value
+    ? initialStageExpansion(competition.value, stage.value)
+    : { ids: [], message: "" },
+);
+const primaryStatus = computed(() =>
+  detailPrimaryStatus(competition.value?.stages ?? []),
+);
+const primaryNotice = computed(() => competition.value?.notices[0]);
+const primarySource = computed(() =>
+  resolvePublicSourceUrl(primaryNotice.value?.url),
+);
+const canApply = computed(
+  () => primaryStatus.value === "open" && Boolean(primarySource.value),
+);
+const shareFallback = ref("");
 let sourceQuery: RouteQuery = {};
-let ready = false;
-let visible = false;
-let positioning = 0;
 
-async function locate() {
-  if (!ready || !visible || !state.detail) return;
-  const current = ++positioning;
-  const target = resolveStageTarget(state.detail, stage);
-  stageFeedback.value = target.message;
-  if (!target.selector) return;
-  await nextTick();
-  if (current !== positioning || !visible || state.status !== "ready") return;
-  uni.pageScrollTo({
-    selector: target.selector,
-    duration: 0,
-    fail() {
-      if (current === positioning && visible)
-        stageFeedback.value =
-          "暂时无法自动定位赛段，请在下方查看完整赛段说明。";
-    },
-  });
-}
-async function load() {
-  if (!id.value) return;
-  const current = ++positioning;
-  stageFeedback.value = "";
-  await controller.load(id.value);
-  if (current === positioning) await locate();
+function load() {
+  if (id.value) return controller.load(id.value);
 }
 function leave() {
-  visible = false;
   favoriteFeedback.value = "";
-  ++positioning;
+  shareFallback.value = "";
   controller.cancel();
 }
 function returnToList() {
@@ -124,48 +122,79 @@ function openFavorites() {
     favoriteFeedback.value = "暂时无法打开收藏，请稍后重试。";
   });
 }
+
+onNavigationBarButtonTap(async () => {
+  const item = competition.value;
+  if (!item) return;
+  shareFallback.value = "";
+  // #ifdef H5
+  if (typeof globalThis.location !== "undefined") {
+    const url = globalThis.location.href;
+    if (typeof globalThis.navigator.share === "function") {
+      try {
+        await globalThis.navigator.share({ title: item.name, url });
+        return;
+      } catch {
+        // 取消分享或系统拒绝时继续尝试复制。
+      }
+    }
+    try {
+      await writeH5Clipboard(url);
+      uni.showToast({ title: "比赛链接已复制", icon: "none" });
+    } catch {
+      if (competition.value === item) shareFallback.value = url;
+    }
+    return;
+  }
+  // #endif
+  // #ifndef H5
+  // Android 的页面栈地址不可对外打开，分享同一比赛的公开 H5 路径。
+  const target = parseBusinessId(stage.value);
+  const query = target.issue
+    ? ""
+    : `?stage=${encodeURIComponent(target.value)}`;
+  const url = `https://hehuoda.xyz/home/competitions/${encodeURIComponent(item.id)}${query}`;
+  uni.setClipboardData({
+    data: url,
+    success: () => uni.showToast({ title: "比赛链接已复制", icon: "none" }),
+    fail: () => {
+      if (competition.value === item) shareFallback.value = url;
+    },
+  });
+  // #endif
+});
+
 onLoad((platformQuery) => {
   const query = pageRouteQuery(platformQuery ?? {});
-  ++positioning;
   controller.cancel();
   state.detail = null;
   state.status = "idle";
-  const parsed = parseBusinessId(query?.id);
+  const parsed = parseBusinessId(query.id);
   parameterError.value = parsed.issue ? paramMessage(parsed.issue, "比赛") : "";
   id.value = parsed.issue ? "" : parsed.value;
-  stage = query?.stage;
-  sourceQuery = copyRouteQuery(
-    writeFilters(query ?? {}, parseFilters(query ?? {})),
-  );
+  stage.value = query.stage;
+  sourceQuery = copyRouteQuery(writeFilters(query, parseFilters(query)));
   delete sourceQuery.id;
   delete sourceQuery.stage;
 });
-usePageLifecycle({
-  show() {
-    visible = true;
-    void load();
-  },
-  hide: leave,
-});
-onReady(() => {
-  ready = true;
-  void locate();
-});
+usePageLifecycle({ show: () => void load(), hide: leave });
 const unregisterReset = session.registerReset(
   Symbol("competition-detail"),
   () => {
-    ++positioning;
-    controller.cancel();
+    leave();
     state.detail = null;
     state.status = "idle";
-    favoriteFeedback.value = stageFeedback.value = "";
   },
 );
 onScopeDispose(unregisterReset);
 </script>
 
 <template>
-  <view class="hhr-page detail-page" :style="safeAreaStyle">
+  <view
+    class="hhr-page detail-page"
+    :class="{ 'detail-page--apply': canApply }"
+    :style="safeAreaStyle"
+  >
     <view class="detail-inner">
       <view class="detail-navigation"
         ><FormButton variant="reveal" @click="returnToList"
@@ -208,191 +237,147 @@ onScopeDispose(unregisterReset);
         >
       </view>
       <template v-else-if="competition">
-        <view class="detail-header">
-          <view class="detail-tags"
-            ><text class="hhr-badge">{{ competition.category }}</text
-            ><text class="hhr-badge hhr-badge--muted">{{
-              originLabels[competition.origin]
-            }}</text></view
+        <view class="detail-panel detail-overview">
+          <view class="detail-overview-content">
+            <view class="detail-meta">
+              <text class="detail-badge">{{ competition.category }}</text>
+              <text
+                v-if="competition.edition"
+                class="detail-note detail-edition"
+                >{{ competition.edition }}</text
+              >
+              <text
+                class="detail-badge detail-status"
+                :data-status="primaryStatus"
+                >{{ statuses[primaryStatus] }}</text
+              >
+            </view>
+            <text class="detail-title" role="heading" aria-level="1">{{
+              competition.name
+            }}</text>
+            <text v-if="competition.organizer" class="detail-paragraph"
+              >主办 / 组织单位：{{ competition.organizer }}</text
+            >
+            <view class="detail-campus" aria-hidden="true" />
+          </view>
+          <view class="detail-actions">
+            <FormButton
+              :variant="
+                session.isFavorite(competition.id) ? 'soft' : 'secondary'
+              "
+              :aria-pressed="session.isFavorite(competition.id)"
+              @click="toggleFavorite"
+              >{{
+                session.isFavorite(competition.id) ? "已收藏比赛" : "收藏比赛"
+              }}</FormButton
+            >
+            <CompetitionSourceAction
+              v-if="primaryNotice && primarySource"
+              :notice="primaryNotice"
+              compact
+              detail-action="link"
+              link-label="查看官方通知 ↗"
+              class="detail-notice-link"
+            />
+          </view>
+          <FormButton
+            variant="reveal"
+            class="detail-favorites"
+            @click="openFavorites"
+            >查看我的收藏</FormButton
           >
-          <text class="detail-edition muted">{{ competition.edition }}</text>
-          <text class="detail-title">{{ competition.name }}</text>
-          <text class="detail-paragraph"
-            >主办 / 组织单位：{{ competition.organizer }}</text
+          <text class="detail-note">收藏仅在当前会话保留。</text>
+          <text v-if="favoriteFeedback" class="detail-note" role="status">{{
+            favoriteFeedback
+          }}</text>
+        </view>
+        <view v-if="shareFallback" class="detail-panel" role="status">
+          <text class="detail-note"
+            >无法复制比赛链接，请选中下方地址手动复制。</text
+          >
+          <text
+            class="detail-manual-link"
+            :selectable="true"
+            :user-select="true"
+            >{{ shareFallback }}</text
+          >
+        </view>
+        <text
+          v-if="stageExpansion.message"
+          class="detail-location-feedback"
+          role="status"
+          >{{ stageExpansion.message }}</text
+        >
+        <view class="detail-panel">
+          <view class="detail-source-header">
+            <view class="detail-source-meta">
+              <text class="detail-heading" role="heading" aria-level="2">{{
+                primarySource && primaryNotice?.checkedAt
+                  ? "官方来源已核验"
+                  : "官方来源"
+              }}</text>
+              <text v-if="primaryNotice" class="detail-paragraph">{{
+                primaryNotice.publisher
+              }}</text>
+              <text v-if="primarySource" class="detail-note">{{
+                primarySource.hostname
+              }}</text>
+            </view>
+            <CompetitionSourceAction
+              v-if="primaryNotice && primarySource"
+              :notice="primaryNotice"
+              compact
+              detail-action="copy"
+              class="detail-source-copy"
+            />
+          </view>
+          <text v-if="!primarySource" class="detail-paragraph muted">{{
+            competition.origin === "demo"
+              ? "此记录为虚构交互样例，没有官方来源或真实报名入口。"
+              : "暂无可打开的官方原文，请向组织单位核对报名安排。"
+          }}</text>
+          <text class="detail-disclaimer"
+            >平台展示不等于官方报名。报名资格、名额和最新安排以官方通知为准。</text
+          >
+          <text class="detail-note"
+            >信息来源：{{ originLabels[competition.origin] }}</text
           >
           <text class="detail-note"
             >状态计算时间：{{
               formatEvaluatedAt(competition.evaluatedAt)
-            }}（北京时间）。报名时段内不保证名额或资格通过；最新安排请核对官方通知。</text
+            }}（北京时间）</text
           >
-        </view>
-        <text
-          v-if="stageFeedback"
-          class="detail-location-feedback"
-          role="status"
-          >{{ stageFeedback }}</text
-        >
-        <view class="detail-sections">
-          <view class="hhr-panel detail-panel">
-            <text class="detail-heading" role="heading" aria-level="2"
-              >赛道与人数要求</text
-            >
-            <text
-              v-if="!competition.tracks.length"
-              class="detail-paragraph muted"
-              >赛道与人数要求待公布，请核对官方通知。</text
-            >
-            <view
-              v-for="track in competition.tracks"
-              :key="track.id"
-              class="detail-article"
-            >
-              <text class="detail-subheading">{{ track.name }}</text
-              ><text class="detail-members">{{ track.members }}</text>
-              <text class="detail-rules muted">{{ track.rules }}</text
-              ><text v-if="track.mode === 'individual'" class="detail-small"
-                >个人赛，无需组队。</text
-              >
-            </view>
-          </view>
-          <view class="detail-stages">
-            <text class="detail-heading" role="heading" aria-level="2"
-              >赛段与报名说明</text
-            >
-            <text
-              v-if="!competition.stages.length"
-              class="detail-paragraph muted"
-              >赛段安排待公布，请核对官方通知。</text
-            >
-            <view
-              v-for="(item, index) in competition.stages"
-              :id="`competition-stage-${index}`"
-              :key="item.id"
-              class="hhr-panel detail-panel"
-            >
-              <view class="detail-stage-header"
-                ><text class="detail-subheading">{{ item.name }}</text
-                ><text class="hhr-badge">{{
-                  statuses[item.status]
-                }}</text></view
-              >
-              <text class="detail-paragraph"
-                >组织单位：{{ item.organizer }}</text
-              >
-              <text class="detail-fact"
-                >承办学院：{{ collegeNames(item.hosts) }}</text
-              >
-              <text class="detail-fact"
-                >参赛范围：{{ scopeLabel(item.scope) }}</text
-              >
-              <text class="detail-rules muted">{{ item.scope.note }}</text>
-              <view class="detail-times">
-                <text class="muted">报名开始</text
-                ><text>{{
-                  item.conflict ? "时间待核对" : formatTime(item.startsAt)
-                }}</text>
-                <text class="muted">报名截止</text
-                ><text>{{
-                  item.conflict ? "时间待核对" : formatTime(item.deadline)
-                }}</text>
-                <text class="muted">材料提交</text
-                ><text>{{
-                  materialDeadlineLabel(
-                    item.materialsAt,
-                    competition.evaluatedAt,
-                  )
-                }}</text>
-                <text class="muted">比赛时间</text
-                ><text>{{ formatTime(item.eventAt) }}</text>
-              </view>
-              <text v-if="item.timeNote" class="detail-note">{{
-                item.timeNote
-              }}</text>
-              <text class="detail-registration-title">如何报名</text
-              ><text class="detail-registration">{{ item.registration }}</text>
-              <text class="detail-disclaimer"
-                >平台展示不等于官方报名；学院范围匹配不表示已通过全部资格审核，最新要求以官方通知为准。</text
-              >
-              <view class="detail-stage-sources"
-                ><CompetitionSourceAction
-                  v-for="source in competition.notices.filter((n) =>
-                    item.sourceIds.includes(n.id),
-                  )"
-                  :key="source.id"
-                  :notice="source"
-                  compact
-              /></view>
-            </view>
-          </view>
-          <view class="hhr-panel detail-panel">
-            <text class="detail-heading" role="heading" aria-level="2"
-              >来源与信息核对</text
-            >
-            <text
-              v-if="!competition.notices.length"
-              class="detail-paragraph muted"
-              >{{
-                competition.origin === "demo"
-                  ? "此记录为虚构交互样例，没有官方来源或真实报名入口。"
-                  : "暂未记录来源通知，请向组织单位核对报名安排。"
-              }}</text
-            >
-            <view
-              v-for="notice in competition.notices"
+          <view
+            v-if="competition.notices.length > 1"
+            class="detail-extra-sources"
+          >
+            <text class="detail-note">其他官方通知</text>
+            <CompetitionSourceAction
+              v-for="notice in competition.notices.slice(1)"
               :key="notice.id"
-              class="detail-article"
-            >
-              <text class="detail-registration-title">{{ notice.title }}</text>
-              <text class="detail-small muted"
-                >{{ notice.publisher }} · {{ noticeLabels[notice.kind] }}</text
-              >
-              <text class="detail-source-date muted"
-                >{{
-                  notice.publishedAt
-                    ? "发布：" + notice.publishedAt
-                    : "发布日期未注明"
-                }}
-                ·
-                {{
-                  notice.checkedAt
-                    ? "核对：" + notice.checkedAt
-                    : "核对日期未记录"
-                }}</text
-              >
-              <CompetitionSourceAction :notice="notice" />
-            </view>
+              :notice="notice"
+              compact
+              detail-action="link"
+              :link-label="`${noticeLabels[notice.kind]} · ${notice.title} ↗`"
+            />
           </view>
-          <view class="hhr-panel detail-panel">
-            <text class="detail-heading" role="heading" aria-level="2"
-              >收藏</text
-            >
-            <text class="detail-paragraph muted"
-              >收藏仅在当前会话保留，刷新、冷启动或重置后清空，不会同步到账号或其它设备。</text
-            >
-            <text
-              v-if="favoriteFeedback"
-              class="detail-paragraph"
-              role="status"
-              aria-live="polite"
-              >{{ favoriteFeedback }}</text
-            >
-            <view class="detail-actions"
-              ><FormButton
-                :variant="
-                  session.isFavorite(competition.id) ? 'soft' : 'secondary'
-                "
-                :aria-pressed="session.isFavorite(competition.id)"
-                @click="toggleFavorite"
-                >{{
-                  session.isFavorite(competition.id)
-                    ? "已收藏 · 取消收藏"
-                    : "收藏比赛"
-                }}</FormButton
-              ><FormButton variant="secondary" @click="openFavorites"
-                >查看我的收藏</FormButton
-              ></view
-            >
-          </view>
+        </view>
+        <CompetitionRequirements
+          :competition="competition"
+          class="detail-panel"
+        />
+        <CompetitionTimeline
+          :competition="competition"
+          :initial-expanded-ids="stageExpansion.ids"
+          class="detail-panel"
+        />
+        <view v-if="canApply && primaryNotice" class="detail-apply">
+          <CompetitionSourceAction
+            :notice="primaryNotice"
+            compact
+            detail-action="link"
+            link-label="前往官方报名 ↗"
+          />
         </view>
       </template>
     </view>
@@ -400,195 +385,222 @@ onScopeDispose(unregisterReset);
 </template>
 
 <style scoped>
-/* 固定 px 对齐旧 Web 正文字号与留白；导航沿用 ADR 0005 的双端原生导航。 */
 .detail-page {
-  padding: 24px 20px
-    calc(24px + var(--hhr-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  --detail-safe-bottom: var(
+    --hhr-safe-bottom,
+    env(safe-area-inset-bottom, 0px)
+  );
+  padding: 12px 16px calc(16px + var(--detail-safe-bottom));
+  font-family: var(--hhr-font-body);
   font-size: 14px;
-  line-height: 1.65;
+  line-height: 1.55;
+}
+.detail-page--apply {
+  padding-bottom: calc(80px + var(--detail-safe-bottom));
 }
 .detail-inner {
-  max-width: 1020px;
-  margin: 0 auto;
-}
-.detail-navigation {
-  margin-bottom: 20px;
-}
-.detail-navigation :deep(.hhr-button) {
-  display: inline-flex;
-  width: auto;
-  margin: 0;
-  padding: 0;
-  min-height: 44px;
-  font-size: 14px;
-}
-.detail-panel {
-  padding: 22px;
-  min-width: 0;
-}
-.detail-header {
-  margin-bottom: 28px;
-}
-.detail-tags,
-.detail-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.detail-tags {
-  margin-bottom: 12px;
-}
-.detail-tags .hhr-badge,
-.detail-stage-header .hhr-badge {
-  padding: 3px 8px;
-  font-size: 11px;
-  line-height: 1.65;
-  white-space: normal;
-}
-.detail-edition {
-  display: block;
-  margin-bottom: 8px;
-  font-size: 14px;
-  line-height: 20px;
-}
-.detail-title {
-  display: block;
-  font-family: var(--hhr-font-display);
-  font-size: 24px;
-  font-weight: 600;
-  line-height: 1.625;
-}
-.detail-heading {
-  display: block;
-  font-family: var(--hhr-font-display);
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1.4;
-}
-.detail-subheading {
-  display: block;
-  font-size: 14px;
-  font-weight: 600;
-  min-width: 0;
-}
-.detail-paragraph {
-  display: block;
-  margin-top: 12px;
-  font-size: 14px;
-  line-height: 20px;
-}
-.detail-fact {
-  display: block;
-  margin-top: 4px;
-  font-size: 14px;
-  line-height: 20px;
-}
-.detail-note {
-  display: block;
-  margin-top: 12px;
-  font-size: 12px;
-  line-height: 24px;
-  color: var(--hhr-color-muted);
-}
-.detail-sections {
-  display: grid;
-  gap: 20px;
-}
-.detail-stages {
   display: grid;
   gap: 12px;
+  max-width: 680px;
+  margin: 0 auto;
 }
-.detail-article {
-  margin-top: 16px;
-  border-top: 1px solid var(--hhr-color-line);
-  padding-top: 16px;
+.detail-navigation :deep(.hhr-button),
+.detail-favorites {
+  width: auto;
+  display: inline-flex;
+  padding: 0;
+  margin: 0;
 }
-.detail-members {
-  display: block;
-  margin-top: 4px;
-  font-size: 14px;
-  line-height: 20px;
-  color: var(--hhr-color-brand);
+.detail-panel {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--hhr-color-line);
+  border-radius: 16px;
+  background: var(--hhr-color-surface);
 }
-.detail-rules,
-.detail-registration {
-  display: block;
-  margin-top: 8px;
-  font-size: 14px;
-  line-height: 28px;
+.detail-overview-content {
+  position: relative;
+  isolation: isolate;
 }
-.detail-small {
-  display: block;
-  margin-top: 8px;
-  font-size: 12px;
-  line-height: 16px;
+.detail-campus {
+  position: absolute;
+  z-index: -1;
+  right: 0;
+  bottom: 0;
+  width: 72px;
+  height: 46px;
+  background: var(--hhr-color-brand);
+  opacity: 0.09;
+  pointer-events: none;
+  clip-path: polygon(
+    0 100%,
+    0 54%,
+    22% 54%,
+    22% 40%,
+    36% 40%,
+    36% 24%,
+    50% 0,
+    64% 24%,
+    64% 40%,
+    78% 40%,
+    78% 54%,
+    100% 54%,
+    100% 100%
+  );
 }
-.detail-stage-header {
+.detail-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 6px 8px;
+  margin-bottom: 10px;
 }
-.detail-times {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 8px 16px;
-  margin: 16px 0;
-  padding: 16px 0;
-  border-top: 1px solid var(--hhr-color-line);
-  border-bottom: 1px solid var(--hhr-color-line);
-  font-size: 14px;
-  line-height: 20px;
+.detail-edition {
+  flex: 1 1 auto;
 }
-.detail-registration-title {
-  display: block;
-  font-size: 14px;
-  line-height: 20px;
+.detail-badge {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--hhr-color-brand-soft);
+  color: var(--hhr-color-brand);
+  font-size: 12px;
   font-weight: 600;
 }
-.detail-disclaimer {
-  display: block;
-  margin-top: 12px;
-  font-size: 12px;
-  line-height: 16px;
+.detail-status {
+  background: var(--hhr-color-accent-soft);
+  color: var(--hhr-color-status-amber);
+}
+.detail-status[data-status="closed"] {
+  background: var(--hhr-color-page);
+  color: var(--hhr-color-muted);
+}
+.detail-status[data-status="open"] {
+  background: var(--hhr-color-brand-soft);
   color: var(--hhr-color-brand);
 }
-.detail-stage-sources {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  margin-top: 12px;
-}
-.detail-source-date {
+.detail-title,
+.detail-heading,
+.detail-paragraph,
+.detail-note,
+.detail-disclaimer,
+.detail-manual-link {
   display: block;
+  overflow-wrap: anywhere;
+}
+.detail-title {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.detail-heading {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.detail-paragraph,
+.detail-note {
   margin-top: 4px;
+}
+.detail-note {
   font-size: 12px;
-  line-height: 16px;
+  color: var(--hhr-color-muted);
 }
 .detail-actions {
-  margin-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hhr-color-line);
 }
 .detail-actions :deep(.hhr-button) {
-  display: inline-flex;
-  width: auto;
-  font-size: 13px;
+  padding: 8px;
 }
-.detail-retry {
-  margin-top: 16px;
+.detail-notice-link :deep(.source-link),
+.detail-apply :deep(.source-link),
+.detail-apply :deep(.hhr-button) {
+  box-sizing: border-box;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  margin: 0;
+  min-height: 44px;
+  padding: 8px;
+  border-radius: 9px;
+  background: var(--hhr-color-brand);
+  color: var(--hhr-color-surface);
+  font: 600 14px/1.5 var(--hhr-font-body);
+  text-align: center;
+  text-decoration: none;
 }
+.detail-notice-link :deep(.hhr-button) {
+  width: 100%;
+  margin: 0;
+}
+.detail-source-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.detail-source-meta {
+  flex: 1 1 145px;
+  min-width: 0;
+}
+.detail-source-copy :deep(.source-button) {
+  margin: 0;
+}
+.detail-source-copy:has(.source-url) {
+  width: 100%;
+}
+.detail-disclaimer,
 .detail-location-feedback {
   display: block;
-  margin-bottom: 20px;
-  color: var(--hhr-color-brand);
-  font-size: 14px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: var(--hhr-color-status-amber);
+  background: var(--hhr-color-accent-soft);
+}
+.detail-disclaimer {
+  margin: 10px 0;
+  font-size: 12px;
+}
+.detail-extra-sources {
+  margin-top: 8px;
+  border-top: 1px solid var(--hhr-color-line);
+}
+.detail-manual-link {
+  user-select: text;
+}
+.detail-apply {
+  position: fixed;
+  z-index: 10;
+  inset: auto 0 0;
+  padding: 8px 16px calc(8px + var(--detail-safe-bottom));
+  border-top: 1px solid var(--hhr-color-line);
+  background: var(--hhr-color-surface);
+}
+.detail-apply > :deep(.source-action) {
+  position: relative;
+  max-width: 648px;
+  margin: 0 auto;
+}
+.detail-apply :deep(.source-feedback) {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  inset-inline: 0;
+  padding: 8px;
+  border: 1px solid var(--hhr-color-line);
+  background: var(--hhr-color-surface);
+}
+.detail-retry {
+  margin-top: 12px;
 }
 .muted {
   color: var(--hhr-color-muted);
-}
-@media (min-width: 768px) {
-  .detail-page {
-    padding: 40px;
-  }
 }
 </style>
