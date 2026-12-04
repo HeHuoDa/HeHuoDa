@@ -7,6 +7,7 @@ import {
   CompetitionService,
 } from "../src/competitions/competition.service.js";
 import { importBatch, type ImportStage } from "../src/competitions/import.js";
+import { statusValues } from "../src/competitions/competition.model.js";
 import { directory, edition, testDatabase } from "./competition-fixture.js";
 
 const evaluatedAt = "2026-10-10T04:00:00.000Z";
@@ -31,6 +32,31 @@ function stage(
     ...extra,
   };
 }
+
+// 五种赛段状态的统一夹具，供优先级与 statusPriority 一致性用例复用。
+const fiveStages = (competitionId: string) => ({
+  open: () => stage("open", competitionId),
+  upcoming: () =>
+    stage("upcoming", competitionId, {
+      startsAt: { precision: "instant", value: "2026-11-01T00:00:00+08:00" },
+      deadline: { precision: "instant", value: "2026-11-05T00:00:00+08:00" },
+    }),
+  conflict: () =>
+    stage("conflict", competitionId, {
+      conflict: true,
+      timeNote: "官方时间冲突，待核对",
+    }),
+  unknown: () =>
+    stage("unknown", competitionId, {
+      startsAt: { precision: "unknown", value: null },
+      deadline: { precision: "unknown", value: null },
+    }),
+  closed: () =>
+    stage("closed", competitionId, {
+      startsAt: { precision: "instant", value: "2026-09-01T00:00:00+08:00" },
+      deadline: { precision: "instant", value: "2026-10-01T00:00:00+08:00" },
+    }),
+});
 
 describe("PostgreSQL 届次聚合分页", () => {
   let isolated: Awaited<ReturnType<typeof testDatabase>>;
@@ -60,7 +86,7 @@ describe("PostgreSQL 届次聚合分页", () => {
     );
   });
 
-  it("以届次分页：多赛段届次整组同页、翻页无重复遗漏、末页不满", async () => {
+  it("以届次分页：多赛段届次整组同页、同名不同 ID 不合并、三届非整除向上取整与末页不满", async () => {
     const many = edition("alpha", {
       stages: Array.from({ length: 51 }, (_, i) =>
         stage("alpha-stage-" + String(i).padStart(2, "0"), "alpha", {
@@ -68,17 +94,26 @@ describe("PostgreSQL 届次聚合分页", () => {
         }),
       ),
     });
+    // 两届名称完全相同、仅 ID 不同：分组键必须是 competition_id，按 name 归并会塌成一组。
+    const twinA = edition("twin-a", {
+      name: "同名联赛",
+      stages: [stage("twin-a-stage", "twin-a")],
+    });
+    const twinB = edition("twin-b", {
+      name: "同名联赛",
+      stages: [stage("twin-b-stage", "twin-b")],
+    });
     await importBatch(isolated.pool, {
       colleges: directory,
-      competitions: [many, edition("beta")],
+      competitions: [many, twinA, twinB],
     });
-    const first = await service.listGrouped("/competitions?pageSize=1");
+    const first = await service.listGrouped("/competitions/grouped?pageSize=1");
     expect(first).toMatchObject({
       page: 1,
       pageSize: 1,
-      totalCompetitions: 2,
-      totalStages: 52,
-      totalPages: 2,
+      totalCompetitions: 3,
+      totalStages: 53,
+      totalPages: 3,
       hasMore: true,
       evaluatedAt,
     });
@@ -91,27 +126,60 @@ describe("PostgreSQL 届次聚合分页", () => {
     expect(first.items[0].stages.map((s) => s.id)).toEqual(
       many.stages!.map((s) => s.id),
     );
-    const second = await service.listGrouped("/competitions?pageSize=1&page=2");
-    expect(second).toMatchObject({ page: 2, hasMore: false });
-    expect(second.items.map((e) => e.competition.id)).toEqual(["beta"]);
     const seen: string[] = [];
-    for (let page = 1; page <= first.totalPages; page++)
-      seen.push(
-        ...(
-          await service.listGrouped("/competitions?pageSize=1&page=" + page)
-        ).items.flatMap((e) => e.stages.map((s) => s.id)),
+    const groups: string[] = [];
+    for (let page = 1; page <= first.totalPages; page++) {
+      const current = await service.listGrouped(
+        "/competitions/grouped?pageSize=1&page=" + page,
       );
-    expect(seen).toHaveLength(52);
-    expect(new Set(seen).size).toBe(52);
-    const three = await service.listGrouped("/competitions?pageSize=2");
-    expect(three).toMatchObject({
+      seen.push(...current.items.flatMap((e) => e.stages.map((s) => s.id)));
+      groups.push(...current.items.map((e) => e.competition.id));
+    }
+    expect(seen).toHaveLength(53);
+    expect(new Set(seen).size).toBe(53);
+    expect(groups).toEqual(["alpha", "twin-a", "twin-b"]);
+    // 同名两届同时命中仍各占一个顶层项，且计数按 ID 为 2。
+    const twins = await service.listGrouped(
+      "/competitions/grouped?q=" + encodeURIComponent("同名联赛"),
+    );
+    expect(twins).toMatchObject({ totalCompetitions: 2, totalStages: 2 });
+    expect(twins.items.map((e) => e.competition.name)).toEqual([
+      "同名联赛",
+      "同名联赛",
+    ]);
+    expect(twins.items.map((e) => e.competition.id)).toEqual([
+      "twin-a",
+      "twin-b",
+    ]);
+    expect(twins.items[0].competition.id).not.toBe(
+      twins.items[1].competition.id,
+    );
+    // 三届 + pageSize=2：ceil(3/2)=2 页，首两页满、末页不满。
+    const firstTwo = await service.listGrouped(
+      "/competitions/grouped?pageSize=2",
+    );
+    expect(firstTwo).toMatchObject({
       page: 1,
       pageSize: 2,
-      totalCompetitions: 2,
-      totalPages: 1,
+      totalCompetitions: 3,
+      totalPages: 2,
+      hasMore: true,
+    });
+    expect(firstTwo.items.map((e) => e.competition.id)).toEqual([
+      "alpha",
+      "twin-a",
+    ]);
+    const lastPage = await service.listGrouped(
+      "/competitions/grouped?pageSize=2&page=2",
+    );
+    expect(lastPage).toMatchObject({
+      page: 2,
+      pageSize: 2,
+      totalCompetitions: 3,
+      totalPages: 2,
       hasMore: false,
     });
-    expect(three.items).toHaveLength(2);
+    expect(lastPage.items.map((e) => e.competition.id)).toEqual(["twin-b"]);
   });
 
   it("承办、状态、关键词取交集并对命中集合取代表状态", async () => {
@@ -207,41 +275,7 @@ describe("PostgreSQL 届次聚合分页", () => {
   });
 
   it("代表状态五级优先级与状态过滤后的组内取值", async () => {
-    const five = (competitionId: string) => ({
-      open: () => stage("open", competitionId),
-      upcoming: () =>
-        stage("upcoming", competitionId, {
-          startsAt: {
-            precision: "instant",
-            value: "2026-11-01T00:00:00+08:00",
-          },
-          deadline: {
-            precision: "instant",
-            value: "2026-11-05T00:00:00+08:00",
-          },
-        }),
-      conflict: () =>
-        stage("conflict", competitionId, {
-          conflict: true,
-          timeNote: "官方时间冲突，待核对",
-        }),
-      unknown: () =>
-        stage("unknown", competitionId, {
-          startsAt: { precision: "unknown", value: null },
-          deadline: { precision: "unknown", value: null },
-        }),
-      closed: () =>
-        stage("closed", competitionId, {
-          startsAt: {
-            precision: "instant",
-            value: "2026-09-01T00:00:00+08:00",
-          },
-          deadline: {
-            precision: "instant",
-            value: "2026-10-01T00:00:00+08:00",
-          },
-        }),
-    });
+    const five = fiveStages;
     const combinations = [
       {
         id: "all-five",
@@ -283,6 +317,30 @@ describe("PostgreSQL 届次聚合分页", () => {
         primaryStatus: "upcoming",
         totalMatchedStages: 1,
       });
+  });
+
+  it("每条 primaryStatus 非 null 且落在 statusValues 内，五种状态均可作代表状态", async () => {
+    const keys = ["closed", "unknown", "conflict", "upcoming", "open"] as const;
+    await importBatch(isolated.pool, {
+      colleges: directory,
+      competitions: keys.map((key) =>
+        edition("only-" + key, { stages: [fiveStages("only-" + key)[key]()] }),
+      ),
+    });
+    const page = await service.listGrouped("/competitions/grouped?pageSize=50");
+    expect(page.items).toHaveLength(5);
+    // SQL 中的 statusPriority 与 TS 的 statusValues 是两份事实来源；新增枚举而漏改优先级时
+    // array_position 返回 NULL，primaryStatus 会静默变 null，破坏 DTO 非空枚举契约。
+    expect(page.items.map((e) => e.primaryStatus).sort()).toEqual(
+      [...statusValues].sort(),
+    );
+    for (const entry of page.items) {
+      expect(entry.primaryStatus).not.toBeNull();
+      expect(statusValues).toContain(entry.primaryStatus);
+      expect(entry.totalMatchedStages).toBe(1);
+      expect(entry.stages[0].status).toBe(entry.primaryStatus);
+      expect(statusValues).toContain(entry.stages[0].status);
+    }
   });
 
   it("状态边界：精确截止等于当前时间为 closed，日期截止次日起 closed", async () => {
@@ -329,7 +387,7 @@ describe("PostgreSQL 届次聚合分页", () => {
     expect(page.evaluatedAt).toBe(evaluatedAt);
   });
 
-  it("组间按全部通知的 latest 倒序、NULL 最后、同序按 competition_id；组内按 display_order 与 stage_id", async () => {
+  it("组间按全部通知的 latest 倒序、NULL 并列最后、同序按 competition_id；组内按 display_order 与 stage_id", async () => {
     const withLatest = (id: string, publishedAt: string | null) => {
       const record = edition(id, {
         stages: [
@@ -341,13 +399,45 @@ describe("PostgreSQL 届次聚合分页", () => {
       record.notices![0].publishedAt = publishedAt;
       return record;
     };
+    const withLatestNotice = (id: string, publishedAt: string) => {
+      const record = edition(id);
+      record.notices![0].publishedAt = "2026-01-01";
+      record.notices!.push({
+        ...record.notices![0],
+        id: id + "-news",
+        kind: "news",
+        publishedAt,
+      });
+      return record;
+    };
     await importBatch(isolated.pool, {
       colleges: directory,
       competitions: [
-        withLatest("null-latest", null),
+        withLatest("null-b", null),
+        withLatest("null-a", null),
         withLatest("same-b", "2026-09-01"),
         withLatest("same-a", "2026-09-01"),
         withLatest("newest", "2026-09-05"),
+        // 带 status=open 筛选的场景：两条 open 届次与一条闭赛段届次。
+        withLatestNotice("open-new", "2026-08-10"),
+        withLatestNotice("open-old", "2026-08-05"),
+        edition("all-closed", {
+          stages: [
+            stage("all-closed-stage", "all-closed", {
+              startsAt: {
+                precision: "instant",
+                value: "2026-09-01T00:00:00+08:00",
+              },
+              deadline: {
+                precision: "instant",
+                value: "2026-10-01T00:00:00+08:00",
+              },
+            }),
+          ],
+          notices: [
+            { ...edition("all-closed").notices![0], publishedAt: "2026-08-01" },
+          ],
+        }),
       ],
     });
     const page = await service.listGrouped("/competitions/grouped?pageSize=50");
@@ -355,53 +445,118 @@ describe("PostgreSQL 届次聚合分页", () => {
       "newest",
       "same-a",
       "same-b",
-      "null-latest",
+      "open-new",
+      "open-old",
+      "all-closed",
+      "null-a",
+      "null-b",
     ]);
     expect(page.items[0].stages.map((s) => s.id)).toEqual([
       "newest-stage-a",
       "newest-stage-b",
       "newest-stage-early",
     ]);
+    // 两条 NULL latest 并列时仍按 competition_id COLLATE "C" 升序，且整体排在非 NULL 之后。
+    expect(page.items.slice(-2).map((e) => e.competition.id)).toEqual([
+      "null-a",
+      "null-b",
+    ]);
     const paged = await service.listGrouped("/competitions/grouped?pageSize=2");
     expect(paged.items.map((e) => e.competition.id)).toEqual([
       "newest",
       "same-a",
     ]);
-    expect(paged).toMatchObject({ page: 1, totalPages: 2, hasMore: true });
+    expect(paged).toMatchObject({ page: 1, totalPages: 4, hasMore: true });
+    // 过滤后的分页顺序仍严格为 latest DESC NULLS LAST, competition_id COLLATE "C"，页间无重复无遗漏。
+    expect(
+      (await service.listGrouped("/competitions/grouped?status=open"))
+        .totalCompetitions,
+    ).toBe(7);
+    const filteredPages: string[] = [];
+    for (let index = 1; index <= 4; index++) {
+      const current = await service.listGrouped(
+        "/competitions/grouped?status=open&pageSize=2&page=" + index,
+      );
+      expect(current).toMatchObject({
+        page: index,
+        totalPages: 4,
+        totalCompetitions: 7,
+        hasMore: index < 4,
+      });
+      filteredPages.push(...current.items.map((e) => e.competition.id));
+    }
+    expect(filteredPages).toEqual([
+      "newest",
+      "same-a",
+      "same-b",
+      "open-new",
+      "open-old",
+      "null-a",
+      "null-b",
+    ]);
+    expect(new Set(filteredPages).size).toBe(7);
   });
 
-  it("latest 取该届全部通知的最大发布日期，不受过滤赛段与其来源限制", async () => {
-    const record = edition("alpha", {
+  it("latest 取该届全部通知的最大发布日期，不受 checkedAt 与被过滤赛段限制", async () => {
+    // 此处故意让 checkedAt 与 publishedAt 排序相反：若误按 max(checked_at) 排序会得到 ["beta","aardvark","alpha"]；
+    // 若忽略时间只按 competition_id COLLATE "C" 排序会得到 ["aardvark","alpha","beta"]。
+    // 只有正确使用 max(notices.published_at) 才能得到 ["alpha","aardvark","beta"]，否则无法证伪。
+    const alpha = edition("alpha", {
       stages: [
-        stage("alpha-open", "alpha", {
-          startsAt: {
-            precision: "instant",
-            value: "2026-09-01T00:00:00+08:00",
-          },
-          deadline: {
-            precision: "instant",
-            value: "2026-10-01T00:00:00+08:00",
-          },
+        // open 赛段只凭报名通知成立，其来源与 leading 的 news 通知无关。
+        stage("alpha-open", "alpha"),
+        // closed 赛段被 status=open 过滤掉，但正是它关联了最新日期的 news 通知。
+        stage("alpha-closed", "alpha", {
+          startsAt: { precision: "date", value: "2026-09-01" },
+          deadline: { precision: "date", value: "2026-09-30" },
+          sourceIds: ["alpha-news"],
+          order: 1,
         }),
       ],
     });
-    record.notices![0].publishedAt = "2026-09-01";
-    record.notices!.push({
-      ...record.notices![0],
+    alpha.notices![0].publishedAt = "2026-09-01";
+    alpha.notices![0].checkedAt = "2026-01-01";
+    alpha.notices!.push({
+      ...alpha.notices![0],
       id: "alpha-news",
       kind: "news",
       title: "赛后新闻",
       publishedAt: "2026-09-20",
       checkedAt: "2026-01-01",
     });
+    // 字典序在 alpha 之前的届次，用于证伪「忽略 latest 只按 competition_id 排序」。
+    const aardvark = edition("aardvark", {
+      stages: [
+        stage("aardvark-closed", "aardvark", {
+          startsAt: { precision: "date", value: "2026-09-01" },
+          deadline: { precision: "date", value: "2026-09-30" },
+        }),
+      ],
+    });
+    aardvark.notices![0].publishedAt = "2026-09-10";
+    aardvark.notices![0].checkedAt = "2026-06-01";
+    const beta = edition("beta");
+    beta.notices![0].publishedAt = "2026-09-02";
+    beta.notices![0].checkedAt = "2026-12-01";
     await importBatch(isolated.pool, {
       colleges: directory,
-      competitions: [record, edition("beta")],
+      competitions: [alpha, aardvark, beta],
     });
+    // 全量：latest 只认 max(published_at)，alpha(2026-09-20) > aardvark(2026-09-10) > beta(2026-09-02)。
     const page = await service.listGrouped("/competitions/grouped");
-    expect(page.items.map((e) => e.competition.id)).toEqual(["alpha", "beta"]);
-    expect(page.items[0].totalMatchedStages).toBe(1);
-    expect(page.items[0].stages[0].id).toBe("alpha-open");
+    expect(page.items.map((e) => e.competition.id)).toEqual([
+      "alpha",
+      "aardvark",
+      "beta",
+    ]);
+    expect(page.items[0].totalMatchedStages).toBe(2);
+    // 过滤后：leading 通知关联的 closed 赛段被剔除，仍由它决定组间顺序。
+    const open = await service.listGrouped("/competitions/grouped?status=open");
+    expect(open).toMatchObject({ totalCompetitions: 2, totalStages: 2 });
+    expect(open.items.map((e) => e.competition.id)).toEqual(["alpha", "beta"]);
+    expect(open.items[0].totalMatchedStages).toBe(1);
+    expect(open.items[0].stages.map((s) => s.id)).toEqual(["alpha-open"]);
+    expect(open.items[0].primaryStatus).toBe("open");
   });
 
   it("关键词覆盖比赛名、届次、赛段名与届次主办方，大小写与 % _ 为字面", async () => {
