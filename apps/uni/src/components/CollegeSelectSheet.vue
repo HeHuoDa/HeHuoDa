@@ -1,0 +1,464 @@
+<script setup lang="ts">
+/**
+ * 底部四列学院多选弹窗（#254）：草稿态独立，只有「确定」才提交选择；
+ * 关闭按钮、遮罩、Escape 与 Android 硬件返回都只关闭，不提交未确认草稿。
+ * 弹窗栈与 H5 焦点/惰性隔离沿 FormDialog 的既有基础设施。
+ */
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { onPageHide, onUnload } from "@dcloudio/uni-app";
+import type { CollegeSelection } from "@hehuoda/client-domain/college-selection";
+import { toggleCollegeSelection } from "@hehuoda/client-domain/college-selection";
+import { colleges, type CollegeId } from "../data/colleges";
+import CollegeEmblem from "./CollegeEmblem.vue";
+import FormButton from "./FormButton.vue";
+import { dialogStack } from "../navigation/dialog-stack";
+// #ifdef H5
+import { attachH5Dialog } from "../forms/dialog-h5";
+// #endif
+
+const props = defineProps<{
+  open: boolean;
+  selection: CollegeSelection;
+}>();
+const emit = defineEmits<{
+  close: [];
+  confirm: [value: CollegeSelection];
+}>();
+const root = ref();
+const query = ref("");
+const draft = ref<CollegeSelection>("all");
+const height = ref<number>();
+const top = ref(0);
+let dispose = () => {};
+let unregister = () => {};
+let generation = 0;
+const allIds = colleges.map((college) => college.id);
+const selectedDraftIds = computed<readonly string[]>(() =>
+  draft.value === "all" ? allIds : draft.value,
+);
+const filteredColleges = computed(() => {
+  const keyword = query.value.trim();
+  return keyword
+    ? colleges.filter((college) => college.name.includes(keyword))
+    : colleges;
+});
+const summary = computed(() =>
+  draft.value === "all"
+    ? `已选：全部 ${colleges.length} 个学院`
+    : draft.value.length
+      ? `已选 ${draft.value.length} 个学院`
+      : "未选任何学院，确认后将提示尚未选择学院",
+);
+function close() {
+  emit("close");
+}
+function confirm() {
+  emit("confirm", draft.value === "all" ? "all" : [...draft.value]);
+}
+function toggle(id: CollegeId) {
+  draft.value = toggleCollegeSelection(draft.value, id);
+}
+function toggleAll() {
+  draft.value = draft.value === "all" ? [] : "all";
+}
+function reset() {
+  query.value = "";
+  draft.value = "all";
+}
+function keydown(
+  event: { key: string; repeat?: boolean; preventDefault: () => void },
+  action: () => void,
+) {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  event.preventDefault();
+  if (!event.repeat) action();
+}
+function onQueryInput(event: unknown) {
+  query.value = (event as { detail?: { value?: string } })?.detail?.value ?? "";
+}
+function stop() {
+  generation++;
+  dispose();
+  dispose = () => {};
+  unregister();
+  unregister = () => {};
+}
+watch(
+  () => props.open,
+  async (open) => {
+    stop();
+    if (!open) return;
+    query.value = "";
+    draft.value = props.selection === "all" ? "all" : [...props.selection];
+    const current = generation;
+    await nextTick();
+    if (generation !== current || !props.open) return;
+    unregister = dialogStack.register({
+      id: "college-select-sheet",
+      close,
+      saving: () => false,
+    });
+    // #ifdef H5
+    dispose = attachH5Dialog(root.value, close, (value, offset) => {
+      height.value = value;
+      top.value = offset;
+    });
+    // #endif
+  },
+  { immediate: true },
+);
+function leave() {
+  stop();
+  if (props.open) close();
+}
+onPageHide(leave);
+onUnload(leave);
+onBeforeUnmount(stop);
+</script>
+
+<template>
+  <view
+    v-if="open"
+    ref="root"
+    class="hhr-dialog-overlay sheet"
+    :style="{
+      height: height === undefined ? undefined : `${height}px`,
+      top: `${top}px`,
+    }"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="college-select-sheet-title"
+    tabindex="-1"
+  >
+    <view
+      class="hhr-dialog-backdrop"
+      @touchmove.stop.prevent
+      @click.stop="close"
+    />
+    <view class="sheet__panel" @click.stop @touchmove.stop>
+      <view class="sheet__handle" aria-hidden="true" />
+      <view class="sheet__head">
+        <view class="sheet__heading">
+          <text id="college-select-sheet-title" class="sheet__title"
+            >选择承办学院</text
+          >
+          <text class="sheet__summary" role="status" aria-live="polite">{{
+            summary
+          }}</text>
+        </view>
+        <view
+          class="sheet__close"
+          role="button"
+          tabindex="0"
+          aria-label="关闭学院选择面板"
+          @click="close"
+          @keydown="keydown($event, close)"
+          >×</view
+        >
+      </view>
+      <view class="sheet__toolbar">
+        <view class="sheet__search-box">
+          <view class="sheet__search-icon" aria-hidden="true" />
+          <input
+            :value="query"
+            class="sheet__search-input"
+            type="text"
+            placeholder="搜索学院名称"
+            aria-label="搜索学院名称"
+            confirm-type="search"
+            @input="onQueryInput"
+          />
+          <view
+            v-if="query"
+            class="sheet__search-clear"
+            role="button"
+            tabindex="0"
+            aria-label="清空学院搜索关键词"
+            @click="query = ''"
+            @keydown="keydown($event, () => (query = ''))"
+            >×</view
+          >
+        </view>
+        <view
+          class="sheet__all"
+          :class="{ 'is-active': draft === 'all' }"
+          role="button"
+          tabindex="0"
+          :aria-pressed="draft === 'all'"
+          @click="toggleAll"
+          @keydown="keydown($event, toggleAll)"
+          >{{ draft === "all" ? "取消全选" : "全选" }}</view
+        >
+      </view>
+      <scroll-view scroll-y class="hhr-dialog-body sheet__scroll">
+        <view v-if="!filteredColleges.length" class="sheet__empty">
+          <text>未找到匹配「{{ query }}」的学院</text>
+        </view>
+        <view v-else class="sheet__grid">
+          <view
+            v-for="college in filteredColleges"
+            :key="college.id"
+            class="sheet__cell"
+            :class="{ 'is-selected': selectedDraftIds.includes(college.id) }"
+            role="button"
+            tabindex="0"
+            :aria-label="college.name"
+            :aria-pressed="selectedDraftIds.includes(college.id)"
+            :data-college-id="college.id"
+            @click="toggle(college.id)"
+            @keydown="keydown($event, () => toggle(college.id))"
+          >
+            <view class="sheet__emblem" aria-hidden="true">
+              <CollegeEmblem
+                :college-id="college.id"
+                decorative
+                picker
+                compact
+              />
+              <text
+                v-if="selectedDraftIds.includes(college.id)"
+                class="sheet__check"
+                >✓</text
+              >
+            </view>
+            <text class="sheet__name">{{ college.name }}</text>
+          </view>
+        </view>
+      </scroll-view>
+      <view class="sheet__actions">
+        <FormButton variant="secondary" class="sheet__reset" @click="reset"
+          >重置</FormButton
+        >
+        <FormButton class="sheet__confirm" @click="confirm">确定</FormButton>
+      </view>
+    </view>
+  </view>
+</template>
+
+<style scoped>
+.sheet {
+  z-index: 1005;
+  align-items: flex-end;
+  justify-content: center;
+}
+.sheet__panel {
+  position: relative;
+  display: flex;
+  width: 100%;
+  max-width: 480px;
+  max-height: 82vh;
+  box-sizing: border-box;
+  flex-direction: column;
+  overflow: hidden;
+  border-top-left-radius: var(--hhr-radius-panel);
+  border-top-right-radius: var(--hhr-radius-panel);
+  background: var(--hhr-color-surface);
+  color: var(--hhr-color-ink);
+  /* 面板内阻止滚动链传递到页面，不修改 html/body。 */
+  overscroll-behavior: contain;
+  box-shadow: 0 -8px 28px rgb(0 0 0 / 16%);
+}
+.sheet__handle {
+  width: 36px;
+  height: 4px;
+  margin: 8px auto 0;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--hhr-color-line);
+}
+.sheet__head {
+  display: flex;
+  flex-shrink: 0;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px 8px;
+}
+.sheet__title {
+  display: block;
+  font-family: var(--hhr-font-display);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.sheet__summary {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--hhr-color-brand);
+}
+.sheet__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  margin: -8px -8px 0 0;
+  font-size: 22px;
+  color: var(--hhr-color-muted);
+  cursor: pointer;
+}
+.sheet__toolbar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px 12px;
+  border-bottom: 1px solid var(--hhr-color-line);
+}
+.sheet__search-box {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--hhr-color-line);
+  border-radius: 999px;
+  background: var(--hhr-color-page);
+}
+.sheet__search-icon {
+  position: relative;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  border: 1.8px solid var(--hhr-color-muted);
+  border-radius: 50%;
+  transform: translate(-1px, -1px);
+}
+.sheet__search-icon::after {
+  content: "";
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 5px;
+  height: 1.8px;
+  background: var(--hhr-color-muted);
+  transform: rotate(45deg);
+}
+.sheet__search-input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  font-size: 14px;
+  color: var(--hhr-color-ink);
+  background: transparent;
+}
+.sheet__search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  min-height: 30px;
+  font-size: 16px;
+  color: var(--hhr-color-muted);
+  cursor: pointer;
+}
+.sheet__all {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--hhr-color-line);
+  border-radius: 999px;
+  background: var(--hhr-color-page);
+  color: var(--hhr-color-ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sheet__all.is-active {
+  border-color: var(--hhr-color-brand);
+  background: var(--hhr-color-brand-soft);
+  color: var(--hhr-color-brand);
+}
+.sheet__scroll {
+  min-height: 200px;
+  max-height: 52vh;
+}
+.sheet__empty {
+  padding: 40px 16px;
+  font-size: 13px;
+  color: var(--hhr-color-muted);
+  text-align: center;
+}
+.sheet__grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 12px 16px 16px;
+}
+.sheet__cell {
+  display: flex;
+  min-height: 82px;
+  box-sizing: border-box;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 4px 6px;
+  border: 1px solid var(--hhr-color-line);
+  border-radius: var(--hhr-radius-control);
+  background: var(--hhr-color-surface);
+  cursor: pointer;
+}
+.sheet__cell.is-selected {
+  border-color: var(--hhr-color-brand);
+  background: var(--hhr-color-brand-soft);
+}
+.sheet__cell:focus-visible,
+.sheet__close:focus-visible,
+.sheet__search-clear:focus-visible,
+.sheet__all:focus-visible {
+  outline: 2px solid var(--hhr-color-brand);
+  outline-offset: 1px;
+}
+.sheet__emblem {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sheet__check {
+  position: absolute;
+  right: -4px;
+  bottom: -2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--hhr-color-surface);
+  border-radius: 50%;
+  background: var(--hhr-color-brand);
+  color: var(--hhr-color-surface);
+  font-size: 10px;
+  font-weight: 700;
+}
+.sheet__name {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--hhr-color-ink);
+  text-align: center;
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.sheet__actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 10px;
+  padding: 12px 16px
+    max(14px, var(--hhr-dialog-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  border-top: 1px solid var(--hhr-color-line);
+  background: var(--hhr-color-surface);
+}
+.sheet__actions > view,
+.sheet__actions > button {
+  flex: 1;
+}
+</style>
