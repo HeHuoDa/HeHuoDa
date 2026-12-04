@@ -19,6 +19,7 @@
   --hhr-color-accent: #e9bd56;
   --hhr-color-accent-soft: #fff4d9;
   --hhr-color-accent-ink: #947127;
+  --hhr-color-status-amber: #725114;
   --hhr-color-danger: #b85a49;
   --hhr-color-danger-soft: #faeee9;
   --hhr-color-focus: #d7af55;
@@ -53,6 +54,7 @@
   --color-accent: var(--hhr-color-accent);
   --color-accent-soft: var(--hhr-color-accent-soft);
   --color-accent-ink: var(--hhr-color-accent-ink);
+  --color-status-amber: var(--hhr-color-status-amber);
   --color-danger: var(--hhr-color-danger);
   --color-danger-soft: var(--hhr-color-danger-soft);
   --color-focus: var(--hhr-color-focus);

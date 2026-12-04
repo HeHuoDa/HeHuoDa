@@ -22,12 +22,19 @@ const props = defineProps<{
     "id" | "title" | "publisher" | "url"
   >;
   compact?: boolean;
+  detailAction?: "copy" | "link";
+  linkLabel?: string;
   /** 来源直达页自身只提供复制，不再向下一个承载页跳转。 */
   copyOnly?: boolean;
 }>();
 // 现行交付端（H5 与 Android）都按 ADR 0011 接受公开 HTTPS 外链。
 const acceptSource = resolvePublicSourceUrl;
 const source = computed(() => acceptSource(props.notice.url));
+const linkLabel = computed(
+  () =>
+    props.linkLabel ??
+    (props.compact ? props.notice.publisher + "原文" : "查看官方原文"),
+);
 const feedback = ref<SourceResult | null>(null);
 /** 剪贴板动作在途；驱动复制按钮 loading 并阻止重复复制。 */
 const busy = ref(false);
@@ -125,20 +132,25 @@ function openSourcePage() {
     <template v-if="source">
       <!-- #ifdef H5 -->
       <SourceLink
+        v-if="detailAction !== 'copy'"
         :href="source.url"
         :title="notice.title"
         class="source-link"
         :class="{ 'source-publisher': compact }"
       >
+        <slot name="link-icon" />
         {{
-          compact
-            ? notice.publisher + "原文（新窗口）"
-            : notice.url + "（新窗口）"
+          detailAction === "link"
+            ? linkLabel
+            : compact
+              ? notice.publisher + "原文（新窗口）"
+              : notice.url + "（新窗口）"
         }}
       </SourceLink>
       <FormButton
+        v-if="detailAction !== 'link'"
         :variant="compact ? 'reveal' : 'secondary'"
-        :loading="busy"
+        :loading="busy && detailAction !== 'copy'"
         class="source-button"
         @click="copySource"
       >
@@ -147,24 +159,26 @@ function openSourcePage() {
       <!-- #endif -->
       <!-- #ifndef H5 -->
       <text
-        v-if="!compact"
+        v-if="!compact && !detailAction"
         :selectable="true"
         :user-select="true"
         class="source-url"
         >{{ notice.url }}</text
       >
       <FormButton
-        v-if="!copyOnly"
+        v-if="!copyOnly && detailAction !== 'copy'"
         :variant="compact ? 'reveal' : 'secondary'"
         :loading="opening"
         class="source-button"
         @click="openSourcePage"
       >
-        {{ compact ? notice.publisher + "原文" : "查看官方原文" }}
+        <slot name="link-icon" />
+        {{ linkLabel }}
       </FormButton>
       <FormButton
-        variant="secondary"
-        :loading="busy"
+        v-if="detailAction !== 'link'"
+        :variant="detailAction === 'copy' ? 'reveal' : 'secondary'"
+        :loading="busy && detailAction !== 'copy'"
         class="source-button"
         @click="copySource"
       >
@@ -174,19 +188,27 @@ function openSourcePage() {
     </template>
     <text v-else class="source-feedback">来源地址无效，无法打开或复制。</text>
     <view
-      v-if="feedback"
-      class="source-feedback"
+      :class="{ 'source-feedback': feedback }"
       role="status"
       aria-live="polite"
     >
-      <text>{{ feedback.message }}</text>
-      <text
-        v-if="feedback.url && (compact || feedback.status === 'manual')"
-        :selectable="true"
-        :user-select="true"
-        class="source-url"
-        >{{ feedback.url }}</text
-      >
+      <template v-if="feedback">
+        <text>{{
+          detailAction === "copy" && feedback.status === "copied"
+            ? "已复制"
+            : feedback.message
+        }}</text>
+        <text
+          v-if="
+            feedback.url &&
+            ((!detailAction && compact) || feedback.status === 'manual')
+          "
+          :selectable="true"
+          :user-select="true"
+          class="source-url"
+          >{{ feedback.url }}</text
+        >
+      </template>
     </view>
   </view>
 </template>
@@ -235,7 +257,7 @@ function openSourcePage() {
   white-space: normal;
 }
 .source-feedback {
-  margin-top: 0.5rem;
+  margin-top: 8px;
 }
 .source-button.hhr-button--secondary {
   padding: 10px 18px;

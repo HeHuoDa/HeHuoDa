@@ -9,9 +9,9 @@ import { createPinia, setActivePinia } from "pinia";
 import { detail } from "./fixtures/competition-detail.mjs";
 
 const lifecycleUrl = `data:text/javascript,${encodeURIComponent(`
-  export const hooks = { load: [], ready: [], show: [], hide: [], unload: [], back: [] };
+  export const hooks = { load: [], navigationButton: [], show: [], hide: [], unload: [], back: [] };
   export const onLoad = fn => hooks.load.push(fn);
-  export const onReady = fn => hooks.ready.push(fn);
+  export const onNavigationBarButtonTap = fn => hooks.navigationButton.push(fn);
   export const onShow = fn => hooks.show.push(fn);
   export const onHide = fn => hooks.hide.push(fn);
   export const onUnload = fn => hooks.unload.push(fn);
@@ -49,11 +49,8 @@ const loader = registerHooks({
 after(() => loader.deregister());
 const pageUrl = new URL("../src/pages/home/competition.vue", import.meta.url);
 const pageSource = readFileSync(pageUrl, "utf8");
-const pageTemplate = pageSource.slice(
-  pageSource.indexOf("<template>"),
-  pageSource.indexOf("</template>"),
-);
-const { descriptor } = parse(readFileSync(pageUrl, "utf8"));
+const { descriptor } = parse(pageSource);
+const pageTemplate = descriptor.template.content;
 const compiled = compileScript(descriptor, { id: "competition-page" });
 const source = stripTypeScriptTypes(compiled.content).replace(
   /from\s+(["'])([^"']+)\1/g,
@@ -80,12 +77,14 @@ test("详情页不再提供关联演示招募入口，收藏入口通往当前�
   assert.doesNotMatch(pageTemplate, /openTabWithQuery\('teams'/);
   assert.match(pageTemplate, /收藏比赛|取消收藏/);
   assert.match(pageTemplate, /查看我的收藏/);
-  assert.match(pageTemplate, /仅在当前会话保留/);
 
   const original = globalThis.uni;
   const navigations = [];
   globalThis.uni = {
-    request: () => ({ abort() {} }),
+    request(options) {
+      options.success({ statusCode: 200, data: detail() });
+      return { abort() {} };
+    },
     navigateTo(options) {
       navigations.push(options.url);
       options.success?.();
@@ -103,6 +102,9 @@ test("详情页不再提供关联演示招募入口，收藏入口通往当前�
   try {
     hooks.load.forEach((fn) => fn({ id: "competition-a" }));
     hooks.show.forEach((fn) => fn());
+    await flush();
+    page.toggleFavorite();
+    assert.match(page.favoriteFeedback.value, /仅在当前会话保留/);
     page.openFavorites();
     assert.deepEqual(navigations, ["/pages/my/favorites"]);
   } finally {
@@ -112,7 +114,7 @@ test("详情页不再提供关联演示招募入口，收藏入口通往当前�
   }
 });
 
-test("实际页面等待 onReady 和详情渲染后定位；定位失败仍保留详情，隐藏时取消请求", async () => {
+test("有效赛段默认展开但不滚动，无效赛段保留详情，隐藏时取消请求", async () => {
   const original = globalThis.uni;
   const requests = [],
     scrolls = [];
@@ -137,11 +139,11 @@ test("实际页面等待 onReady 和详情渲染后定位；定位失败仍保�
     requests[0].success({ statusCode: 200, data: detail() });
     await flush();
     assert.equal(scrolls.length, 0);
-    hooks.ready.forEach((fn) => fn());
-    await flush();
-    assert.equal(scrolls[0].selector, "#competition-stage-0");
-    scrolls[0].fail();
-    assert.match(page.stageFeedback.value, /无法自动定位/);
+    assert.deepEqual(page.stageExpansion.value, {
+      targetId: "stage-a",
+      ids: ["stage-a"],
+      message: "",
+    });
     assert.equal(page.competition.value.id, "competition-a");
     hooks.hide.forEach((fn) => fn());
     hooks.load.forEach((fn) => fn({ id: "competition-b", stage: "removed" }));
@@ -149,8 +151,8 @@ test("实际页面等待 onReady 和详情渲染后定位；定位失败仍保�
     assert.equal(page.competition.value, null);
     requests[1].success({ statusCode: 200, data: detail("competition-b") });
     await flush();
-    assert.match(page.stageFeedback.value, /指定赛段不存在/);
-    assert.equal(scrolls.length, 1);
+    assert.match(page.stageExpansion.value.message, /指定赛段不存在/);
+    assert.equal(scrolls.length, 0);
     hooks.hide.forEach((fn) => fn());
     hooks.load.forEach((fn) => fn({ id: "competition-c" }));
     hooks.show.forEach((fn) => fn());
@@ -162,6 +164,59 @@ test("实际页面等待 onReady 和详情渲染后定位；定位失败仍保�
     requests[3].success({ statusCode: 200, data: detail("competition-c") });
     await flush();
     assert.equal(page.competition.value.id, "competition-c");
+  } finally {
+    hooks.unload.forEach((fn) => fn());
+    scope.stop();
+    globalThis.uni = original;
+  }
+});
+
+test("详情页原生顶栏在两个目标端提供分享入口", () => {
+  const config = JSON.parse(
+    readFileSync(new URL("../src/pages.json", import.meta.url), "utf8"),
+  );
+  const { style } = config.pages.find(
+    ({ path }) => path === "pages/home/competition",
+  );
+  assert.equal(style.navigationBarTitleText, "比赛详情");
+  assert.notEqual(style.navigationStyle, "custom");
+  for (const platform of ["h5", "app-plus"]) {
+    assert.deepEqual(style[platform].titleNView.buttons, [
+      { type: "share", float: "right" },
+    ]);
+  }
+});
+
+test("Android 顶栏复制可公开访问的比赛和赛段地址，剪贴板失败保留可手抄地址", async () => {
+  const original = globalThis.uni;
+  const clipboard = [];
+  globalThis.uni = {
+    request(options) {
+      options.success({ statusCode: 200, data: detail() });
+      return { abort() {} };
+    },
+    setClipboardData(options) {
+      clipboard.push(options);
+    },
+  };
+  Object.values(hooks).forEach((list) => {
+    list.length = 0;
+  });
+  const scope = effectScope();
+  setActivePinia(createPinia());
+  const page = scope.run(() => Page.setup({}, { expose() {} }));
+  try {
+    hooks.load[0]({ id: "competition-a", stage: "stage-a" });
+    await hooks.navigationButton[0]();
+    assert.equal(clipboard.length, 0);
+    hooks.show[0]();
+    await flush();
+    await hooks.navigationButton[0]();
+    const expected =
+      "https://hehuoda.xyz/home/competitions/competition-a?stage=stage-a";
+    assert.equal(clipboard[0].data, expected);
+    clipboard[0].fail();
+    assert.equal(page.shareFallback.value, expected);
   } finally {
     hooks.unload.forEach((fn) => fn());
     scope.stop();
