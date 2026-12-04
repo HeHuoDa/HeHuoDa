@@ -20,6 +20,9 @@ export class CompetitionService {
   list(url: string) {
     return this.repository.list(url, this.clock.now());
   }
+  listGrouped(url: string) {
+    return this.repository.listGrouped(url, this.clock.now());
+  }
   async detail(id: string): Promise<CompetitionDetailDto> {
     const now = this.clock.now();
     const record = await this.repository.detail(id);

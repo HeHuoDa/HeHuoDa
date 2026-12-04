@@ -182,6 +182,89 @@
         ]
       }
     },
+    "/api/v1/competitions/grouped": {
+      "get": {
+        "operationId": "CompetitionController_listGrouped",
+        "parameters": [
+          {
+            "name": "pageSize",
+            "required": false,
+            "in": "query",
+            "description": "单值1–50，缺省20；单位是比赛届次而非赛段",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "单值正安全整数；超过页数返回最后有效页（按届次计）",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "upcoming",
+                "open",
+                "closed",
+                "unknown",
+                "conflict"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "required": false,
+            "in": "query",
+            "description": "单值，字面包含，最长100字符；匹配比赛名、届次、赛段名与届次主办方",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hosts",
+            "required": false,
+            "in": "query",
+            "description": "缺省/all 不限；空值无结果；支持重复与逗号合并，合法自选优先",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupedCompetitionListDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "比赛"
+        ]
+      }
+    },
     "/api/v1/competitions/{id}": {
       "get": {
         "operationId": "CompetitionController_detail",
@@ -7360,6 +7443,81 @@
           "hasMore",
           "totalStages",
           "totalCompetitions",
+          "totalPages",
+          "evaluatedAt"
+        ]
+      },
+      "GroupedCompetitionEntryDto": {
+        "type": "object",
+        "properties": {
+          "competition": {
+            "$ref": "#/components/schemas/CompetitionSummaryDto"
+          },
+          "stages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StageSummaryDto"
+            }
+          },
+          "primaryStatus": {
+            "type": "string",
+            "enum": [
+              "upcoming",
+              "open",
+              "closed",
+              "unknown",
+              "conflict"
+            ]
+          },
+          "totalMatchedStages": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "competition",
+          "stages",
+          "primaryStatus",
+          "totalMatchedStages"
+        ]
+      },
+      "GroupedCompetitionListDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupedCompetitionEntryDto"
+            }
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "totalCompetitions": {
+            "type": "number"
+          },
+          "totalStages": {
+            "type": "number"
+          },
+          "totalPages": {
+            "type": "number"
+          },
+          "evaluatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "pageSize",
+          "hasMore",
+          "totalCompetitions",
+          "totalStages",
           "totalPages",
           "evaluatedAt"
         ]
