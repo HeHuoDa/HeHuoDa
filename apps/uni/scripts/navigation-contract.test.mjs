@@ -63,13 +63,16 @@ test("H5 学院链接与路由守卫接受单选、多选、全选和显式空�
       canonical,
     );
 
+    const history = createMemoryHistory();
     const router = createRouter({
-      history: createMemoryHistory(),
+      history,
       routes: [{ path, component: {} }],
     });
     installH5Router(router);
-    await router.push({ path, query: { next: nested, hosts: value, q } });
+    await router.push(`${path}?hosts=all`);
+    await router.replace(canonical);
     assert.equal(router.currentRoute.value.redirectedFrom, undefined);
+    assert.equal(history.location, canonical);
     const query = readH5PageQuery(router.currentRoute.value.fullPath);
     assert.equal(query.next, nested);
     assert.equal(parseFilters(query).q, q);

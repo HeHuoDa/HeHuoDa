@@ -34,15 +34,17 @@ export function readH5PageQuery(address: string): RouteQuery {
 }
 
 /** Vue Router 重序列化时可能保留逗号、斜杠或用 + 表示空格。 */
-export function matchesH5Address(
-  address: string,
-  canonicalTarget: string,
-): boolean {
-  const index = address.indexOf("?");
-  if (index < 0) return address === canonicalTarget;
-  const query = writeH5Query(readH5Query(address.slice(index + 1)));
-  const path = address.slice(0, index);
-  return path + (query ? `?${query}` : "") === canonicalTarget;
+export function normalizeH5AddressEncoding(address: string): string {
+  const queryIndex = address.indexOf("?");
+  const hashIndex = address.indexOf("#");
+  const end = hashIndex < 0 ? address.length : hashIndex;
+  if (queryIndex < 0 || queryIndex > end) return address;
+  const query = writeH5Query(readH5Query(address.slice(queryIndex + 1, end)));
+  return (
+    address.slice(0, queryIndex) +
+    (query ? `?${query}` : "") +
+    address.slice(end)
+  );
 }
 
 export function canonicalH5Query(name: RouteName, raw: RouteQuery): RouteQuery {
