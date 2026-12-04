@@ -117,6 +117,77 @@ describe("公开比赛 HTTP 契约", () => {
     expect((await get("competitions?hosts=bad")).json().totalStages).toBe(0);
     expect((await get("competitions?hosts=")).json().totalStages).toBe(0);
   });
+  it("聚合入口无需登录，且不被详情动态路由遮蔽", async () => {
+    const response = await get("competitions/grouped");
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body).toMatchObject({
+      page: 1,
+      pageSize: 20,
+      hasMore: false,
+      totalCompetitions: 1,
+      totalStages: 1,
+      totalPages: 1,
+    });
+    expect(body.evaluatedAt).toMatch(/Z$/);
+    expect(body.items).toHaveLength(1);
+    expect(body.items[0]).toMatchObject({
+      competition: {
+        id: "alpha",
+        name: "测试比赛 alpha",
+        edition: "2026",
+      },
+    });
+    // 使用真实时钟，不锁死具体状态；只校验代表状态取自组内命中赛段。
+    expect(["upcoming", "open", "closed", "unknown", "conflict"]).toContain(
+      body.items[0].primaryStatus,
+    );
+    expect(body.items[0].totalMatchedStages).toBe(1);
+    expect(body.items[0].stages[0].status).toBe(body.items[0].primaryStatus);
+    expect(body.items[0].stages[0].id).toBe("alpha-stage");
+    // 普通详情路由仍返回详情结构，不受静态段影响。
+    const detail = (await get("competitions/alpha")).json();
+    expect(detail).toMatchObject({ id: "alpha" });
+    expect(detail).toHaveProperty("stages");
+    expect(detail).toHaveProperty("notices");
+  });
+  it.each([
+    "pageSize=",
+    "pageSize=51",
+    "page=0",
+    "page=1.5",
+    "status=",
+    "status=invalid",
+    "q=a&q=a",
+    "pageSize=4&pageSize=4",
+  ])("聚合入口参数 %s 为400", async (query) => {
+    const response = await get("competitions/grouped?" + query);
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({
+      code: "BAD_REQUEST",
+      message: "请求参数无效",
+      requestId: expect.any(String),
+    });
+  });
+  it("聚合入口重复hosts合并、空值不回退全部、超页钳位", async () => {
+    expect(
+      (await get("competitions/grouped?hosts=all,bad&hosts=law,law")).json()
+        .totalCompetitions,
+    ).toBe(1);
+    const empty = (await get("competitions/grouped?hosts=")).json();
+    expect(empty).toMatchObject({
+      items: [],
+      page: 1,
+      hasMore: false,
+      totalCompetitions: 0,
+      totalStages: 0,
+      totalPages: 1,
+    });
+    const clamped = (
+      await get("competitions/grouped?page=" + Number.MAX_SAFE_INTEGER)
+    ).json();
+    expect(clamped).toMatchObject({ page: 1, totalPages: 1 });
+  });
   it("错误不泄露连接信息", async () => {
     await app.get(DatabaseService).pool.end();
     const response = await get("competitions");
