@@ -1,42 +1,35 @@
-# uni-app 学院多选组件
+# uni-app 学院筛选组件
 
-`apps/uni/src/components/CollegePicker.vue` 对应 Issue #66，迁移旧 Web `CollegePicker.vue`；仅提供可复用选择控件，首页和其他业务整页由后续任务消费。
+首页（`pages/index/index.vue`）的学院筛选由两个组件承担（Issue #254）：顶部的 `apps/uni/src/components/CompetitionFilterCard.vue` 提供横滑院徽轨与快捷入口，底部的 `CollegeSelectSheet.vue` 提供完整的四列多选面板。原 #66 的 `CollegePicker` 已随首页重构移除；本文件保留原路径以维持既有链接。
 
-## 受控接口
+## CompetitionFilterCard
 
-| 属性           | 约定                                                                                                                                                                   |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `modelValue`   | 必传，`CollegeSelection`：`all` 表示不限、`[]` 表示未选且无结果、ID 数组表示自选。组件不另设默认值；消费页缺少筛选参数时可用共享 `parseFilters({}).hosts` 得到 `all`。 |
-| `compact`      | 默认 false。常规布局、紧凑布局沿旧 Web 的字号、间距、3/4 列断点与内部滚动尺寸。                                                                                        |
-| `catalog`      | 默认共享本地学院目录。消费页完成远端目录核验后传入；应与共享目录的 ID、名称、顺序完全一致。组件防御性拒绝缺项、增项、乱序、重名映射等不一致目录，不请求第二套数据。    |
-| `status`       | `ready`（默认）、`loading`、`error`。非就绪或目录不一致时不展示可选项，禁用全部切换，保留父级模型。                                                                    |
-| `errorMessage` | 加载失败的可见说明，默认“学院目录加载失败，请重试。”                                                                                                                   |
-| `footer` 插槽  | 位于内部滚动区外，供消费页面放搜索、筛选和重置等操作。                                                                                                                 |
+统一筛选大卡，单个 `.hhr-panel`，依次为顶栏、横滑院徽轨、1px 分割线、柔化搜索框与状态胶囊轨。
 
-事件与旧组件兼容：`update:modelValue` 写回模型；用户选择非空数组触发 `select(ids)`，清空触发 `clear()`，切换为 `all` 触发 `reset()`。数组输出均按目录稳定顺序去重，两个事件各持有独立数组。共享 `normalizeCollegeSelection` / `toggleCollegeSelection` 位于 `@hehuoda/client-domain/college-selection`，不依赖 Vue 或平台。
+| 属性 / 事件            | 约定                                                                                                                                                          |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hosts`                | `CollegeSelection`：`all` 不限、`[]` 未选且无结果、ID 数组自选。顶栏右侧依次显示「全部学院 ›」「已选 N 项 ›」「选择学院 ›」，点击发出 `open-colleges`。       |
+| `status`               | 当前状态筛选；胶囊为「全部」加 `open` / `upcoming` / `closed` / `unknown` / `conflict` 五个真实状态，激活态品牌绿实心加粗，以 `aria-pressed` 表达。           |
+| `search` / `committed` | `search` 为输入框当前文本（`v-model:search`），`committed` 为已生效的关键词；输入停顿 280ms 后发出 `search(value)`，清空已生效关键词时立即发出 `search("")`。 |
+| `update:hosts`         | 点选学院沿共享 `toggleCollegeSelection` 切换；「全部」在 `all` 与 `[]` 之间切换；选满不折叠为 `all`。                                                         |
 
-`all` 点击单院转为该院，自选再点该院取消；`all` 点击“全部学院”变为空选，自选或空选点击该按钮变为 `all`。逐个选满不会折叠成 `all`。
+横滑轨使用 `<scroll-view scroll-x>` 并声明 `touch-action: pan-y`，只接管横向手势。轨道依次为「全部」、27 个学院与「更多」；学院项显示 3～4 字简称（`data/colleges.ts` 的 `collegeShortNames`），完整名称放在 `aria-label`，简称强制单行。选中态在院徽区加品牌绿描边与角标 `✓`。右缘 24px 透明至 `--hhr-color-surface` 的渐隐遮罩在 `scrolltolower` 时淡出，回滚后恢复。无 PNG 的 `agricultural-engineering` 与 `civil-engineering` 由 `CollegeEmblem` 的首字圆章兜底。
 
-父级传入未知/失效 ID 时，就绪后输出清理后的模型，触发 `invalid(ids)` 并显示“已移除…个失效学院，请重新确认选择”。重复或乱序只规范化，不触发用户 `select/clear/reset`。失败或加载中延后清理。`retry()` 只通知消费页重试，不擅自把错误切成成功；消费页负责实际请求与状态更新。
+搜索防抖与输入法协调抽为 `components/search-debounce.ts` 的 `createSearchScheduler`：选词期间（`compositionstart` 到 `compositionend`）不提交，忽略 `isComposing` 或 `keyCode === 229` 的回车，普通回车与「搜索」按钮立即提交。H5 与 App-Plus 均用可聚焦 `view` 承担按钮角色，并补 Enter / Space。
 
-## 资源、平台与布局
+## CollegeSelectSheet
 
-院徽通过既有 `CollegeEmblem` / `ResourceImage` 入口，保留稳定学院 ID。`CollegeEmblem` 的 `picker` 变体提供与旧组件一致的圆形边框、常规/紧凑尺寸及缺图首字；白色图案保留深色底衬，加载失败后恢复浅底。普通资源展示保持原有默认行为。
+底部弹出的四列面板，27 个学院按完整名称展示并支持本地搜索过滤。
 
-微信开发者工具中发现额外自定义组件宿主会使内部百分比高度失去确定参照，出现圆框正常而图片空白。图片改由 `ResourceImage` 自身的 `size` / `smallSize` 像素尺寸决定，常规桌面/手机分别 40px/28px、紧凑 26px；H5 与微信使用同一尺寸规则，不依赖虚拟宿主或父级百分比高度。
+| 属性 / 事件 | 约定                                                                                            |
+| ----------- | ----------------------------------------------------------------------------------------------- |
+| `open`      | 打开时以 `selection` 初始化草稿并清空搜索；关闭时注销弹窗栈。                                   |
+| `selection` | 当前已生效选择，仅用于初始化草稿。                                                              |
+| `close`     | 关闭按钮、遮罩点击、Escape 与 Android 硬件返回（经 `dialogStack.closeTop()`）触发；不提交草稿。 |
+| `confirm`   | 「确定」发出当前草稿（`all` 或按目录顺序的 ID 数组）。                                          |
 
-组件自身使用原生 `button`，使微信样式和 aria 属性直接落在真实按钮节点，不依赖 H5 的自定义组件根属性透传。H5 另显式提供 tabindex 与 Enter/Space；选择通过勾选、边框、文字共同反馈。实例无固定 DOM ID，可同时挂载。
+「全选 / 取消全选」在 `all` 与 `[]` 之间切换草稿，「重置」把草稿恢复为 `all` 并清空搜索；两者都不立即生效。面板通过 `dialogStack` 注册，H5 复用 `forms/dialog-h5.ts` 的 `attachH5Dialog` 提供 `inert` 隔离、焦点托管与可视视口尺寸；面板与内部滚动区使用 `overscroll-behavior: contain`，不修改 `html` / `body`。
 
-内部滚动使用 `scroll-view`，标题、选择反馈与 footer 位于其外，不拦截全页触摸事件。紧凑滚动高度手机 200px、桌面 186px；常规桌面 248px，手机面板 40vh 并由滚动区承担剩余空间，H5 用 40svh 贴近旧组件。手机宽度小于 360px 时三列，其余四列。常规/紧凑的 44px 全部按钮及至少 68px/80px 学院按钮沿旧端，桌面紧凑模式保留旧端 28px 全部按钮。
+## 验证
 
-H5 的内部滚动条样式仅在 H5 条件编译分支定位框架滚动容器；非 H5 分支不使用浏览器事件拦截。官方依据：[scroll-view 区域滚动与固定高度](https://uniapp.dcloud.net.cn/component/scroll-view.html)、[button 平台属性](https://uniapp.dcloud.net.cn/component/button.html)。依据 [ADR 0011](adr/0011-android-h5-and-sicau-only-auth.md)，微信小程序已放弃（#224 清理遗留条件分支），现期端内真实触摸、滚动边界与系统字号验收分别由 **H5（#84）与 Android 真机（#226）**承担；编译与宿主替身测试不能代替这些验收。
-
-## 维护型 fixture 与验证
-
-`scripts/college-picker.test.mjs` 通过既有 SFC 宿主分别执行 H5/MP-WEIXIN 的三态、全量自选、目录错误、失效选择、坏图、键盘与跨实例同步；共享纯规则测试在 `packages/client-domain/test/college-selection.test.mjs`。不新增运行器。
-
-`apps/uni/scripts/fixtures/CollegePickerFixture.vue` 是维护型最小交互 fixture：常规、紧凑实例共用一个受控模型，包含加载/失败/不一致/失效选择入口以及滚动区外操作。它不挂载到生产页面，也不注册生产路由。
-
-人工预览沿 `docs/uni-forms.md` 约定：复制到忽略的 `src/.local/`，临时从样式基线页挂载；它与 scripts/fixtures 同目录深度，相对导入可复用。检查 H5 的 320/375/390/430px 与桌面 1440px 及 Android 真机表现；验证后恢复样式基线页。截图、临时页面及结果保留本地，不提交。
-
-H5 比较应以相同面板宽度、数据及选择状态对照旧 Web 原组件。原生导航与页面容器继续遵循 ADR 0005；本票 fixture 不代替业务页面功能测试，也不接真实比赛 API。
+`scripts/college-filter.test.mjs` 通过既有 SFC 宿主分别在 H5 与 APP-PLUS 执行：目录与共享业务目录一致、简称完整、顶栏入口文案、横滑轨与遮罩、状态胶囊、搜索防抖与输入法、面板草稿 / 全选 / 重置 / 确定 / 本地搜索与弹窗栈注册；`scripts/search-debounce.test.mjs` 覆盖防抖与输入法纯逻辑。H5 四档视口实测与 Android 待复测项见[迁移记录](agents/uni-app-migration.md#issue-254首页紧凑学院筛选与届次聚合列表)。
