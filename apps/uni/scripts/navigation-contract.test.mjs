@@ -73,6 +73,8 @@ test("H5 学院链接与路由守卫接受单选、多选、全选和显式空�
     await router.replace(canonical);
     assert.equal(router.currentRoute.value.redirectedFrom, undefined);
     assert.equal(history.location, canonical);
+    // Vue Router uses fullPath to save and restore scroll across history entries.
+    assert.equal(router.currentRoute.value.fullPath, history.location);
     const query = readH5PageQuery(router.currentRoute.value.fullPath);
     assert.equal(query.next, nested);
     assert.equal(parseFilters(query).q, q);

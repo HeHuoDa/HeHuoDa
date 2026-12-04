@@ -38,12 +38,6 @@ export function replaceH5TabQuery(name: TabRouteName, query: RouteQuery): void {
 export function installH5Router(router: Router): void {
   // #ifdef H5
   h5Router = router;
-  // replace 和守卫重定向会经过 Vue Router 的序列化；在写入历史时恢复应用的编码。
-  const history = router.options.history;
-  const push = history.push.bind(history);
-  const replace = history.replace.bind(history);
-  history.push = (to, data) => push(normalizeH5AddressEncoding(to), data);
-  history.replace = (to, data) => replace(normalizeH5AddressEncoding(to), data);
   const originalScroll = router.options.scrollBehavior;
   router.options.scrollBehavior = (to, from, saved) => {
     if (!saved && to.path === from.path)
@@ -75,6 +69,8 @@ export function installH5Router(router: Router): void {
       `${globalThis.location.origin}/#${to.fullPath}`,
     );
     if (address !== target) return router.resolve(target);
+    // Vue Router 以 fullPath 写入历史并保存滚动位置，两处必须使用相同编码。
+    to.fullPath = target;
   });
   const title = async () => {
     await nextTick();
