@@ -83,3 +83,20 @@ export type CompetitionPage = {
   totalPages: number;
   evaluatedAt: string;
 };
+// 聚合分页以比赛届次为分页单位，每组带全部命中赛段与代表状态。
+export type GroupedCompetitionEntryRecord = {
+  competition: EditionSummary;
+  stages: StageSummaryRecord[];
+  primaryStatus: Status;
+  totalMatchedStages: number;
+};
+export type GroupedCompetitionPage = {
+  items: GroupedCompetitionEntryRecord[];
+  page: number;
+  pageSize: number;
+  hasMore: boolean;
+  totalCompetitions: number;
+  totalStages: number;
+  totalPages: number;
+  evaluatedAt: string;
+};
