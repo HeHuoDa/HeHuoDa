@@ -22,11 +22,7 @@ const failed = ref(false);
  * 画布不是 1:1 且图案贴到画布边缘的素材。
  * 用 aspectFill 会从两侧裁掉图案本身，只能非等比铺满整个圆框。
  */
-const stretchToFill = new Set([
-  "economics",
-  "information-engineering",
-  "life-science",
-]);
+const stretchToFill = new Set(["economics", "life-science"]);
 /** 画布带不透明白底的素材：白底用 multiply 融进圆框底色，避免露出白色空白。 */
 const opaqueWhiteCanvas = new Set([
   "economics",
