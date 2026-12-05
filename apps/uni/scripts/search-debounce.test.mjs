@@ -67,6 +67,27 @@ test("回车在选词期（isComposing 或 keyCode 229）被忽略，其余回�
   assert.deepEqual(searches, ["大赛"]);
 });
 
+test("外部重置输入框后，待执行的防抖不再把旧关键词回写", (t) => {
+  t.mock.timers.enable();
+  const searches = [];
+  const search = createSearchScheduler((value) => searches.push(value));
+  search.input("已完成词", "");
+  t.mock.timers.tick(280);
+  assert.deepEqual(searches, ["已完成词"]);
+  // 输入新词后 280ms 内被页面级重置清空：旧计时器不得再提交新词。
+  search.input("待执行词", "已完成词");
+  search.sync("");
+  t.mock.timers.tick(280);
+  assert.deepEqual(searches, ["已完成词"], "重置后不应出现旧关键词请求");
+  // 外部回填地址里的关键词也不应触发搜索，只影响下一次输入。
+  search.sync("回填词");
+  t.mock.timers.tick(280);
+  assert.deepEqual(searches, ["已完成词"]);
+  search.input("下一词", "回填词");
+  t.mock.timers.tick(280);
+  assert.deepEqual(searches, ["已完成词", "下一词"]);
+});
+
 test("卸载时取消未执行的搜索", (t) => {
   t.mock.timers.enable();
   const searches = [];

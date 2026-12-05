@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { mount, textOf } from "./component-host.mjs";
 
@@ -121,3 +122,23 @@ for (const platform of ["H5", "APP-PLUS"]) {
     app.unmount();
   });
 }
+
+// 赛段胶囊的触控区不能越过行距中线，否则点下面一行的胶囊会命中上面一行。
+test("赛段胶囊的触控扩展不越出行距，不会跨行误触", () => {
+  const source = readFileSync(
+    new URL(`../src/components/CompetitionEditionCard.vue`, import.meta.url),
+    "utf8",
+  );
+  const gap = Number(
+    source.match(/\.edition-card__stages\s*\{[^}]*gap:\s*(\d+)px/)?.[1],
+  );
+  const inset = source
+    .match(/\.stage-chip::after\s*\{[^}]*inset:\s*(-?\d+)px/)?.[1]
+    ?.replace("-", "");
+  assert.ok(gap > 0, "未能解析赛段行距");
+  assert.ok(inset !== undefined, "未能解析胶囊触控扩展");
+  assert.ok(
+    Number(inset) <= gap / 2,
+    `胶囊触控扩展 ${inset}px 超出 ${gap}px 行距的一半，相邻行会互相遮挡`,
+  );
+});

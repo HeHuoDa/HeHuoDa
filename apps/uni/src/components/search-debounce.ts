@@ -33,6 +33,10 @@ export function createSearchScheduler(
     onSearch(value);
   }
   return {
+    /**
+     * 搜索输入。外部重置输入框（例如页面级重置）直接改绑定的 `search` 时不经过这里，
+     * 因此每次输入同步记录最新输入值，外部重置后旧计时器提交的是被覆盖后的空值或新值。
+     */
     input(next: string, committed: string) {
       value = next;
       if (composing) return;
@@ -43,6 +47,14 @@ export function createSearchScheduler(
         return;
       }
       schedule();
+    },
+    /**
+     * 外部重置输入框（页面级重置、地址回填等）。只记录新值与丢弃待执行的搜索，
+     * 避免旧计时器稍后把已清空的输入覆盖回旧关键词。是否需要发起搜索由调用方决定。
+     */
+    sync(next: string) {
+      value = next;
+      cancel();
     },
     compositionStart() {
       composing = true;

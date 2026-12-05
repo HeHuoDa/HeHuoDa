@@ -3,7 +3,7 @@
  * 首页统一筛选大卡（#254）：顶栏入口 + 横滑院徽轨 + 柔化内联搜索 + 状态胶囊。
  * 学院目录来自本地静态资源，远端目录核验与请求由消费页的控制器负责。
  */
-import { computed, onBeforeUnmount, reactive } from "vue";
+import { computed, onBeforeUnmount, reactive, watch } from "vue";
 import type { CollegeSelection } from "@hehuoda/client-domain/college-selection";
 import { toggleCollegeSelection } from "@hehuoda/client-domain/college-selection";
 import {
@@ -79,18 +79,32 @@ function toggleAll() {
   emit("update:hosts", props.hosts === "all" ? [] : "all");
 }
 const scheduler = createSearchScheduler((value) => emit("search", value));
+/** 组件自身发出的输入值，用于区分回写与真正的外部重置。 */
+let typed = "";
 function onSearchInput(event: unknown) {
   const value = (event as { detail?: { value?: string } })?.detail?.value ?? "";
+  typed = value;
   emit("update:search", value);
   scheduler.input(value, props.committed);
 }
 function clearSearch() {
+  typed = "";
   emit("update:search", "");
   scheduler.input("", props.committed);
 }
 function submitSearch() {
+  typed = props.search;
   scheduler.submit(props.search);
 }
+// 只有外部改输入框（页面重置、地址回填、返回恢复）才丢弃待执行的防抖，
+// 否则旧计时器会在重置之后又把旧关键词写回地址与结果。
+watch(
+  () => props.search,
+  (value) => {
+    if (value === typed) return;
+    scheduler.sync(value);
+  },
+);
 onBeforeUnmount(scheduler.dispose);
 </script>
 

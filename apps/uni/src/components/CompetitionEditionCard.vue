@@ -179,11 +179,11 @@ function keydown(
   font-size: 12px;
   cursor: pointer;
 }
-/* 胶囊外观 32px；伪元素向上扩触控区，下方受卡片 overflow 裁切限制，见 #254 例外说明。 */
+/* 胶囊外观 32px；伪元素上下各扩 3px，两侧之和恰好填满 6px 行距而不重叠。 */
 .stage-chip::after {
   content: "";
   position: absolute;
-  inset: -12px -2px 0;
+  inset: -3px -2px;
 }
 .stage-chip.is-open {
   border-color: var(--hhr-color-brand);
