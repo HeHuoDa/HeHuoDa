@@ -17,7 +17,7 @@
 
 横滑轨院徽圆框为 32px，保留 26px 内容盒。完整面板圆框为 48px，在不超过 767px 的视口缩为 36px。圆框用 `overflow: hidden` 做圆形裁切，以 `--hhr-color-brand-soft` 填充图片没有覆盖的区域，避免白色月牙。
 
-- 一般素材用 `aspectFill` 绘制到 1px 边框内侧。`economics`、`information-engineering`、`life-science` 用 `scaleToFill` 铺满，白色画布通过 `mix-blend-mode: multiply` 融入浅绿底。
+- 一般素材用 `aspectFill` 等比绘制到 1px 边框内侧。信工院用这一模式裁掉画布两侧的留边，保持院徽原比例。`economics`、`life-science` 用 `scaleToFill` 铺满。这三张白色画布均通过 `mix-blend-mode: multiply` 融入浅绿底。
 - 艺传学院的透明素材用 `aspectFit` 并向内留出 10% 的空间，保留贴画布边缘的尖角。
 - 园艺、食品、机电、建城的白色透明院徽用 `aspectFit` 配合深品牌底保留完整图案。资源学院与理学院也用深品牌底提高浅色图案的对比度。
 - 两个无素材学院由首字圆章兜底。

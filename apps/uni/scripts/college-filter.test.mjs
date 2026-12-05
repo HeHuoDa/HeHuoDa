@@ -65,7 +65,7 @@ test("学院选择圆框裁切铺满型院徽，保留易裁损图案与首字�
   assert.doesNotMatch(pickerRule, /background:\s*var\(--hhr-color-surface\)/);
 
   // 图案贴到画布边缘的素材只能非等比铺满，否则 aspectFill 会裁掉图案本身。
-  const stretch = ["economics", "information-engineering", "life-science"];
+  const stretch = ["economics", "life-science"];
 
   for (const platform of ["H5", "APP-PLUS"]) {
     const app = await mount(
