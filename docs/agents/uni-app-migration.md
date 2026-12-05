@@ -503,7 +503,9 @@ H5 迁移后需回归模态隔离、遮罩不关闭、Escape 丢弃草稿、焦�
 
 - 首页改为单栏限宽 480px 的统一筛选大卡（`CompetitionFilterCard`：横滑院徽轨 + 柔化内联搜索 + 状态胶囊）、底部四列学院多选面板（`CollegeSelectSheet`）和按比赛届次聚合的卡片列表（`CompetitionEditionCard`），移除旧 `CollegePicker`。列表接入 #251 的 `GET /competitions/grouped`，客户端以 `isGroupedCompetitionList` 校验分组结构、代表状态、计数与分页；每页按届次固定 4 条，筛选变更回第 1 页。
 - 横滑轨使用 `<scroll-view scroll-x>` 并声明 `touch-action: pan-y`，右缘 24px 渐隐遮罩在 `scrolltolower` 时淡出、回滚后恢复；搜索输入以 280ms 防抖提交，监听 `compositionstart/end` 并忽略 `isComposing` / `keyCode 229` 的回车。底部面板通过 `dialogStack` 注册并复用 H5 `attachH5Dialog`（`inert` 隔离与焦点托管），面板内 `overscroll-behavior: contain`，不修改 `html` / `body`；关闭、遮罩与硬件返回只关闭不提交草稿。
-- H5 浏览器实测（本地真实后端，320×568 / 375×667 / 390×844 / 430×932）：四档 `scrollWidth === innerWidth` 且无可见元素越界；375×667 首张卡片底边 606px 位于 tabBar（617px）之上；「全部」与学院项等高同基线（63px），简称无折行；学院单选 / 多选 / 取消与「全部」正确同步地址栏（含 `%2C`）并刷新列表；面板草稿独立、全选 / 重置 / 确定、本地搜索与无匹配提示正确；防抖、IME 选词期不提交、回车立即提交、状态胶囊、翻页与筛选回第 1 页、空态（未选学院 / 无匹配）、请求失败与重试、卡片主体与赛段胶囊跳转、返回与刷新恢复均通过。截图与测量结果保留在本地 `apps/uni/dist/verify/issue254`，不提交。
+- H5 浏览器实测（本地真实后端，320×568 / 375×667 / 390×844 / 430×932）：四档 `scrollWidth === innerWidth` 且无可见元素越界；375×667 首张卡片底边 607px 位于 tabBar（617px）之上；「全部」与学院项等高同基线（64px），简称无折行；学院单选 / 多选 / 取消与「全部」正确同步地址栏（含 `%2C`）并刷新列表；面板草稿独立、全选 / 重置 / 确定、本地搜索与无匹配提示正确；防抖、IME 选词期不提交、回车立即提交、状态胶囊、翻页与筛选回第 1 页、空态（未选学院 / 无匹配）、请求失败与重试、卡片主体与赛段胶囊跳转、返回与刷新恢复均通过。截图与测量结果保留在本地 `apps/uni/dist/verify/issue254`，不提交。
+- 触控区实测（H5，375×667，`elementFromPoint` 逐行扫描）：分页、重试与面板内按钮 44px；筛选卡入口与搜索按钮经 `::after` 扩展后 42 / 45px；状态胶囊与赛段胶囊 35–38px（受横滑 `scroll-view` 与卡片 `overflow: hidden` 裁切，取舍见[样式例外](../student-ui-style.md)）。输入框字号 16px 避免 iOS 聚焦放大，焦点轮廓统一 3px `--hhr-color-focus`。
+- `CollegeSelectSheet` 沿用 `FormDialog` 的弹层约定并补齐 App-Plus 分支：`uni.getWindowInfo()` 取 `windowHeight` 作为可视高度、`uni.onWindowResize` 重算（软键盘弹出时保持操作区可见），关闭或卸载时 `uni.offWindowResize` 释放；不再单独抬高层级，沿用基类 `z-index: 999`，H5 实测仍绘制在 tabBar 之上且可命中。
 - `pnpm --filter @hehuoda/uni build:app`（`VITE_API_BASE_URL` 显式为完整 HTTPS）资源编译通过；未生成签名 APK。
 - [ ] Android 真机核对横滑轨与页面纵向滚动不冲突、右缘渐隐在 `scrolltolower` 的显隐时机，以及软键盘顶起时底部面板的操作区可见。
 - [ ] Android 真机核对硬件返回键优先关闭学院面板（`dialogStack`），且不提交未确认草稿。
