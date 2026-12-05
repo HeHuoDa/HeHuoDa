@@ -115,9 +115,21 @@ const notice = computed(() => ({
 const webViewActive = computed(() => state.value.mode === "webview");
 
 onLoad((platformQuery) => {
-  const query = pageRouteQuery(platformQuery ?? {});
-  // 不做额外 decode，不接收重复参数数组，更不相信调用方的允许标识。
-  page.load({ url: query?.url, title: query?.title });
+  let { url, title } = pageRouteQuery(platformQuery ?? {});
+  // #ifdef APP-PLUS
+  // 部分 Android 运行时将 withQuery 写入的编码值原样交给 onLoad。
+  // 只还原外层路由编码一次，保留原文地址内部的百分号转义。
+  if (typeof url === "string" && /^https%3a%2f%2f/i.test(url)) {
+    try {
+      url = decodeURIComponent(url);
+      if (typeof title === "string") title = decodeURIComponent(title);
+    } catch {
+      page.load();
+      return;
+    }
+  }
+  // #endif
+  page.load({ url, title });
 });
 
 onReady(() => {
