@@ -324,10 +324,17 @@ useH5Query(
   color: var(--hhr-color-brand);
 }
 .discovery-results-meta :deep(.hhr-button) {
+  position: relative;
   min-height: 28px;
   margin: 0;
   padding: 0 8px;
   font-size: 12px;
+}
+/* 外观 28px，伪元素把触控区扩到 44px，不撑高结果标题行。 */
+.discovery-results-meta :deep(.hhr-button)::after {
+  content: "";
+  position: absolute;
+  inset: -8px -6px;
 }
 .discovery-feedback {
   display: flex;
@@ -357,7 +364,7 @@ useH5Query(
 }
 .discovery-feedback :deep(.discovery-action) {
   width: auto;
-  min-height: 36px;
+  min-height: 44px;
   margin-top: 8px;
   padding: 0 16px;
   font-size: 13px;
@@ -378,7 +385,7 @@ useH5Query(
 }
 .discovery-pagination :deep(.hhr-button) {
   width: auto;
-  min-height: 36px;
+  min-height: 44px;
   margin: 0;
   padding: 0 14px;
   font-size: 13px;

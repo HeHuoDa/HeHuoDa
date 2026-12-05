@@ -8,6 +8,13 @@ import { mount, textOf } from "./component-host.mjs";
 
 const card = "../src/components/CompetitionFilterCard.vue";
 const sheet = "../src/components/CollegeSelectSheet.vue";
+// APP-PLUS 分支用 uni.getWindowInfo / onWindowResize 计算弹窗可视高度，
+// 与 form-dialog-back.test.mjs 一致：测试宿主只提供最小桩。
+globalThis.uni = {
+  getWindowInfo: () => ({ windowHeight: 667 }),
+  onWindowResize() {},
+  offWindowResize() {},
+};
 function nodes(root, predicate) {
   return [
     ...(predicate(root) ? [root] : []),

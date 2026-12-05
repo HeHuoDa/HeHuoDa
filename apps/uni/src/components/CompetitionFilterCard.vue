@@ -330,6 +330,7 @@ onBeforeUnmount(scheduler.dispose);
   opacity: 0.78;
 }
 .filter-card__entry {
+  position: relative;
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
@@ -342,13 +343,20 @@ onBeforeUnmount(scheduler.dispose);
   font-weight: 600;
   cursor: pointer;
 }
+/* 入口胶囊外观 28px，伪元素把触控区扩到 44px，不撑高标题行。 */
+.filter-card__entry::after {
+  content: "";
+  position: absolute;
+  inset: -8px -4px;
+}
 .rail-item:focus-visible,
 .filter-card__entry:focus-visible,
 .status-pill:focus-visible,
 .search-box__clear:focus-visible,
 .search-box__submit:focus-visible {
-  outline: 2px solid var(--hhr-color-brand);
-  outline-offset: -2px;
+  /* 焦点轮廓沿用 base.css 的 3px 品牌焦点色，紧凑控件内缩避免撑破卡片。 */
+  outline: 3px solid var(--hhr-color-focus);
+  outline-offset: -3px;
 }
 .filter-card__rail-wrap {
   position: relative;
@@ -456,7 +464,7 @@ onBeforeUnmount(scheduler.dispose);
   display: block;
   max-width: 100%;
   overflow: hidden;
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.25;
   color: var(--hhr-color-ink);
   text-align: center;
@@ -465,7 +473,7 @@ onBeforeUnmount(scheduler.dispose);
 }
 .filter-card__divider {
   height: 1px;
-  margin: 8px 0;
+  margin: 6px 0;
   background: var(--hhr-color-line);
 }
 .filter-card__search {
@@ -477,7 +485,7 @@ onBeforeUnmount(scheduler.dispose);
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 6px 0 12px;
   border: 1px solid var(--hhr-color-line);
   border-radius: 999px;
@@ -512,7 +520,8 @@ onBeforeUnmount(scheduler.dispose);
   flex: 1;
   min-width: 0;
   height: 36px;
-  font-size: 14px;
+  /* 16px 避免 iOS 聚焦时整页放大，输入框高度仍固定 36px 不改变布局。 */
+  font-size: 16px;
   color: var(--hhr-color-ink);
   background: transparent;
 }
@@ -520,19 +529,22 @@ onBeforeUnmount(scheduler.dispose);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  min-height: 28px;
+  min-width: 44px;
+  min-height: 44px;
+  margin-right: -6px;
   font-size: 15px;
   color: var(--hhr-color-muted);
   cursor: pointer;
 }
+/* 提交按钮外观 32px，用伪元素把触控区扩到 44px，不抬高搜索胶囊的布局高度。 */
 .search-box__submit {
+  position: relative;
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  min-height: 28px;
-  padding: 0 11px;
+  min-height: 32px;
+  padding: 0 12px;
   border-radius: 999px;
   background: var(--hhr-color-brand-soft);
   color: var(--hhr-color-brand);
@@ -540,10 +552,17 @@ onBeforeUnmount(scheduler.dispose);
   font-weight: 600;
   cursor: pointer;
 }
+.search-box__submit::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
 .status-pill {
+  position: relative;
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
+  justify-content: center;
   min-height: 32px;
   padding: 0 11px;
   border: 1px solid var(--hhr-color-line);
@@ -554,6 +573,12 @@ onBeforeUnmount(scheduler.dispose);
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
+}
+/* 状态胶囊外观 32px；伪元素把触控区向上扩，下方受横滑容器裁切限制，见 #254 例外说明。 */
+.status-pill::after {
+  content: "";
+  position: absolute;
+  inset: -12px 0 0;
 }
 .status-pill.is-active {
   border-color: var(--hhr-color-brand);

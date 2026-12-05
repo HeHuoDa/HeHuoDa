@@ -104,9 +104,6 @@ function keydown(
   padding: 14px 16px;
   cursor: pointer;
 }
-.edition-card:focus-visible {
-  outline: 2px solid var(--hhr-color-brand);
-}
 .edition-card__top {
   display: flex;
   align-items: center;
@@ -152,7 +149,7 @@ function keydown(
 }
 .edition-card__title:focus-visible,
 .stage-chip:focus-visible {
-  outline: 2px solid var(--hhr-color-brand);
+  outline: 3px solid var(--hhr-color-focus);
   outline-offset: 1px;
 }
 .edition-card__hosts {
@@ -169,6 +166,7 @@ function keydown(
   margin-top: 10px;
 }
 .stage-chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -180,6 +178,12 @@ function keydown(
   color: var(--hhr-color-ink);
   font-size: 12px;
   cursor: pointer;
+}
+/* 胶囊外观 32px；伪元素向上扩触控区，下方受卡片 overflow 裁切限制，见 #254 例外说明。 */
+.stage-chip::after {
+  content: "";
+  position: absolute;
+  inset: -12px -2px 0;
 }
 .stage-chip.is-open {
   border-color: var(--hhr-color-brand);

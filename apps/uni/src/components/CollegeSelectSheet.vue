@@ -99,10 +99,29 @@ watch(
       saving: () => false,
     });
     // #ifdef H5
+    // 浏览器特有焦点/键盘/viewport 能力全部集中在 H5 适配器。
     dispose = attachH5Dialog(root.value, close, (value, offset) => {
       height.value = value;
       top.value = offset;
     });
+    // #endif
+    // #ifdef APP-PLUS
+    // Android 原生层没有 DOM 适配器：按当前窗口高度算尺寸基准，
+    // 软键盘弹出时 uni 会触发 onWindowResize，这里据此重算可视高度，
+    // 保证四列学院网格滚动可达、底部操作按钮不被遮住。
+    const update = () => {
+      if (generation !== current) return;
+      const info = uni.getWindowInfo();
+      height.value = Math.max(0, info.windowHeight);
+      top.value = 0;
+    };
+    uni.onWindowResize(update);
+    update();
+    const disposeResize = dispose;
+    dispose = () => {
+      disposeResize();
+      uni.offWindowResize(update);
+    };
     // #endif
   },
   { immediate: true },
@@ -237,7 +256,6 @@ onBeforeUnmount(stop);
 
 <style scoped>
 .sheet {
-  z-index: 1005;
   align-items: flex-end;
   justify-content: center;
 }
@@ -312,8 +330,8 @@ onBeforeUnmount(stop);
   min-width: 0;
   align-items: center;
   gap: 8px;
-  min-height: 40px;
-  padding: 0 12px;
+  min-height: 44px;
+  padding: 0 6px 0 12px;
   border: 1px solid var(--hhr-color-line);
   border-radius: 999px;
   background: var(--hhr-color-page);
@@ -341,7 +359,8 @@ onBeforeUnmount(stop);
   flex: 1;
   min-width: 0;
   height: 36px;
-  font-size: 14px;
+  /* 16px 避免 iOS 聚焦时整页放大，输入框高度仍固定 36px 不改变布局。 */
+  font-size: 16px;
   color: var(--hhr-color-ink);
   background: transparent;
 }
@@ -349,8 +368,9 @@ onBeforeUnmount(stop);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 30px;
-  min-height: 30px;
+  min-width: 44px;
+  min-height: 44px;
+  margin-right: -8px;
   font-size: 16px;
   color: var(--hhr-color-muted);
   cursor: pointer;
@@ -360,7 +380,7 @@ onBeforeUnmount(stop);
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 12px;
   border: 1px solid var(--hhr-color-line);
   border-radius: 999px;
@@ -412,7 +432,8 @@ onBeforeUnmount(stop);
 .sheet__close:focus-visible,
 .sheet__search-clear:focus-visible,
 .sheet__all:focus-visible {
-  outline: 2px solid var(--hhr-color-brand);
+  /* 与 base.css 一致：3px 品牌焦点色。 */
+  outline: 3px solid var(--hhr-color-focus);
   outline-offset: 1px;
 }
 .sheet__emblem {
