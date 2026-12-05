@@ -9,6 +9,7 @@ import { mount, textOf } from "./component-host.mjs";
 
 const card = "../src/components/CompetitionFilterCard.vue";
 const sheet = "../src/components/CollegeSelectSheet.vue";
+const emblem = "../src/components/CollegeEmblem.vue";
 // APP-PLUS 分支用 uni.getWindowInfo / onWindowResize 计算弹窗可视高度，
 // 与 form-dialog-back.test.mjs 一致：测试宿主只提供最小桩。
 globalThis.uni = {
@@ -52,6 +53,81 @@ test("展示资源目录与共享业务目录顺序、名称完全一致，每�
     assert.ok(short && short.length <= 4, `${college.id} 简称 ${short}`);
   }
   assert.equal(new Set(Object.values(collegeShortNames)).size, 27);
+});
+
+test("学院选择圆框裁切铺满型院徽，保留易裁损图案与首字回退", async () => {
+  const styles = readFileSync(new URL(emblem, import.meta.url), "utf8");
+  const pickerRule =
+    styles.match(/\.college-emblem--picker\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.match(pickerRule, /border-radius:\s*50%/);
+  assert.match(pickerRule, /overflow:\s*hidden/);
+  // 白色圆底会在未铺满时露出白月牙，必须换成主题底色。
+  assert.doesNotMatch(pickerRule, /background:\s*var\(--hhr-color-surface\)/);
+
+  // 图案贴到画布边缘的素材只能非等比铺满，否则 aspectFill 会裁掉图案本身。
+  const stretch = [
+    "economics",
+    "information-engineering",
+    "life-science",
+    "arts-media",
+  ];
+
+  for (const platform of ["H5", "APP-PLUS"]) {
+    const app = await mount(
+      emblem,
+      { collegeId: "agriculture", picker: true, compact: true },
+      platform,
+    );
+    const picture = () => byClass(app, "resource-image__picture")[0];
+    assert.equal(picture().props.mode, "aspectFill");
+    assert.equal(byClass(app, "college-emblem__image--fill").length, 1);
+    for (const college of colleges.filter((item) => item.emblem)) {
+      app.render({ collegeId: college.id, picker: true });
+      await nextTick();
+      // 白色透明院徽裁切会切掉图案，深色圆底已足够，保留完整缩放。
+      const expected = college.whiteArtwork
+        ? "aspectFit"
+        : stretch.includes(college.id)
+          ? "scaleToFill"
+          : "aspectFill";
+      assert.equal(picture().props.mode, expected, college.id);
+      assert.equal(byClass(app, "college-emblem__image--fill").length, 1);
+    }
+    // 浅色图案靠深色圆底拉开对比，白色院徽本身就是深底。
+    for (const collegeId of [
+      "resources",
+      "science",
+      ...colleges.filter((item) => item.whiteArtwork).map((item) => item.id),
+    ]) {
+      app.render({ collegeId, picker: true });
+      await nextTick();
+      assert.equal(byClass(app, "college-emblem--white").length, 1, collegeId);
+    }
+    app.render({ collegeId: "law", picker: true });
+    await nextTick();
+    assert.equal(byClass(app, "college-emblem--white").length, 0);
+    // 带不透明白底的素材用 multiply 融入圆底，不露出白色画布。
+    for (const collegeId of ["economics", "life-science"]) {
+      app.render({ collegeId, picker: true });
+      await nextTick();
+      assert.equal(
+        byClass(app, "college-emblem__image--blend").length,
+        1,
+        collegeId,
+      );
+    }
+    app.render({ collegeId: "agriculture" });
+    await nextTick();
+    assert.equal(picture().props.mode, "aspectFit");
+    app.render({ collegeId: "civil-engineering", picker: true });
+    await nextTick();
+    assert.equal(picture(), undefined);
+    assert.equal(
+      textOf(byClass(app, "resource-image__fallback--initial")[0]),
+      "土",
+    );
+    app.unmount();
+  }
 });
 
 for (const platform of ["H5", "APP-PLUS"]) {
@@ -270,6 +346,8 @@ for (const platform of ["H5", "APP-PLUS"]) {
     const cells = () =>
       nodes(app.container, (node) => Boolean(node.props["data-college-id"]));
     assert.equal(cells().length, 27);
+    assert.equal(byClass(app, "college-emblem--picker").length, 27);
+    assert.equal(byClass(app, "college-emblem--compact").length, 0);
     assert.equal(pressed(app), 1);
     assert.equal(dialogStack.has(), true);
     // 草稿多选不立即生效。

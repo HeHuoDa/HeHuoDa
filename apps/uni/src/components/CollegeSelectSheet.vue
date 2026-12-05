@@ -228,12 +228,7 @@ onBeforeUnmount(stop);
             @keydown="keydown($event, () => toggle(college.id))"
           >
             <view class="sheet__emblem" aria-hidden="true">
-              <CollegeEmblem
-                :college-id="college.id"
-                decorative
-                picker
-                compact
-              />
+              <CollegeEmblem :college-id="college.id" decorative picker />
               <text
                 v-if="selectedDraftIds.includes(college.id)"
                 class="sheet__check"

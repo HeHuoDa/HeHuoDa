@@ -11,6 +11,7 @@ const props = withDefaults(
     size?: number;
     initial?: boolean;
     smallSize?: number;
+    mode?: "aspectFit" | "aspectFill" | "scaleToFill";
   }>(),
   {
     src: null,
@@ -19,6 +20,7 @@ const props = withDefaults(
     whiteArtwork: false,
     size: 40,
     smallSize: undefined,
+    mode: "aspectFit",
   },
 );
 const failed = ref(false);
@@ -52,7 +54,7 @@ watch(
       class="resource-image__picture"
       :src="src"
       :alt="decorative ? '' : label"
-      mode="aspectFit"
+      :mode="mode"
       :draggable="false"
       @error="fail"
     />
