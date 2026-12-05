@@ -86,6 +86,48 @@ test("内置 web-view 只由公开 https 地址开启：http 降级与危险 Sch
   }
 });
 
+test("Android 官方原文只还原一次路由编码，仍复核公开 HTTPS", async () => {
+  platform();
+  const app = await mount("../src/pages/source/index.vue", {}, "APP-PLUS");
+  try {
+    const load = globalThis.__pageLoadHooks[0];
+    const url = "https://news.example.edu.cn/a%2Fb?ref=a%26b#item%20one";
+    const title = "通知 100%：保留 %E5";
+    for (const [routeUrl, routeTitle] of [
+      [encodeURIComponent(url), encodeURIComponent(title)],
+      [url, title],
+    ]) {
+      load({ url: routeUrl, title: routeTitle });
+      await nextTick();
+      assert.equal(
+        app.find((node) => node.type === "web-view")?.props.src,
+        url,
+      );
+      app.find((node) => node.type === "web-view").props.onError();
+      await nextTick();
+      assert.ok(textOf(app.container).includes(title));
+    }
+    for (const invalid of [
+      "https%3A%2F%2Fnews.example.edu.cn%2F%ZZ",
+      encodeURIComponent("https://127.0.0.1/private"),
+      encodeURIComponent("https://user:pass@news.example.edu.cn/a"),
+      encodeURIComponent("https://news.example.edu.cn/a").replaceAll(
+        "%",
+        "%25",
+      ),
+    ]) {
+      load({ url: invalid });
+      await nextTick();
+      assert.equal(
+        app.find((node) => node.type === "web-view"),
+        undefined,
+      );
+    }
+  } finally {
+    app.unmount();
+  }
+});
+
 test("H5 端保持真实外链，不挂载 web-view", async () => {
   platform();
   const app = await mount("../src/pages/source/index.vue", {}, "H5");
