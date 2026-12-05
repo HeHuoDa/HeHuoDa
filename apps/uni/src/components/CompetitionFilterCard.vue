@@ -3,7 +3,14 @@
  * 首页统一筛选大卡（#254）：顶栏入口 + 横滑院徽轨 + 柔化内联搜索 + 状态胶囊。
  * 学院目录来自本地静态资源，远端目录核验与请求由消费页的控制器负责。
  */
-import { computed, onBeforeUnmount, reactive, watch } from "vue";
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  watch,
+} from "vue";
 import type { CollegeSelection } from "@hehuoda/client-domain/college-selection";
 import { toggleCollegeSelection } from "@hehuoda/client-domain/college-selection";
 import {
@@ -96,6 +103,27 @@ function submitSearch() {
   typed = props.search;
   scheduler.submit(props.search);
 }
+const searchInput = ref<{ $el?: globalThis.HTMLElement }>();
+// H5 的 uni 事件包装会丢掉 isComposing 和 keyCode，直接读取原生事件。
+// confirmHold 避免 uni 的 keyup 确认事件在候选词提交时让输入框失焦。
+const searchPlatformBindings = {
+  // #ifdef H5
+  confirmHold: true,
+  // #endif
+  // #ifdef APP-PLUS
+  onConfirm: submitSearch,
+  // #endif
+};
+// #ifdef H5
+let searchElement: globalThis.HTMLElement | undefined;
+onMounted(() => {
+  searchElement = searchInput.value?.$el;
+  searchElement?.addEventListener("keydown", scheduler.keydown);
+});
+onBeforeUnmount(() => {
+  searchElement?.removeEventListener("keydown", scheduler.keydown);
+});
+// #endif
 // 只有外部改输入框（页面重置、地址回填、返回恢复）才丢弃待执行的防抖，
 // 否则旧计时器会在重置之后又把旧关键词写回地址与结果。
 watch(
@@ -104,6 +132,7 @@ watch(
     if (value === typed) return;
     scheduler.sync(value);
   },
+  { immediate: true },
 );
 onBeforeUnmount(scheduler.dispose);
 </script>
@@ -213,6 +242,7 @@ onBeforeUnmount(scheduler.dispose);
       <view class="filter-card__search-box">
         <view class="search-box__icon" aria-hidden="true" />
         <input
+          ref="searchInput"
           :value="search"
           class="search-box__input"
           type="text"
@@ -220,11 +250,10 @@ onBeforeUnmount(scheduler.dispose);
           placeholder="搜索比赛名称、届次"
           aria-label="搜索比赛名称、届次"
           confirm-type="search"
+          v-bind="searchPlatformBindings"
           @compositionstart="scheduler.compositionStart"
           @compositionend="scheduler.compositionEnd"
           @input="onSearchInput"
-          @keydown="scheduler.keydown"
-          @confirm="submitSearch"
         />
         <view
           v-if="search"

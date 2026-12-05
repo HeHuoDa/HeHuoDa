@@ -25,7 +25,6 @@ const failed = ref(false);
 const stretchToFill = new Set([
   "economics",
   "information-engineering",
-  "arts-media",
   "life-science",
 ]);
 /** 画布带不透明白底的素材：白底用 multiply 融进圆框底色，避免露出白色空白。 */
@@ -40,6 +39,8 @@ const lightArtwork = new Set(["resources", "science"]);
 const hasEmblem = computed(
   () => Boolean(college.value?.emblem) && !failed.value,
 );
+// 艺传院徽的尖角贴着透明画布边缘，等比内缩后才能在圆框中保留完整轮廓。
+const insetArtwork = computed(() => props.collegeId === "arts-media");
 /** 深色圆底：白色透明院徽与浅色图案都靠它拉开对比。 */
 const darkBackdrop = computed(
   () =>
@@ -47,7 +48,7 @@ const darkBackdrop = computed(
 );
 const mode = computed<"aspectFit" | "aspectFill" | "scaleToFill">(() => {
   // 白色透明院徽裁切会切掉图案，深色圆底已足够，保留完整缩放。
-  if (college.value?.whiteArtwork) return "aspectFit";
+  if (college.value?.whiteArtwork || insetArtwork.value) return "aspectFit";
   return stretchToFill.has(props.collegeId) ? "scaleToFill" : "aspectFill";
 });
 watch(
@@ -71,6 +72,7 @@ watch(
     <ResourceImage
       :class="{
         'college-emblem__image--fill': picker && hasEmblem,
+        'college-emblem__image--inset': picker && hasEmblem && insetArtwork,
         'college-emblem__image--blend':
           picker && opaqueWhiteCanvas.has(collegeId),
       }"
@@ -125,6 +127,9 @@ watch(
   inset: 0;
   width: auto;
   height: auto;
+}
+.college-emblem--picker .college-emblem__image--inset {
+  inset: 10%;
 }
 /* 不透明白底融入圆框底色，只保留图案本身的颜色。 */
 .college-emblem__image--blend {

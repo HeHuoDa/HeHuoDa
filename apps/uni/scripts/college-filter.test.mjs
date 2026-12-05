@@ -65,12 +65,7 @@ test("学院选择圆框裁切铺满型院徽，保留易裁损图案与首字�
   assert.doesNotMatch(pickerRule, /background:\s*var\(--hhr-color-surface\)/);
 
   // 图案贴到画布边缘的素材只能非等比铺满，否则 aspectFill 会裁掉图案本身。
-  const stretch = [
-    "economics",
-    "information-engineering",
-    "life-science",
-    "arts-media",
-  ];
+  const stretch = ["economics", "information-engineering", "life-science"];
 
   for (const platform of ["H5", "APP-PLUS"]) {
     const app = await mount(
@@ -85,13 +80,18 @@ test("学院选择圆框裁切铺满型院徽，保留易裁损图案与首字�
       app.render({ collegeId: college.id, picker: true });
       await nextTick();
       // 白色透明院徽裁切会切掉图案，深色圆底已足够，保留完整缩放。
-      const expected = college.whiteArtwork
-        ? "aspectFit"
-        : stretch.includes(college.id)
-          ? "scaleToFill"
-          : "aspectFill";
+      const expected =
+        college.whiteArtwork || college.id === "arts-media"
+          ? "aspectFit"
+          : stretch.includes(college.id)
+            ? "scaleToFill"
+            : "aspectFill";
       assert.equal(picture().props.mode, expected, college.id);
       assert.equal(byClass(app, "college-emblem__image--fill").length, 1);
+      assert.equal(
+        byClass(app, "college-emblem__image--inset").length,
+        Number(college.id === "arts-media"),
+      );
     }
     // 浅色图案靠深色圆底拉开对比，白色院徽本身就是深底。
     for (const collegeId of [
@@ -262,7 +262,7 @@ for (const platform of ["H5", "APP-PLUS"]) {
     app.unmount();
   });
 
-  test(`${platform}：搜索输入防抖提交，选词期回车不提交，清空与搜索按钮立即提交`, async (t) => {
+  test(`${platform}：搜索输入防抖提交，选词期间不提交，清空与搜索按钮立即提交`, async (t) => {
     t.mock.timers.enable();
     const searches = [];
     const updates = [];
@@ -285,7 +285,14 @@ for (const platform of ["H5", "APP-PLUS"]) {
     const app = await mount(card, props(), platform);
     const input = () => byClass(app, "search-box__input")[0];
     const box = () => byClass(app, "filter-card__search-box")[0];
+    const submitButton = () => byClass(app, "search-box__submit")[0];
     assert.equal(input().type, "input");
+    assert.equal(
+      input().props.confirmHold,
+      platform === "H5" ? true : undefined,
+    );
+    assert.equal(input().props.onConfirm === undefined, platform === "H5");
+    assert.equal(input().props.onKeydown, undefined);
     input().props.onInput({ detail: { value: "春" } });
     app.render(props());
     await nextTick();
@@ -296,15 +303,15 @@ for (const platform of ["H5", "APP-PLUS"]) {
     assert.ok(box(), "搜索框存在");
     input().props.onCompositionstart();
     input().props.onInput({ detail: { value: "春中文" } });
-    const composing = { key: "Enter", isComposing: true, preventDefault() {} };
-    input().props.onKeydown(composing);
     t.mock.timers.tick(280);
     assert.deepEqual(searches, ["春"], "选词期间不提交");
-    assert.equal(composing.prevented, undefined);
     input().props.onCompositionend();
     t.mock.timers.tick(280);
     assert.deepEqual(searches, ["春", "春中文"]);
-    input().props.onKeydown({ key: "Enter", preventDefault() {} });
+    app.render(props());
+    await nextTick();
+    if (platform === "APP-PLUS") input().props.onConfirm();
+    else submitButton().props.onClick();
     assert.deepEqual(searches, ["春", "春中文", "春中文"]);
     app.render(props());
     await nextTick();
@@ -322,12 +329,29 @@ for (const platform of ["H5", "APP-PLUS"]) {
     input().props.onInput({ detail: { value: "夏" } });
     app.render(props());
     await nextTick();
-    nodes(
-      app.container,
-      (node) => node.props["aria-label"] === "搜索比赛",
-    )[0].props.onClick();
+    submitButton().props.onClick();
     assert.equal(searches.at(-1), "夏");
     assert.deepEqual(updates, ["春", "春中文", "", "夏"]);
+    app.unmount();
+  });
+
+  test(`${platform}：首次从地址回填的关键词可立即提交`, async () => {
+    const searches = [];
+    const app = await mount(
+      card,
+      {
+        hosts: "all",
+        status: "",
+        search: "生命",
+        committed: "生命",
+        onSearch: (value) => searches.push(value),
+      },
+      platform,
+    );
+    const input = byClass(app, "search-box__input")[0];
+    if (platform === "APP-PLUS") input.props.onConfirm();
+    else byClass(app, "search-box__submit")[0].props.onClick();
+    assert.deepEqual(searches, ["生命"]);
     app.unmount();
   });
 

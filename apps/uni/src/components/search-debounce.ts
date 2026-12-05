@@ -34,8 +34,7 @@ export function createSearchScheduler(
   }
   return {
     /**
-     * 搜索输入。外部重置输入框（例如页面级重置）直接改绑定的 `search` 时不经过这里，
-     * 因此每次输入同步记录最新输入值，外部重置后旧计时器提交的是被覆盖后的空值或新值。
+     * 搜索输入。外部重置输入框（页面级重置、地址回填）走 `sync()`，不经过这里。
      */
     input(next: string, committed: string) {
       value = next;

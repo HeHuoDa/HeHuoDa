@@ -15,7 +15,12 @@
 
 横滑轨使用 `<scroll-view scroll-x>` 并声明 `touch-action: pan-y`，只接管横向手势。轨道依次为「全部」、27 个学院与「更多」；学院项显示 3～4 字简称（`data/colleges.ts` 的 `collegeShortNames`），完整名称放在 `aria-label`，简称强制单行。选中态在院徽区加品牌绿描边与角标 `✓`。右缘 24px 透明至 `--hhr-color-surface` 的渐隐遮罩在 `scrolltolower` 时淡出，回滚后恢复。无 PNG 的 `agricultural-engineering` 与 `civil-engineering` 由 `CollegeEmblem` 的首字圆章兜底。
 
-横滑轨院徽圆框为 32px，保留 26px 内容盒；完整面板圆框为 48px，在不超过 767px 的视口缩为 36px。圆框用 `overflow: hidden` 做圆形裁切，底色用 `--hhr-color-brand-soft` 而不是 surface，图片绘制到 1px 边框内侧，避免未铺满时露出白色月牙。按素材特征分三类处理：`economics`、`information-engineering`、`life-science`、`arts-media` 的图案贴到画布边缘，`aspectFill` 会裁掉图案本身，用 `scaleToFill` 非等比铺满；其中前三张带不透明白底，用 `mix-blend-mode: multiply` 融进圆框底色；四张白色透明院徽（园艺、食品、机电、建城）裁切会损失图案，保留 `aspectFit` 与深品牌底；资源学院与理学院图案偏浅，也用深品牌底提高对比。两个无素材学院由首字圆章兜底。
+横滑轨院徽圆框为 32px，保留 26px 内容盒。完整面板圆框为 48px，在不超过 767px 的视口缩为 36px。圆框用 `overflow: hidden` 做圆形裁切，以 `--hhr-color-brand-soft` 填充图片没有覆盖的区域，避免白色月牙。
+
+- 一般素材用 `aspectFill` 绘制到 1px 边框内侧。`economics`、`information-engineering`、`life-science` 用 `scaleToFill` 铺满，白色画布通过 `mix-blend-mode: multiply` 融入浅绿底。
+- 艺传学院的透明素材用 `aspectFit` 并向内留出 10% 的空间，保留贴画布边缘的尖角。
+- 园艺、食品、机电、建城的白色透明院徽用 `aspectFit` 配合深品牌底保留完整图案。资源学院与理学院也用深品牌底提高浅色图案的对比度。
+- 两个无素材学院由首字圆章兜底。
 
 搜索防抖与输入法协调抽为 `components/search-debounce.ts` 的 `createSearchScheduler`：选词期间（`compositionstart` 到 `compositionend`）不提交，忽略 `isComposing` 或 `keyCode === 229` 的回车，普通回车与「搜索」按钮立即提交。外部改动输入框（页面重置、地址回填、返回恢复）通过 `sync(value)` 只记录新值并丢弃待执行的防抖，避免旧计时器在重置之后又把旧关键词写回地址与结果；组件自身输入的回写不触发该路径。H5 与 App-Plus 均用可聚焦 `view` 承担按钮角色，并补 Enter / Space。
 
