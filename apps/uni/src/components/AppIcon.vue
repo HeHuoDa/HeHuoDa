@@ -12,10 +12,30 @@ const props = withDefaults(
   { size: 24, color: undefined, label: "" },
 );
 const glyph = computed(() => resolveIcon(props.name));
+const nativeIcon = computed(() => {
+  // #ifdef APP-PLUS
+  // Android 有签名包未能显示内嵌字体字形；个人入口用随包 PNG。
+  if (["star", "bell", "leaf"].includes(props.name))
+    return `/static/icons/${props.name}-brand.png`;
+  // #endif
+  return undefined;
+});
 </script>
 
 <template>
+  <image
+    v-if="nativeIcon"
+    class="app-icon-image"
+    :src="nativeIcon"
+    :style="{ width: `${size}px`, height: `${size}px` }"
+    mode="aspectFit"
+    :alt="label"
+    :aria-hidden="!label"
+    :aria-label="label || undefined"
+    :role="label ? 'img' : undefined"
+  />
   <text
+    v-else
     class="app-icon"
     :style="{ fontSize: `${size}px`, color }"
     :aria-hidden="!label"
@@ -26,6 +46,11 @@ const glyph = computed(() => resolveIcon(props.name));
 </template>
 
 <style scoped>
+.app-icon-image {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
 .app-icon {
   display: inline-block;
   flex-shrink: 0;

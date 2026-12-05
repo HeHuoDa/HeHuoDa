@@ -8,6 +8,7 @@ import { compileScript, parse } from "vue/compiler-sfc";
 import ts from "typescript";
 import { appIcons, resolveIcon } from "../src/components/app-icons.ts";
 import { colleges } from "../src/data/colleges.ts";
+import { mount, textOf } from "./component-host.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path) => readFileSync(resolve(root, path), "utf8");
@@ -36,6 +37,35 @@ test("业务名称覆盖固定来源，未知/原型名称提供可见回退", (
   const font = css.match(/data:font\/ttf;base64,([\w+/=]+)/)?.[1];
   assert.ok(font, "字体必须内嵌以免依赖网络字体服务");
   assert.equal(Buffer.from(font, "base64").readUInt32BE(0), 0x00010000);
+});
+
+test("个人入口图标在 Android 使用本地 PNG，H5 保留图标字体", async () => {
+  for (const name of ["star", "bell", "leaf"]) {
+    const props = { name, size: 20 };
+    const android = await mount(
+      "../src/components/AppIcon.vue",
+      props,
+      "APP-PLUS",
+    );
+    const web = await mount("../src/components/AppIcon.vue", props, "H5");
+    try {
+      const image = android.find((node) => node.type === "image");
+      const src = `/static/icons/${name}-brand.png`;
+      assert.equal(image?.props.src, src);
+      assert.equal(image.props["aria-hidden"], true);
+      const png = readFileSync(resolve(root, "src", src.slice(1)));
+      assert.equal(png.subarray(1, 4).toString(), "PNG");
+      assert.ok(png.length < 4096);
+      assert.equal(
+        web.find((node) => node.type === "image"),
+        undefined,
+      );
+      assert.equal(textOf(web.container), appIcons[name]);
+    } finally {
+      android.unmount();
+      web.unmount();
+    }
+  }
 });
 
 test("底栏的普通/选中图标离线可用，PNG 尺寸与静态预算受控", () => {

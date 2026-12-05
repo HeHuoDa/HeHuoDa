@@ -48,6 +48,7 @@ export async function component(file, platform = "H5") {
       "switch",
       "scroll-view",
       "web-view",
+      "image",
     ].includes(tag);
   const { descriptor } = parse(source, {
     filename: url.pathname,
@@ -71,6 +72,7 @@ export async function component(file, platform = "H5") {
             "switch",
             "scroll-view",
             "web-view",
+            "image",
           ].includes(tag),
       },
     },
