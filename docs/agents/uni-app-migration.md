@@ -506,6 +506,7 @@ H5 迁移后需回归模态隔离、遮罩不关闭、Escape 丢弃草稿、焦�
 - H5 浏览器实测（本地真实后端，320×568 / 375×667 / 390×844 / 430×932）：四档 `scrollWidth === innerWidth` 且无可见元素越界；375×667 首张卡片底边 607px 位于 tabBar（617px）之上；「全部」与学院项等高同基线（64px），简称无折行；学院单选 / 多选 / 取消与「全部」正确同步地址栏（含 `%2C`）并刷新列表；面板草稿独立、全选 / 重置 / 确定、本地搜索与无匹配提示正确；防抖、IME 选词期不提交、回车立即提交、状态胶囊、翻页与筛选回第 1 页、空态（未选学院 / 无匹配）、请求失败与重试、卡片主体与赛段胶囊跳转、返回与刷新恢复均通过。截图与测量结果保留在本地 `apps/uni/dist/verify/issue254`，不提交。
 - 触控区实测（H5，375×667，`elementFromPoint` 逐行扫描）：分页、重试与面板内按钮 44px；筛选卡入口与搜索按钮经 `::after` 扩展后 42 / 45px；状态胶囊与赛段胶囊 35–38px（受横滑 `scroll-view` 与卡片 `overflow: hidden` 裁切，取舍见[样式例外](../student-ui-style.md)）。输入框字号 16px 避免 iOS 聚焦放大，焦点轮廓统一 3px `--hhr-color-focus`。
 - `CollegeSelectSheet` 沿用 `FormDialog` 的弹层约定并补齐 App-Plus 分支：`uni.getWindowInfo()` 取 `windowHeight` 作为可视高度、`uni.onWindowResize` 重算（软键盘弹出时保持操作区可见），关闭或卸载时 `uni.offWindowResize` 释放；不再单独抬高层级，沿用基类 `z-index: 999`，H5 实测仍绘制在 tabBar 之上且可命中。
+- 弹层滚动区踩到 uni H5 `scroll-view` 的实现细节：内层 `.uni-scroll-view` 的高度跟随内容并继承外层 `max-height`，只用 `max-height: 52vh` 会让学院网格溢出到「重置 / 确定」之下（320×568 实测 `elementFromPoint` 在操作条位置命中 `sheet__grid`）。现改为外层固定可视高度（`52vh`，且不超过 `calc(82vh - 206px)`）、`overflow: hidden`，内层绝对定位贴满并自行滚动；四档宽度实测网格未越界且最后一行可滚到可见。
 - `pnpm --filter @hehuoda/uni build:app`（`VITE_API_BASE_URL` 显式为完整 HTTPS）资源编译通过；未生成签名 APK。
 - [ ] Android 真机核对横滑轨与页面纵向滚动不冲突、右缘渐隐在 `scrolltolower` 的显隐时机，以及软键盘顶起时底部面板的操作区可见。
 - [ ] Android 真机核对硬件返回键优先关闭学院面板（`dialogStack`），且不提交未确认草稿。

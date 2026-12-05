@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { nextTick } from "vue";
 import { colleges as domainColleges } from "@hehuoda/client-domain/colleges";
@@ -343,6 +344,28 @@ for (const platform of ["H5", "APP-PLUS"]) {
     byClass(app, "sheet__confirm")[0].props.onClick();
     assert.deepEqual(confirms, [[]]);
     app.unmount();
+  });
+
+  test(`${platform}：滚动区不遮住底部操作条，内层滚动交给 uni-scroll-view`, () => {
+    // uni H5 的 scroll-view 把内层高度按内容计算并继承外层 max-height，
+    // 只用 max-height 时网格会盖住「重置 / 确定」；这里锁定外层固定高度、内层绝对定位。
+    const source = readFileSync(
+      new URL("../src/components/CollegeSelectSheet.vue", import.meta.url),
+      "utf8",
+    );
+    const style = source.slice(source.indexOf("<style"));
+    const rule = (selector) => {
+      const match = style.match(new RegExp(`\\${selector}\\s*\\{([^}]*)\\}`));
+      return match ? match[1] : "";
+    };
+    const scroll = rule(".sheet__scroll");
+    assert.match(scroll, /height: 52vh/);
+    assert.match(scroll, /overflow: hidden/);
+    assert.doesNotMatch(scroll, /flex: 1 1 0/);
+    const inner = style.slice(style.indexOf(".sheet__scroll .uni-scroll-view"));
+    assert.match(inner, /position: absolute/);
+    assert.match(inner, /inset: 0/);
+    assert.match(inner, /max-height: none/);
   });
 
   test(`${platform}：白色院徽失败后恢复浅底和首字，普通展示仍保留指定尺寸`, async () => {

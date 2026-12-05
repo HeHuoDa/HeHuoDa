@@ -395,9 +395,25 @@ onBeforeUnmount(stop);
   background: var(--hhr-color-brand-soft);
   color: var(--hhr-color-brand);
 }
+/*
+ * 滚动区需要确定高度：`scroll-view` 的 H5 实现把内层高度按内容计算并继承外层 max-height，
+ * 仅用 flex 或 max-height 会让内层超出面板、盖住底部操作条。这里直接给固定可视高度
+ * （52vh，且不超过面板 82vh 减头部与操作条后的剩余空间），内层绝对定位贴满并自行滚动。
+ */
 .sheet__scroll {
+  --sheet-chrome: 206px;
+
+  position: relative;
+  height: 52vh;
   min-height: 200px;
-  max-height: 52vh;
+  max-height: calc(82vh - var(--sheet-chrome));
+  overflow: hidden;
+}
+.sheet__scroll .uni-scroll-view {
+  position: absolute;
+  inset: 0;
+  height: auto;
+  max-height: none;
 }
 .sheet__empty {
   padding: 40px 16px;
