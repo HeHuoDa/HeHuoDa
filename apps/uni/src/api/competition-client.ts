@@ -1,12 +1,11 @@
 import type {
   College,
-  CompetitionList,
-  CompetitionEntry,
   CompetitionDetail,
+  GroupedCompetitionList,
 } from "@hehuoda/api-types";
 import {
   parseFilters,
-  PAGE_SIZE,
+  GROUPED_PAGE_SIZE,
   statuses,
   type Filters,
 } from "@hehuoda/client-domain/competition-discovery";
@@ -21,6 +20,8 @@ const integer = (v: unknown, min = 0): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v >= min;
 const date = (v: unknown): v is string =>
   typeof v === "string" && Number.isFinite(Date.parse(v));
+const text = (v: unknown): v is string =>
+  typeof v === "string" && v.trim().length > 0;
 function time(v: unknown): boolean {
   if (!object(v)) return false;
   return v.precision === "unknown"
@@ -31,16 +32,20 @@ function time(v: unknown): boolean {
         date(v.value)
       : v.precision === "instant" && date(v.value);
 }
-function entry(v: unknown): v is CompetitionEntry {
-  if (!object(v) || !object(v.competition) || !object(v.stage)) return false;
-  const c = v.competition,
-    s = v.stage;
+function competition(c: unknown): boolean {
   return (
-    [c.id, c.name, s.id, s.name].every(
-      (x) => typeof x === "string" && x.trim().length > 0,
-    ) &&
+    object(c) &&
+    text(c.id) &&
+    text(c.name) &&
     [c.edition, c.category, c.organizer].every((x) => typeof x === "string") &&
-    ["official", "historical", "demo"].includes(String(c.origin)) &&
+    ["official", "historical", "demo"].includes(String(c.origin))
+  );
+}
+function stage(s: unknown): boolean {
+  return (
+    object(s) &&
+    text(s.id) &&
+    text(s.name) &&
     strings(s.hosts) &&
     object(s.scope) &&
     ["all", "colleges", "complex", "unknown"].includes(String(s.scope.kind)) &&
@@ -65,25 +70,53 @@ export function isCollegeDirectory(v: unknown): v is College[] {
     )
   );
 }
-export function isCompetitionList(v: unknown): v is CompetitionList {
-  if (!object(v) || !Array.isArray(v.items) || !v.items.every(entry))
+/** #251 聚合接口：每页按比赛届次计数，每组携带全部命中赛段与代表状态。 */
+export function isGroupedCompetitionList(
+  v: unknown,
+): v is GroupedCompetitionList {
+  if (
+    !object(v) ||
+    !Array.isArray(v.items) ||
+    !integer(v.page, 1) ||
+    v.pageSize !== GROUPED_PAGE_SIZE ||
+    !integer(v.totalStages) ||
+    !integer(v.totalCompetitions) ||
+    !integer(v.totalPages, 1) ||
+    !date(v.evaluatedAt)
+  )
     return false;
+  const pageSize: number = v.pageSize;
+  const groups = v.items.filter(
+    (g): g is Record<string, unknown> =>
+      object(g) &&
+      competition(g.competition) &&
+      Array.isArray(g.stages) &&
+      g.stages.length > 0 &&
+      g.stages.every(stage) &&
+      typeof g.primaryStatus === "string" &&
+      Object.prototype.hasOwnProperty.call(statuses, g.primaryStatus) &&
+      // 代表状态由服务端按赛段优先级得出，必须真实存在于该组赛段。
+      g.stages.some((s) => object(s) && s.status === g.primaryStatus) &&
+      g.totalMatchedStages === g.stages.length,
+  );
+  if (groups.length !== v.items.length) return false;
+  const ids = groups.map((g) =>
+    object(g.competition) ? g.competition.id : null,
+  );
+  if (new Set(ids).size !== ids.length) return false;
+  const totalCompetitions: number = v.totalCompetitions;
+  const totalStages: number = v.totalStages;
+  const totalPages: number = v.totalPages;
+  const page: number = v.page;
   return (
-    integer(v.page, 1) &&
-    v.pageSize === PAGE_SIZE &&
-    integer(v.totalStages) &&
-    integer(v.totalCompetitions) &&
-    integer(v.totalPages, 1) &&
-    v.totalCompetitions <= v.totalStages &&
-    v.totalPages === Math.max(1, Math.ceil(v.totalStages / PAGE_SIZE)) &&
-    v.page <= v.totalPages &&
-    v.hasMore === v.page < v.totalPages &&
-    v.items.length ===
-      Math.min(
-        PAGE_SIZE,
-        Math.max(0, v.totalStages - (v.page - 1) * PAGE_SIZE),
-      ) &&
-    date(v.evaluatedAt)
+    totalStages >= totalCompetitions &&
+    groups.reduce((sum, g) => sum + (g.totalMatchedStages as number), 0) <=
+      totalStages &&
+    totalPages === Math.max(1, Math.ceil(totalCompetitions / pageSize)) &&
+    page <= totalPages &&
+    v.hasMore === page < totalPages &&
+    groups.length ===
+      Math.min(pageSize, Math.max(0, totalCompetitions - (page - 1) * pageSize))
   );
 }
 export function isCompetitionDetail(v: unknown): v is CompetitionDetail {
@@ -100,11 +133,7 @@ export function isCompetitionDetail(v: unknown): v is CompetitionDetail {
   const unique = (items: unknown[]) =>
     new Set(items.map((item) => (object(item) ? item.id : null))).size ===
     items.length;
-  if (
-    !textFields(v, ["id", "name", "edition", "category", "organizer"]) ||
-    !["official", "historical", "demo"].includes(String(v.origin))
-  )
-    return false;
+  if (!competition(v)) return false;
   return (
     unique(v.tracks) &&
     unique(v.stages) &&
@@ -118,7 +147,7 @@ export function isCompetitionDetail(v: unknown): v is CompetitionDetail {
     v.stages.every(
       (s) =>
         object(s) &&
-        entry({ competition: v, stage: s }) &&
+        stage(s) &&
         textFields(s, ["organizer", "timeNote", "registration"]) &&
         integer(s.order) &&
         strings(s.sourceIds) &&
@@ -147,7 +176,7 @@ export function createCompetitionApi(http: HttpClient) {
       );
     },
     colleges: () => http.get("/colleges", isCollegeDirectory),
-    list(filters: Filters) {
+    listGrouped(filters: Filters) {
       const f = parseFilters({
         hosts: filters.hosts === "all" ? "all" : filters.hosts.join(","),
         q: filters.q,
@@ -159,11 +188,14 @@ export function createCompetitionApi(http: HttpClient) {
       ];
       if (f.q) pairs.push(["q", f.q]);
       if (f.status) pairs.push(["status", f.status]);
-      pairs.push(["page", String(f.page)], ["pageSize", String(PAGE_SIZE)]);
+      pairs.push(
+        ["page", String(f.page)],
+        ["pageSize", String(GROUPED_PAGE_SIZE)],
+      );
       return http.get(
-        "/competitions?" +
+        "/competitions/grouped?" +
           pairs.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&"),
-        isCompetitionList,
+        isGroupedCompetitionList,
       );
     },
   };

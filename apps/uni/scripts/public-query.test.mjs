@@ -167,10 +167,10 @@ test("跨端列表保留空/全部学院、去重自选优先和 URL 编码，�
     ],
   ];
   for (const [query, suffix] of inputs) {
-    const request = api.list(parseFilters(query));
+    const request = api.listGrouped(parseFilters(query));
     assert.equal(
       calls.at(-1).url,
-      "https://api.example.test/api/v1/competitions?" + suffix,
+      "https://api.example.test/api/v1/competitions/grouped?" + suffix,
     );
     request.cancel();
     await assert.rejects(request.promise, (e) => e.kind === "cancelled");
@@ -196,7 +196,7 @@ test("跨端公开查询取消后迟到成功/失败不改变结果，超时与�
       endpoint === "health"
         ? createHealthApi(http).getHealth()
         : endpoint === "list"
-          ? api.list(parseFilters({}))
+          ? api.listGrouped(parseFilters({}))
           : endpoint === "detail"
             ? api.detail("competition-a")
             : api.colleges();

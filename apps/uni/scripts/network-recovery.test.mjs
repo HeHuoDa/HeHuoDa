@@ -205,7 +205,7 @@ test("首页发现控制器：网络失败标记待恢复，成功与取消都�
     state,
     {
       colleges: () => pending(),
-      list: () => {
+      listGrouped: () => {
         const request = pending();
         requests.push(request);
         return request;
@@ -253,7 +253,7 @@ test("服务错误不标记待恢复，保留手动重试入口", async () => {
     state,
     {
       colleges: () => pending(),
-      list: () => {
+      listGrouped: () => {
         const request = pending();
         requests.push(request);
         return request;

@@ -31,7 +31,7 @@
 - `hhr-eyebrow`：小字号英文引导文字。
 - `hhr-button`：主要按钮；附加 `hhr-button--secondary`、`hhr-button--soft`、`hhr-button--danger` 切换次要、轻量或危险样式。
 - `hhr-badge`：状态标签；附加 `hhr-badge--warning`、`hhr-badge--muted`、`hhr-badge--danger` 表示提醒、弱化或危险状态。
-- `hhr-input`：原生表单控件外观，复用现有 AuthInput 与 CollegePicker。
+- `hhr-input`：原生表单控件外观，复用现有 FormInput 等表单控件。
 
 按实际复用和行为封装组件，不为旧组件机械建立同名替代品。主要操作按钮用原生 button 与 hhr-button；输入行内的密码显隐使用 auth-reveal 与局部样式，保留44px高度、共享主题和焦点，不附加主要操作背景；健康请求 ID 用 dl/dt/dd，长文本可任意换行；加载指示复用 LoadingIndicator。尺寸与布局由 Tailwind 工具类调整，避免页面重复硬编码品牌色。状态同时显示文字；按钮保留键盘焦点提示和禁用反馈，尊重减少动态效果的系统设置。
 
@@ -56,7 +56,7 @@
 
 队伍详情复刻例外（#71；#214 收口后 `pages/teams/detail.vue` 只保留暂缓说明，该例外暂停生效）：`pages/teams/detail.vue` 的容器最大宽度、页面留白、面板间距、按钮留白和弹层尺寸使用旧 Web 对应的固定 px，以消除 H5 根字号缩放造成的视觉偏差。内容容器最大 1020px（旧版 1100px 外框扣除两侧 40px 留白），手机侧边距 20px、面板留白 22px、网格间距 20px、标题 30/36px，字体、颜色和圆角仍取主题。320px 下容器允许收缩以避免旧端最小宽度产生的溢出；原生导航与固定操作区弹层的差异及历史记录见[迁移记录](agents/uni-app-migration.md#issue-71队伍详情与申请邀请交互)。此例外仅限本页，不改变其他布局的默认 rem 策略。
 
-核心比赛发现与详情页（#253）：按 [ADR 0013](adr/0013-competition-detail-typography-and-spacing.md) 使用固定 px 编排页面、卡片与控件间距。详情页全页采用 `--hhr-font-body` 无衬线字体，比赛名称 20px、模块标题 15–17px、正文 13–14px、辅助文字 11–12.5px。手机侧边距 16px，卡片圆角 16px、内距 14–16px、卡片间距 12px，主要操作触控高度至少 44px。状态徽标同时提供文字和主题色，暖琥珀采用 `--hhr-color-status-amber` 搭配 `--hhr-color-accent-soft`。分享、官方原文和返回的跨端边界见[迁移记录](agents/uni-app-migration.md#issue-253比赛详情重构)。
+核心比赛发现与详情页（#253）：按 [ADR 0013](adr/0013-competition-detail-typography-and-spacing.md) 使用固定 px 编排页面、卡片与控件间距。详情页全页采用 `--hhr-font-body` 无衬线字体，比赛名称 20px、模块标题 15–17px、正文 13–14px、辅助文字 11–12.5px。手机侧边距 16px，卡片圆角 16px、内距 14–16px、卡片间距 12px，主要操作触控高度至少 44px。状态徽标同时提供文字和主题色，暖琥珀采用 `--hhr-color-status-amber` 搭配 `--hhr-color-accent-soft`。分享、官方原文和返回的跨端边界见[迁移记录](agents/uni-app-migration.md#issue-253比赛详情重构)。首页按同一间距规则展示统一筛选大卡与届次聚合卡片，跨端待验证项见[迁移记录](agents/uni-app-migration.md#issue-254首页紧凑学院筛选与届次聚合列表)。
 
 官网来源操作复刻例外（#80）：仅 `CompetitionSourceAction` 的原文链接／可选 URL 上下留白 8px、完整链接上间距 8px、复制按钮上间距 4px 及完整复制按钮内边距 10px/18px 保留固定 px，对照原组件和旧 Web 的 `py-2`／`mt-2`／`mt-1` 及按钮，避免 uni H5 根字号缩放或来源动作抽为共用组件后改变既有详情视觉。链接与按钮触控下限均为 44px；新增列表展开区、反馈区和承载页通用间距仍使用 rem。品牌色、12px 链接、13px 复制按钮和 9px 按钮圆角沿原版，平台差异和历史记录见[迁移记录](agents/uni-app-migration.md#issue-80官网原文与复制回退)。本例外不扩大到列表卡片或其他组件。
 
@@ -77,7 +77,7 @@
 
 资源尺寸例外：`AppIcon`、`ProjectLogo`、`CollegeEmblem` 与 `LoadingIndicator` 的 `size` 使用 px，保持图标与文字、40px 品牌 Logo 的比例不随 H5 根字号变化；资源周围的布局间距仍用 rem。调用方可以按页面明确传入尺寸，触控区域继续保证至少 44px。资源显示与生成契约见[统一资源](uni-assets.md)。
 
-学院选择器复刻例外（#66）：`CollegePicker` 的网格间距、面板内边距、学院项及内部滚动高度沿旧 Web 使用固定 px，以满足技术迁移的外观对照要求；面板宽度、3/4 列断点和长名称换行继续响应视口。手机宽度小于 768px 时全部按钮至少 44px，学院项常规/紧凑至少 68px/80px；仅桌面紧凑变体保留旧端 28px 的全部按钮，作为迁移兼容例外，不推广到其他按钮。常规手机面板的视口高度与平台回退、组件接口和维护型 fixture 见[学院多选组件](uni-college-picker.md)。该例外不改变其他布局的默认 rem 策略。
+首页紧凑筛选复刻例外（#254）：`CompetitionFilterCard`、`CollegeSelectSheet`、`CompetitionEditionCard` 与首页容器的内边距、分区间隔、横滑轨项尺寸、胶囊与卡片间距沿原型 A 使用固定 px，满足 320px 无横向溢出且 375×667 首屏在 tabBar 之上完整展示首张比赛卡片；容器宽度、徽标换行与文本换行继续响应视口。颜色只消费 `--hhr-*` 语义变量：`open` 徽标为品牌绿实心，`upcoming` / `unknown` / `conflict` 使用 `--hhr-color-accent-soft` 底与 `--hhr-color-status-amber` 文字，`closed` 使用页面底色与辅助文字色。触控区：分页、重试与面板内「重置 / 确定 / 全选 / 关闭」等主要操作保持 44px 实高；筛选卡入口与搜索按钮外观 28 / 32px，用 `::after` 伪元素把可点击范围扩到 44px 左右（实测 42 / 45px）；状态胶囊外观 32px、伪元素向上扩展后实测 35–38px，因嵌套在横滑 `scroll-view` 内下方无法扩展，且抬高实高会把 375×667 首张卡片推出 tabBar 之外；赛段胶囊外观 32px，伪元素上下各扩 3px（两侧之和恰好填满 6px 行距），实测约 38px，不可再扩大否则相邻行胶囊互相遮挡；输入框字号固定 16px 以避免 iOS 聚焦放大，焦点轮廓统一 3px `--hhr-color-focus`。组件接口、弹窗草稿语义与测试入口见[学院筛选组件](uni-college-picker.md)。#66 的旧 `CollegePicker` 已随本票移除。
 
 健康页复刻例外（#63）：`pages/health/index.vue` 的容器上限、布局留白及控件间距使用与旧 Web 相同的固定 px。旧版在 320 / 375 / 390 / 430px 都保持 20px 水平留白、24px 面板留白和 576px 容器上限；若直接使用 rem，320px 时水平留白会缩到约 17px，430px 时增至约 23px，桌面容器也会放大，与本票「无可感知差异」目标冲突。此例外仅限健康页对照迁移，不改变其他页面的默认单位策略；H5 四档已核查长请求 ID 换行与至少 44px 按钮，Android 真机实际布局与系统字号由 #226 验证。
 
