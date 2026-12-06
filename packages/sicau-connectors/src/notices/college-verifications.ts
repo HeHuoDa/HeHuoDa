@@ -285,13 +285,13 @@ export const collegeVerificationCandidates: readonly CollegeVerificationCandidat
       candidateChannels: [
         {
           channelId: "landscape-architecture-channel-1",
-          channelUrl: "https://fjylxy.sicau.edu.cn/jxyj/xskcjs.htm",
+          channelUrl: "https://fjylxy.sicau.edu.cn/index/tzgg.htm",
           status: "pending_full_validation",
           enabled: false,
         },
       ],
-      sampleNoticeUrls: ["https://fjylxy.sicau.edu.cn/info/1071/8303.htm"],
-      checkedAt: "2026-10-28",
+      sampleNoticeUrls: ["https://fjylxy.sicau.edu.cn/info/1046/55091.htm"],
+      checkedAt: "2026-12-06",
       status: "pending",
       reason:
         "研究记录未完成 DOM 解析、分页完整性、发布日期、附件链接及站点访问安全核验；候选栏目保持关闭，不进入可执行来源或网络白名单。页面返回文本不等于解析契约已验证。",
@@ -304,7 +304,7 @@ export const collegeVerificationCandidates: readonly CollegeVerificationCandidat
         attachmentsAndHosts: "not_verified",
         robotsDnsTls: "not_tested",
       },
-      note: "2026-10-31 核验通知公告：当届职业规划大赛预通知；置顶 2025 年旧条目与当届通知混排，历史页可遍历；已登记来源 landscape-architecture（默认停用）",
+      note: "2026-12-06 核验原 /xwzx1/tzgg.htm 与旧候选 /jxyj/xskcjs.htm 均已 404，网站首页已改版指向 /index/tzgg.htm（列表仅含月/日无年份，正文含完整日期与附件列表）；已更新默认停用来源 landscape-architecture（adapter version 2），正式启用仍须走管理端人工核验",
     },
     {
       collegeId: "resources",
