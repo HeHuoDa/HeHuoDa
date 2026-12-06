@@ -4,6 +4,7 @@ import type {
   H5CredentialResponse,
   ProfileResponse,
   SchoolLoginChallenge,
+  SchoolLoginCredential,
   SchoolLoginH5Credential,
   SchoolLoginSubmit,
   SchoolLoginTransaction,
@@ -98,6 +99,14 @@ export function isSchoolLoginChallenge(v: unknown): v is SchoolLoginChallenge {
   );
 }
 
+export function isSchoolLoginCredential(
+  v: unknown,
+): v is SchoolLoginCredential {
+  if (!isSchoolLoginTransaction(v)) return false;
+  const credential = (v as Record<string, unknown>).credential;
+  return credential === undefined || isCredentialResponse(credential);
+}
+
 export function isSchoolLoginH5Credential(
   v: unknown,
 ): v is SchoolLoginH5Credential {
@@ -136,7 +145,7 @@ const H5_COOKIE_OPTIONS = {
 } as const;
 
 export interface CreateAuthApiOptions {
-  h5?: boolean;
+  h5?: boolean | (() => boolean);
 }
 
 export { isCampusPolicy };
@@ -148,7 +157,8 @@ export function createAuthApi(
   authed: HttpClient,
   options: CreateAuthApiOptions = {},
 ) {
-  const h5 = options.h5 === true;
+  const isH5 = () =>
+    typeof options.h5 === "function" ? options.h5() : options.h5 === true;
   const schoolPath = (id: string) =>
     `/auth/school/challenges/${encodeURIComponent(id)}`;
   return {
@@ -163,6 +173,13 @@ export function createAuthApi(
         `${schoolPath(id)}/captcha`,
         { holderToken },
         isSchoolLoginChallenge,
+      );
+    },
+    schoolSubmit(id: string, body: SchoolLoginSubmit) {
+      return bare.post(
+        `${schoolPath(id)}/submit`,
+        { ...body },
+        isSchoolLoginCredential,
       );
     },
     schoolSubmitH5(id: string, body: SchoolLoginSubmit) {
@@ -188,7 +205,7 @@ export function createAuthApi(
       );
     },
     refresh(refreshToken?: string) {
-      if (h5) {
+      if (isH5()) {
         return bare.post(
           "/auth/refresh",
           {},
@@ -199,7 +216,7 @@ export function createAuthApi(
       return bare.post("/auth/refresh", { refreshToken }, isCredentialResponse);
     },
     logout() {
-      if (h5) {
+      if (isH5()) {
         return bare.post(
           "/auth/logout",
           {},
@@ -213,7 +230,7 @@ export function createAuthApi(
       return authed.get("/auth/me", isProfileResponse);
     },
     updateNickname(nickname: string) {
-      if (h5) {
+      if (isH5()) {
         return authed.patch("/auth/me", { nickname }, isProfileResponse);
       }
       // 非 H5 传输不支持 PATCH；POST /auth/me 是后端为原生端提供的别名。
