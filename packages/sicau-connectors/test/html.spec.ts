@@ -697,11 +697,11 @@ describe("来源适配器的离线页面", () => {
         id: "landscape-architecture",
         list: landscapeList,
         article: landscapeArticle,
-        listDate: "2026-10-21",
-        articleDate: "2026-10-21",
+        listDate: null,
+        articleDate: "2026-11-09",
         attachments: 1,
         items: 2,
-        next: "https://fjylxy.sicau.edu.cn/xwzx1/tzgg/3.htm",
+        next: "https://fjylxy.sicau.edu.cn/index/tzgg/2.htm",
       },
       {
         id: "resources",
@@ -767,6 +767,55 @@ describe("来源适配器的离线页面", () => {
     expect(page.items.map((item) => item.publishedAt)).toEqual([
       "2025-12-29",
       "2026-10-21",
+    ]);
+  });
+  it("风景园林学院改版至 /index/tzgg.htm，列表缺年份留空并拒绝旧入口与越界路径", () => {
+    const source = sources.find(
+      (item) => item.id === "landscape-architecture",
+    )!;
+    expect(source.listUrl).toBe("https://fjylxy.sicau.edu.cn/index/tzgg.htm");
+    const page1 = extractList(landscapeList, source.listUrl, source);
+    expect(page1.items.map((item) => item.publishedAt)).toEqual([null, null]);
+    expect(page1.next).toBe("https://fjylxy.sicau.edu.cn/index/tzgg/2.htm");
+    const page2Html = landscapeList
+      .replaceAll("../info/", "../../info/")
+      .replace('href="tzgg/2.htm">2', 'href="../tzgg.htm">1')
+      .replace('href="tzgg/2.htm">下页', 'href="1.htm">下页');
+    const page2 = extractList(
+      page2Html,
+      "https://fjylxy.sicau.edu.cn/index/tzgg/2.htm",
+      source,
+    );
+    expect(page2.next).toBe("https://fjylxy.sicau.edu.cn/index/tzgg/1.htm");
+    const page3 = extractList(
+      page2Html.replace('<a href="1.htm">下页</a>', "<span>下页</span>"),
+      "https://fjylxy.sicau.edu.cn/index/tzgg/1.htm",
+      source,
+    );
+    expect(page3.next).toBeNull();
+    const article = extractArticle(
+      landscapeArticle,
+      page1.items[1].url,
+      source,
+    );
+    expect(article.publishedAt).toBe("2026-11-09");
+    expect(article.attachments).toHaveLength(1);
+    for (const badNext of ["/xwzx1/tzgg.htm", "/admin/login", source.listUrl])
+      expect(() =>
+        extractList(
+          landscapeList.replaceAll("tzgg/2.htm", badNext),
+          source.listUrl,
+          source,
+        ),
+      ).toThrow(/分页|路径/);
+    const offPath = extractList(
+      landscapeList.replace("../info/1046/100.htm", "../xwzx1/100.htm"),
+      source.listUrl,
+      source,
+    );
+    expect(offPath.items).toHaveLength(1);
+    expect(offPath.skipped).toEqual([
+      expect.objectContaining({ reason: expect.stringContaining("白名单") }),
     ]);
   });
   it("管理学院列表只有月日没有年份，列表日期留空交由正文判定", () => {
