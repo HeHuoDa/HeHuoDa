@@ -1,15 +1,41 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  watch,
+} from "vue";
 import { authApi } from "../api/auth";
 import {
   createSchoolLoginController,
   initialSchoolLoginState,
+  type SchoolLoginField,
 } from "../auth/school-login";
 import { backOrHome, openTab, replacePage } from "../navigation/navigate";
 import { resolveReturnTarget } from "../navigation/return-target";
 import { useAuthStore } from "../stores/auth";
 import FormButton from "./FormButton.vue";
 import FormInput from "./FormInput.vue";
+
+const platformFlags = { h5: false };
+// #ifdef H5
+platformFlags.h5 = true;
+// #endif
+
+function isH5Runtime(): boolean {
+  try {
+    const name = (
+      uni.getSystemInfoSync() as { uniPlatform?: unknown } | undefined
+    )?.uniPlatform;
+    if (typeof name === "string" && name && name !== "web") return false;
+  } catch {
+    /* 忽略未注入 uni 的测试环境 */
+  }
+  return platformFlags.h5;
+}
 
 const props = withDefaults(
   defineProps<{
@@ -24,7 +50,9 @@ const props = withDefaults(
 
 const auth = useAuthStore();
 const state = reactive(initialSchoolLoginState());
+const focusField = ref<SchoolLoginField | "">("");
 const controller = createSchoolLoginController(state, authApi, {
+  h5: isH5Runtime,
   generation: () => auth.generation,
   onAuthenticated: async (credential) => {
     await auth.applySchoolLogin(credential);
@@ -75,9 +103,12 @@ const ended = computed(() =>
 );
 const needRestart = computed(
   () =>
-    state.transaction?.status === "waiting" &&
-    !state.transaction.challenge &&
-    !state.uncertain,
+    !state.policyFailed &&
+    !busy.value &&
+    (!state.transaction ||
+      (state.transaction.status === "waiting" &&
+        !state.transaction.challenge &&
+        !state.uncertain)),
 );
 const canSubmit = computed(
   () =>
@@ -133,12 +164,36 @@ function refreshCaptcha() {
   void controller.refresh();
 }
 
+async function moveFocus(field: SchoolLoginField) {
+  focusField.value = "";
+  await nextTick();
+  focusField.value = field;
+}
+
+const FIELD_ORDER: readonly SchoolLoginField[] = [
+  "name",
+  "account",
+  "password",
+  "captcha",
+];
+
 async function submit() {
   if (!canSubmit.value) return;
+  focusField.value = "";
   const ok = await controller.submit();
   if (ok && auth.authenticated) {
     goBack();
   }
+}
+
+async function submitOnEnter() {
+  if (canSubmit.value) {
+    await submit();
+    return;
+  }
+  await controller.submit();
+  const invalid = FIELD_ORDER.find((field) => !!state.fieldErrors[field]);
+  if (invalid) await moveFocus(invalid);
 }
 
 watch(
@@ -204,6 +259,13 @@ defineExpose({
       <text v-if="auth.logoutNotice" role="status" class="school-feedback">{{
         auth.logoutNotice
       }}</text>
+      <text
+        v-if="auth.storageDegraded"
+        role="status"
+        class="school-feedback"
+        aria-live="polite"
+        >当前设备安全存储不可用，本次登录仅在内存保留；重启应用后需要重新登录。</text
+      >
       <text v-if="auth.errorMessage" role="alert" class="school-feedback">{{
         auth.errorMessage
       }}</text>
@@ -241,10 +303,13 @@ defineExpose({
             placeholder="请输入真实姓名"
             :model-value="state.name"
             :error="state.fieldErrors.name"
+            :focus="focusField === 'name'"
             :disabled="identityDisabled"
             :maxlength="128"
             autocomplete="off"
+            confirm-type="next"
             @update:model-value="controller.edit('name', $event)"
+            @confirm="moveFocus('account')"
           />
           <FormInput
             id="school-account"
@@ -252,10 +317,13 @@ defineExpose({
             placeholder="请输入学号"
             :model-value="state.account"
             :error="state.fieldErrors.account"
+            :focus="focusField === 'account'"
             :disabled="identityDisabled"
             :maxlength="128"
             autocomplete="off"
+            confirm-type="next"
             @update:model-value="controller.edit('account', $event)"
+            @confirm="moveFocus('password')"
           />
           <FormInput
             id="school-password"
@@ -263,12 +331,15 @@ defineExpose({
             placeholder="请输入校园密码"
             :model-value="state.password"
             :error="state.fieldErrors.password"
+            :focus="focusField === 'password'"
             secret
             reveal-icon
             :disabled="identityDisabled"
             :maxlength="512"
             autocomplete="off"
+            confirm-type="next"
             @update:model-value="controller.edit('password', $event)"
+            @confirm="moveFocus('captcha')"
           />
 
           <view class="school-captcha-group">
@@ -279,11 +350,13 @@ defineExpose({
                 placeholder="请输入右侧字符"
                 :model-value="state.captcha"
                 :error="state.fieldErrors.captcha"
+                :focus="focusField === 'captcha'"
                 :disabled="busy"
                 :maxlength="32"
                 autocomplete="off"
+                confirm-type="done"
                 @update:model-value="controller.edit('captcha', $event)"
-                @confirm="submit"
+                @confirm="submitOnEnter"
               />
             </view>
             <view class="school-captcha-visual">

@@ -22,6 +22,7 @@ const props = withDefaults(
     adjustPosition?: boolean;
     autocomplete?: string;
     email?: boolean;
+    confirmType?: "send" | "search" | "next" | "go" | "done";
     /** 只保留无障碍名称，不渲染框上标签；默认关闭，其他表单外观不变。 */
     hideLabel?: boolean;
     /** 密码可见性用眼睛图标而非文字；默认关闭。 */
@@ -35,6 +36,7 @@ const props = withDefaults(
     hint: "",
     placeholder: "",
     autocomplete: "off",
+    confirmType: "done",
   },
 );
 const emit = defineEmits<{
@@ -100,6 +102,7 @@ function blur(event: unknown) {
         :focus="focused"
         :disabled="disabled"
         :maxlength="maxlength"
+        :enterkeyhint="confirmType"
         :aria-invalid="!!error"
         :aria-label="label"
         :aria-describedby="
@@ -154,7 +157,8 @@ function blur(event: unknown) {
         :placeholder="placeholder"
         :adjust-position="adjustPosition"
         :cursor-spacing="24"
-        confirm-type="done"
+        :confirm-type="confirmType"
+        :confirm-hold="confirmType === 'next'"
         :aria-label="label"
         :aria-invalid="!!error"
         :aria-describedby="

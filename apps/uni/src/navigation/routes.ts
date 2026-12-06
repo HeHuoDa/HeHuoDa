@@ -52,8 +52,7 @@ export const routeRegistry = {
     kind: "page",
     status: "baseline",
     source: null,
-    description:
-      "H5 接入学校统一身份认证统一登录流程；非 H5 端待对应任务接入。",
+    description: "H5 与 Android 统一接入学校统一身份认证登录流程。",
   },
   "source-webview": {
     name: "source-webview",
@@ -152,7 +151,7 @@ export const routeRegistry = {
     kind: "page",
     status: "baseline",
     source: "/login",
-    description: "H5 通过学校统一身份认证登录；不登录也可继续浏览公开比赛。",
+    description: "通过学校统一身份认证登录；不登录也可继续浏览公开比赛。",
   },
   register: {
     name: "register",
@@ -161,8 +160,7 @@ export const routeRegistry = {
     kind: "page",
     status: "baseline",
     source: "/register",
-    description:
-      "不开放单独注册，H5 直接通过学校统一身份认证首次登录自动建号。",
+    description: "不开放单独注册，直接通过学校统一身份认证首次登录自动建号。",
   },
   "not-found": {
     name: "not-found",

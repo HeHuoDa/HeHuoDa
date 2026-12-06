@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import ProjectLogo from "../components/ProjectLogo.vue";
+import { useSafeAreaStyle } from "../styles/safe-area";
 /**
  * 认证品牌布局：品牌标识、品牌故事与表单区容器。
  * 只负责布局与返回入口，登录/注册表单由认证任务实现。
  */
+const safeAreaStyle = useSafeAreaStyle();
 </script>
 
 <template>
-  <view class="auth-layout">
+  <view class="auth-layout" :style="safeAreaStyle">
     <view class="auth-header">
       <navigator
         class="brand-link"
