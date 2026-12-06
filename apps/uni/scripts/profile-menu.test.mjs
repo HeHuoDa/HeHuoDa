@@ -577,3 +577,87 @@ test("H5 会话 401 失效退回游客时保留临时收藏且不强制跳转", 
   delete globalThis.uni;
   delete globalThis.getCurrentPages;
 });
+
+test("Android APP-PLUS 个人中心走 POST /auth/me 改昵称与 Bearer 退出，展示存储降级提示并保留临时收藏", async () => {
+  const getReqs = installPlatform("app");
+  setActivePinia(createPinia());
+  const auth = useAuthStore();
+  const session = useSessionStore();
+  session.addFavorite("comp-android-1");
+
+  const loginPending = auth.applySchoolLogin({
+    kind: "active",
+    user: { id: "u-app", nickname: "禾伙搭用户", status: "active" },
+    accessToken: "at-app-1",
+    refreshToken: "rt-app-1",
+    accessExpiresAt: "2099-01-01T00:15:00.000Z",
+    sessionExpiresAt: "2099-02-01T00:00:00.000Z",
+  });
+  await tick();
+  getReqs()
+    .at(-1)
+    .success({
+      statusCode: 200,
+      data: {
+        user: { id: "u-app", nickname: "禾伙搭用户", status: "active" },
+        campus: {
+          status: "valid",
+          termId: "2026-fall",
+          verifiedAt: "2026-10-25T10:00:00.000Z",
+          validUntil: "2027-01-31T16:00:00.000Z",
+        },
+        availability: { teaming: false },
+      },
+    });
+  await loginPending;
+
+  const view = await mountOverview("APP-PLUS");
+  try {
+    assert.match(view.text(), /安全存储不可用.*重启应用后需要重新登录/);
+
+    await view.clickButton("修改昵称");
+    await view.input("account-nickname", "  禾小苗二号  ");
+    await view.clickButton("保存昵称");
+    await tick();
+
+    const postMeReq = getReqs().at(-1);
+    assert.equal(postMeReq.method, "POST");
+    assert.equal(postMeReq.url, "/api/v1/auth/me");
+    assert.equal(postMeReq.header.Authorization, "Bearer at-app-1");
+    assert.deepEqual(postMeReq.data, { nickname: "禾小苗二号" });
+    postMeReq.success({
+      statusCode: 200,
+      data: {
+        user: { id: "u-app", nickname: "禾小苗二号", status: "active" },
+        campus: {
+          status: "valid",
+          termId: "2026-fall",
+          verifiedAt: "2026-10-25T10:00:00.000Z",
+          validUntil: "2027-01-31T16:00:00.000Z",
+        },
+        availability: { teaming: false },
+      },
+    });
+    await tick();
+    await nextTick();
+    assert.equal(auth.nickname, "禾小苗二号");
+    assert.match(view.text(), /账号昵称已更新/);
+
+    await view.clickButton("退出登录");
+    await tick();
+    const logoutReq = getReqs().at(-1);
+    assert.equal(logoutReq.method, "POST");
+    assert.equal(logoutReq.url, "/api/v1/auth/logout");
+    assert.equal(logoutReq.header.Authorization, "Bearer at-app-1");
+    assert.equal(logoutReq.header["X-Refresh-CSRF"], undefined);
+    assert.equal(logoutReq.withCredentials, undefined);
+    logoutReq.success({ statusCode: 204, data: "" });
+    await tick();
+    await nextTick();
+
+    assert.equal(auth.authenticated, false);
+    assert.equal(session.favoriteCount, 1);
+  } finally {
+    cleanup(view);
+  }
+});

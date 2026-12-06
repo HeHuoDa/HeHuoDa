@@ -217,3 +217,46 @@ test("密文信封只接受 v1:<iv>:<cipher>，其它形态判定为损坏", () 
   for (const invalid of [null, undefined, "", "v0:a:b", "v1:a", "v1:a:b:c", 42])
     assert.equal(parseCipherEnvelope(invalid), null, String(invalid));
 });
+
+test("轮换写入失败时清退旧密文并保留降级错误码，防止冷启动重放", () => {
+  let failEncrypt = false;
+  let failWrite = false;
+  const port = createPort({
+    encrypt(plain) {
+      if (failEncrypt) throw new KeystorePortError("KEYSTORE_UNAVAILABLE");
+      port.state.encrypts += 1;
+      return `v1:${Buffer.from("iv").toString("base64")}:${Buffer.from(plain).toString("base64")}`;
+    },
+    writeCipher(payload) {
+      if (failWrite) throw new KeystorePortError("STORAGE_IO_FAILED");
+      port.state.cipher = payload;
+      port.state.writes += 1;
+    },
+  });
+  const storage = createKeystoreAuthStorage(port);
+
+  storage.write("rt-1");
+  assert.equal(storage.read(), "rt-1");
+
+  failEncrypt = true;
+  storage.write("rt-2");
+  assert.equal(port.state.cipher, null, "加密失败必须清退旧密文");
+  assert.equal(storage.read(), null);
+  assert.deepEqual(storage.status(), {
+    state: "degraded",
+    errorCode: "KEYSTORE_UNAVAILABLE",
+  });
+
+  failEncrypt = false;
+  storage.write("rt-3");
+  assert.equal(storage.read(), "rt-3");
+
+  failWrite = true;
+  storage.write("rt-4");
+  assert.equal(port.state.cipher, null, "落盘失败必须清退旧密文");
+  assert.equal(storage.read(), null);
+  assert.deepEqual(storage.status(), {
+    state: "degraded",
+    errorCode: "STORAGE_IO_FAILED",
+  });
+});

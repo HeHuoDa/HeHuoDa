@@ -19,48 +19,25 @@ const loader = registerHooks({
 });
 after(() => loader.deregister());
 
-test("H5 登录与注册页均挂载统一学校登录面板，非 H5 保留暂缓说明且无旧微信面板", () => {
-  for (const [file, entry, nonH5Text] of [
-    ["pages/auth/login.vue", 'entry="login"', /统一身份认证登录即将开放/],
-    ["pages/auth/register.vue", 'entry="register"', /暂不开放单独注册/],
+test("H5 与 Android 登录、注册及校园认证入口均挂载统一学校登录面板，且无旧微信与占位组件", () => {
+  for (const [file, entry] of [
+    ["pages/auth/login.vue", 'entry="login"'],
+    ["pages/auth/register.vue", 'entry="register"'],
+    ["pages/campus/index.vue", 'entry="campus"'],
   ]) {
     const source = read(file);
-    const h5View = preprocess(source, "H5");
-    assert.match(h5View, /<AuthBrandLayout>/, file);
-    assert.match(h5View, /<SchoolLoginPanel/, file);
-    assert.match(h5View, new RegExp(entry), file);
-    assert.doesNotMatch(
-      h5View,
-      /WechatLoginPanel|AuthPendingNotice|AuthForm/,
-      file,
-    );
-
-    const nativeView = preprocess(source, "APP-PLUS");
-    assert.match(nativeView, /<AuthBrandLayout>/, file);
-    assert.match(nativeView, /<AuthPendingNotice/, file);
-    assert.match(nativeView, nonH5Text, file);
-    assert.doesNotMatch(
-      nativeView,
-      /AuthForm|WechatLoginPanel|SchoolLoginPanel/,
-      file,
-    );
+    for (const platform of ["H5", "APP-PLUS"]) {
+      const view = preprocess(source, platform);
+      assert.match(view, /<AuthBrandLayout>/, `${file} ${platform}`);
+      assert.match(view, /<SchoolLoginPanel/, `${file} ${platform}`);
+      assert.match(view, new RegExp(entry), `${file} ${platform}`);
+      assert.doesNotMatch(
+        view,
+        /WechatLoginPanel|AuthPendingNotice|AuthForm/,
+        `${file} ${platform}`,
+      );
+    }
   }
-});
-
-test("认证说明组件（非 H5 回退）不收集凭据，也不调用认证接口", () => {
-  const source = read("components/AuthPendingNotice.vue");
-  assert.match(source, /function goBack/);
-  for (const pattern of [
-    /password/i,
-    /verificationCode/,
-    /uni\.request/,
-    /api\/auth/,
-    /<input|<form/,
-    /localStorage|sessionStorage/,
-  ])
-    assert.doesNotMatch(source, pattern);
-  assert.match(source, /resolveReturnTarget/);
-  assert.match(source, /backOrHome/);
 });
 
 test("统一登录页地址只携带合法返回目标", async () => {
