@@ -182,3 +182,23 @@ test("缺少 plus.android 时端口返回 null，不抛错", () => {
     if (previous !== undefined) globalThis.plus = previous;
   }
 });
+
+test("Android 偏好删除失败时撤销旧刷新令牌的加密密钥", async () => {
+  await withFakeAndroid((calls) => {
+    const android = globalThis.plus.android;
+    const invoke = android.invoke;
+    android.invoke = (...args) => {
+      const result = invoke(...args);
+      return args[1] === "commit" ? false : result;
+    };
+    const port = mod.createAndroidKeystorePort();
+    assert.ok(port);
+    calls.length = 0;
+
+    port.removeCipher();
+
+    const methods = calls.map(({ args }) => args?.[1]);
+    assert.ok(methods.indexOf("commit") >= 0);
+    assert.ok(methods.indexOf("deleteEntry") > methods.indexOf("commit"));
+  });
+});

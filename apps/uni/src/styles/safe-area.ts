@@ -15,10 +15,28 @@
  */
 import { computed, ref } from "vue";
 
+/** 页面顶部安全区变量（用于 custom 导航页避让状态栏与刘海屏）。 */
+export const SAFE_TOP_VAR = "--hhr-safe-top";
 /** 页面底部留白变量（挂在页面根节点上）。 */
 export const SAFE_BOTTOM_VAR = "--hhr-safe-bottom";
 /** 弹层操作区变量（页面根节点注入，fixed 弹层通过继承取到）。 */
 export const DIALOG_SAFE_BOTTOM_VAR = "--hhr-dialog-safe-bottom";
+
+/**
+ * 从 `getWindowInfo()` 结果取顶部安全区（优先 safeAreaInsets.top，回退 statusBarHeight）。
+ */
+export function safeAreaTopOf(info: unknown): number {
+  const data = info as {
+    safeAreaInsets?: { top?: unknown };
+    statusBarHeight?: unknown;
+  } | null;
+  const inset = data?.safeAreaInsets?.top;
+  if (typeof inset === "number" && Number.isFinite(inset) && inset > 0) {
+    return inset;
+  }
+  const bar = data?.statusBarHeight;
+  return typeof bar === "number" && Number.isFinite(bar) && bar > 0 ? bar : 0;
+}
 
 /**
  * 从 `getWindowInfo()` 结果取底部安全区。
@@ -48,10 +66,31 @@ export function mergeSafeAreaBottom(
  * 生成注入样式；没有实际安全区时返回空串，
  * 这样页面样式里的 `env(safe-area-inset-bottom, 0px)` 兜底继续生效。
  */
-export function safeAreaStyle(bottom: number): string {
-  const value = mergeSafeAreaBottom(bottom);
-  if (value <= 0) return "";
-  return `${SAFE_BOTTOM_VAR}: ${value}px;${DIALOG_SAFE_BOTTOM_VAR}: ${value}px;`;
+export function safeAreaStyle(bottom: number, top = 0): string {
+  const safeBottom = mergeSafeAreaBottom(bottom);
+  const safeTop = mergeSafeAreaBottom(top);
+  let result = "";
+  if (safeBottom > 0) {
+    result += `${SAFE_BOTTOM_VAR}: ${safeBottom}px;${DIALOG_SAFE_BOTTOM_VAR}: ${safeBottom}px;`;
+  }
+  if (safeTop > 0) {
+    result += `${SAFE_TOP_VAR}: ${safeTop}px;`;
+  }
+  return result;
+}
+
+/** 平台读数：只有 App-Plus 有系统安全区，H5 交给 CSS `env()`。 */
+export function readSafeAreaTop(): number {
+  // #ifdef APP-PLUS
+  try {
+    return safeAreaTopOf(uni.getWindowInfo());
+  } catch {
+    return 0;
+  }
+  // #endif
+  // #ifndef APP-PLUS
+  return 0;
+  // #endif
 }
 
 /** 平台读数：只有 App-Plus 有系统安全区，H5 交给 CSS `env()`。 */
@@ -71,9 +110,11 @@ export function readSafeAreaBottom(): number {
 
 /** 最近一次读数；App.vue 在启动、回前台与窗口变化时刷新。 */
 const cachedBottom = ref(0);
+const cachedTop = ref(0);
 
 export function refreshSafeAreaBottom(): number {
   cachedBottom.value = readSafeAreaBottom();
+  cachedTop.value = readSafeAreaTop();
   return cachedBottom.value;
 }
 
@@ -89,10 +130,10 @@ export function currentSafeAreaBottom(): number {
  */
 export function useSafeAreaStyle() {
   refreshSafeAreaBottom();
-  return computed(() => safeAreaStyle(cachedBottom.value));
+  return computed(() => safeAreaStyle(cachedBottom.value, cachedTop.value));
 }
 
 /** 最近一次注入的样式串，供测试与诊断读取。 */
 export function safeAreaStyleText(): string {
-  return safeAreaStyle(cachedBottom.value);
+  return safeAreaStyle(cachedBottom.value, cachedTop.value);
 }

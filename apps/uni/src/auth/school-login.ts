@@ -1,7 +1,9 @@
 import type {
   CampusPolicy,
+  CredentialResponse,
   H5CredentialResponse,
   SchoolLoginChallenge,
+  SchoolLoginCredential,
   SchoolLoginH5Credential,
   SchoolLoginSubmit,
   SchoolLoginTransaction,
@@ -17,6 +19,10 @@ export interface SchoolLoginApi {
     id: string,
     holderToken: string,
   ): PendingRequest<SchoolLoginChallenge>;
+  schoolSubmit(
+    id: string,
+    body: SchoolLoginSubmit,
+  ): PendingRequest<SchoolLoginCredential>;
   schoolSubmitH5(
     id: string,
     body: SchoolLoginSubmit,
@@ -32,12 +38,15 @@ export interface SchoolLoginApi {
 }
 
 export interface SchoolLoginControllerOptions {
+  h5?: boolean | (() => boolean);
   now?: () => number;
   generation?: () => number;
   pollMaxAttempts?: number;
   pollIntervalMs?: number;
   delay?: (ms: number) => Promise<void>;
-  onAuthenticated: (credential: H5CredentialResponse) => Promise<void> | void;
+  onAuthenticated: (
+    credential: CredentialResponse | H5CredentialResponse,
+  ) => Promise<void> | void;
 }
 
 export function initialSchoolLoginState() {
@@ -171,6 +180,8 @@ export function createSchoolLoginController(
   api: SchoolLoginApi,
   options: SchoolLoginControllerOptions,
 ) {
+  const isH5 = () =>
+    typeof options.h5 === "function" ? options.h5() : options.h5 === true;
   const now = options.now ?? Date.now;
   const generation = options.generation ?? (() => 0);
   const pollMaxAttempts = options.pollMaxAttempts ?? 4;
@@ -421,7 +432,7 @@ export function createSchoolLoginController(
       if (!current(at, accountGen)) return;
       if (error instanceof RequestError && error.statusCode === 404) {
         holderToken = null;
-        state.transaction = null;
+        state.transaction = { ...tx, status: "expired", challenge: undefined };
         state.uncertain = false;
       } else {
         state.uncertain = true;
@@ -454,7 +465,11 @@ export function createSchoolLoginController(
         if (!current(at, accountGen)) return;
         if (error instanceof RequestError && error.statusCode === 404) {
           holderToken = null;
-          state.transaction = null;
+          state.transaction = {
+            ...state.transaction,
+            status: "expired",
+            challenge: undefined,
+          };
           state.uncertain = false;
           state.message = schoolLoginFailureMessage(error);
           return;
@@ -550,7 +565,10 @@ export function createSchoolLoginController(
 
     let shouldPoll = false;
     try {
-      const res = await tracked(api.schoolSubmitH5(tx.id, body));
+      const submitReq = isH5()
+        ? api.schoolSubmitH5(tx.id, body)
+        : api.schoolSubmit(tx.id, body);
+      const res = await tracked(submitReq);
       body.password = "";
       body.captcha = "";
       if (!current(at, accountGen)) return false;

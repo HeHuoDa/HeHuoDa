@@ -206,6 +206,7 @@ export function createAuthSession(
   /** 提升代次并取消旧账号的私人请求；不在此处改凭据，便于退出先发请求后清理。 */
   function advance(): number {
     state.generation += 1;
+    inflightRefresh = null;
     inflightProfile?.cancel();
     inflightProfile = null;
     return state.generation;
@@ -417,7 +418,7 @@ export function createAuthSession(
             })
           );
         } finally {
-          inflightRefresh = null;
+          if (at === state.generation) inflightRefresh = null;
         }
       })();
       return inflightRefresh;
@@ -449,7 +450,7 @@ export function createAuthSession(
         if (at === state.generation) requireRelogin(authFailureMessage(error));
         throw error;
       } finally {
-        inflightRefresh = null;
+        if (at === state.generation) inflightRefresh = null;
       }
     })();
     return inflightRefresh;

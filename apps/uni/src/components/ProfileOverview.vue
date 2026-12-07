@@ -315,6 +315,17 @@ onBeforeUnmount(unregister);
       </view>
 
       <view
+        v-if="auth.authenticated && auth.storageDegraded"
+        class="profile-sub-alert"
+        role="status"
+        aria-live="polite"
+      >
+        <text class="text-xs"
+          >当前设备安全存储不可用，本次登录仅在内存保留；重启应用后需要重新登录。</text
+        >
+      </view>
+
+      <view
         v-if="auth.authenticated && auth.profileError"
         class="profile-sub-alert"
         role="alert"
@@ -415,7 +426,10 @@ onBeforeUnmount(unregister);
         :focus="nicknameFocus"
         :disabled="auth.nicknamePending"
         autocomplete="off"
-        @input="nicknameLocalError = ''"
+        @input="
+          nicknameLocalError = '';
+          auth.clearNicknameError();
+        "
         @confirm="saveNickname"
       />
     </FormDialog>

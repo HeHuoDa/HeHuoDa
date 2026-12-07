@@ -22,8 +22,11 @@ const props = withDefaults(
     adjustPosition?: boolean;
     autocomplete?: string;
     email?: boolean;
+    confirmType?: "send" | "search" | "next" | "go" | "done";
     /** 只保留无障碍名称，不渲染框上标签；默认关闭，其他表单外观不变。 */
     hideLabel?: boolean;
+    /** 标签左侧展示短绿色竖线；默认关闭。 */
+    labelAccent?: boolean;
     /** 密码可见性用眼睛图标而非文字；默认关闭。 */
     revealIcon?: boolean;
   }>(),
@@ -35,6 +38,7 @@ const props = withDefaults(
     hint: "",
     placeholder: "",
     autocomplete: "off",
+    confirmType: "done",
   },
 );
 const emit = defineEmits<{
@@ -80,13 +84,22 @@ function blur(event: unknown) {
 
 <template>
   <view :id="`${id}-field`" class="hhr-form-field">
-    <label v-if="!hideLabel" :for="id" class="hhr-form-label">{{
-      label
-    }}</label>
+    <label
+      v-if="!hideLabel"
+      :for="id"
+      class="hhr-form-label"
+      :class="{ 'hhr-form-label--accent': labelAccent }"
+      ><view
+        v-if="labelAccent"
+        class="hhr-form-label__bar"
+        aria-hidden="true"
+      />{{ label }}</label
+    >
     <view
       class="hhr-form-input-row"
       :class="{ 'has-error': error, 'is-disabled': disabled }"
     >
+      <slot name="prefix" />
       <!-- #ifdef H5 -->
       <NativeTextControl
         :id="id"
@@ -100,6 +113,7 @@ function blur(event: unknown) {
         :focus="focused"
         :disabled="disabled"
         :maxlength="maxlength"
+        :enterkeyhint="confirmType"
         :aria-invalid="!!error"
         :aria-label="label"
         :aria-describedby="
@@ -154,7 +168,8 @@ function blur(event: unknown) {
         :placeholder="placeholder"
         :adjust-position="adjustPosition"
         :cursor-spacing="24"
-        confirm-type="done"
+        :confirm-type="confirmType"
+        :confirm-hold="confirmType === 'next'"
         :aria-label="label"
         :aria-invalid="!!error"
         :aria-describedby="
@@ -207,6 +222,18 @@ function blur(event: unknown) {
 
 <style scoped>
 /* 眼睛按钮：保持 44px 触控下限，图标用本地图形绘制，不依赖图标服务。 */
+.hhr-form-label--accent {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.hhr-form-label__bar {
+  width: 3px;
+  height: 13px;
+  border-radius: 2px;
+  background: #246b45;
+  flex-shrink: 0;
+}
 .hhr-form-reveal {
   display: flex;
   align-items: center;

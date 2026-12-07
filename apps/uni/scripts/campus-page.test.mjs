@@ -91,7 +91,21 @@ test("H5 校园认证入口接入统一学校登录流程，读取公开说明�
     await nextTick();
     const text = textOf(page.container);
     assert.match(text, /统一身份认证/);
-    assert.match(text, /校园身份核验与登录说明/);
+    assert.match(text, /使用四川农业大学统一身份认证登录/);
+    const openPolicyBtn = page.find(
+      (n) =>
+        n.props.role === "button" && n.props["aria-label"] === "查看完整说明",
+    );
+    assert.ok(openPolicyBtn, "缺少查看完整说明入口");
+    openPolicyBtn.props.onClick();
+    await nextTick();
+    assert.match(textOf(page.container), /校园身份核验与登录说明/);
+    const closePolicyBtn = page.find(
+      (n) => n.props.role === "button" && textOf(n).includes("我知道了"),
+    );
+    assert.ok(closePolicyBtn, "缺少关闭说明按钮");
+    closePolicyBtn.props.onClick();
+    await nextTick();
     assert.ok(page.find((n) => n.props.id === "school-name"));
     assert.ok(page.find((n) => n.props.id === "school-account"));
     assert.ok(page.find((n) => n.props.id === "school-password"));
@@ -101,27 +115,113 @@ test("H5 校园认证入口接入统一学校登录流程，读取公开说明�
   }
 });
 
-test("非 H5（Android App-Plus）认证页保持暂缓说明且不渲染凭据表单也不发请求", async () => {
+test("Android App-Plus 校园认证入口接入统一学校登录流程，走原生 /submit JSON Token 契约", async () => {
   const p = platform("app");
   const page = await mount("../src/pages/campus/index.vue", {}, "APP-PLUS");
   try {
+    await tick();
+    const reqs = p.requests();
+    assert.equal(reqs[0].url, "/api/v1/campus-verification/policy");
+    reqs[0].success({
+      statusCode: 200,
+      data: { version: 1, content: "校园身份核验与登录说明" },
+    });
+    await tick();
+    assert.equal(reqs[1].url, "/api/v1/auth/school/challenges");
+    reqs[1].success({
+      statusCode: 201,
+      data: {
+        id: "tx-campus",
+        status: "waiting",
+        expiresAt: "2099-01-01T00:10:00.000Z",
+        reason: null,
+        holderToken: "ht-campus",
+        challenge: {
+          version: "v1",
+          imageDataUrl: "data:image/png;base64,AA==",
+          expiresAt: "2099-01-01T00:05:00.000Z",
+        },
+      },
+    });
+    await tick();
+    await nextTick();
     const text = textOf(page.container);
-    assert.match(text, /统一身份认证尚未开放/);
-    assert.match(text, /免登录|不需要登录/);
-    for (const node of [
-      page.find((n) => n.type === "input"),
-      page.find((n) => n.props.role === "checkbox"),
-    ])
-      assert.equal(node, undefined);
-    assert.equal(p.requests().length, 0);
+    assert.match(text, /统一身份认证/);
+    assert.match(text, /使用四川农业大学统一身份认证登录/);
+    page
+      .find(
+        (n) =>
+          n.props.role === "button" && n.props["aria-label"] === "查看完整说明",
+      )
+      .props.onClick();
+    await nextTick();
+    assert.match(textOf(page.container), /校园身份核验与登录说明/);
+    page
+      .find((n) => n.props.role === "button" && textOf(n).includes("我知道了"))
+      .props.onClick();
+    await nextTick();
+    for (const [id, value] of [
+      ["school-name", "张三"],
+      ["school-account", "20240001"],
+      ["school-password", "pw-secret"],
+      ["school-captcha", "1234"],
+    ]) {
+      const node = page.find((n) => n.type === "input" && n.props.id === id);
+      assert.ok(node, `缺少输入框：${id}`);
+      node.props.onInput({ detail: { value } });
+    }
+    page.find((n) => n.props.role === "checkbox").props.onClick();
+    await nextTick();
 
-    const button = page.find(
+    const submitBtn = page.find(
       (n) =>
         (n.type === "button" || n.props.role === "button") &&
-        textOf(n).includes("返回个人中心"),
+        textOf(n).includes("学校账号登录"),
     );
-    assert.ok(button);
-    button.props.onClick();
+    assert.ok(submitBtn);
+    submitBtn.props.onClick();
+    await tick();
+    const submitReq = reqs[2];
+    assert.equal(
+      submitReq.url,
+      "/api/v1/auth/school/challenges/tx-campus/submit",
+    );
+    assert.equal(submitReq.withCredentials, undefined);
+    assert.equal(submitReq.header, undefined);
+    submitReq.success({
+      statusCode: 200,
+      data: {
+        id: "tx-campus",
+        status: "succeeded",
+        expiresAt: "2099-01-01T00:10:00.000Z",
+        reason: null,
+        credential: {
+          kind: "active",
+          user: { id: "u1", nickname: "禾伙搭用户", status: "active" },
+          accessToken: "at-app",
+          refreshToken: "rt-app",
+          accessExpiresAt: "2099-01-01T00:15:00.000Z",
+          sessionExpiresAt: "2099-02-01T00:00:00.000Z",
+        },
+      },
+    });
+    await tick();
+    assert.equal(reqs[3].url, "/api/v1/auth/me");
+    assert.equal(reqs[3].header.Authorization, "Bearer at-app");
+    reqs[3].success({
+      statusCode: 200,
+      data: {
+        user: { id: "u1", nickname: "禾伙搭用户", status: "active" },
+        campus: {
+          status: "valid",
+          termId: "2026-fall",
+          verifiedAt: "2026-10-25T10:00:00.000Z",
+          validUntil: "2027-01-31T16:00:00.000Z",
+        },
+        availability: { teaming: false },
+      },
+    });
+    await tick();
     await nextTick();
     assert.deepEqual(p.calls, ["/pages/profile/index"]);
   } finally {

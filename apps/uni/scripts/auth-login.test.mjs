@@ -104,12 +104,16 @@ function installPlatform({ platform = "web" } = {}) {
   return { requests, storage, calls };
 }
 
-async function openPanel(props = {}, platform = installPlatform()) {
+async function openPanel(
+  props = {},
+  platform = installPlatform(),
+  targetPlatform = "H5",
+) {
   setActivePinia(createPinia());
   const app = await mount(
     "../src/components/SchoolLoginPanel.vue",
     props,
-    "H5",
+    targetPlatform,
   );
   await tick();
   // policy + challenge
@@ -143,7 +147,8 @@ async function openPanel(props = {}, platform = installPlatform()) {
   const input = async (id, value) => {
     const node = app.find((n) => n.type === "input" && n.props.id === id);
     assert.ok(node, `找不到输入框：${id}`);
-    node.props.onInput({ target: { value } });
+    if (targetPlatform === "H5") node.props.onInput({ target: { value } });
+    else node.props.onInput({ detail: { value } });
     await nextTick();
   };
   return { app, text, button, consent, input, platform };
@@ -335,4 +340,180 @@ test("返回目标只接受注册表内的平台页面", () => {
     42,
   ])
     assert.equal(resolveReturnTarget(raw), null, String(raw));
+});
+
+test("Android APP-PLUS 学校登录走 /submit JSON 契约、不写明文存储、支持键盘焦点顺移与降级提示", async () => {
+  const nativeCredential = {
+    kind: "active",
+    user: { id: "u1", nickname: "禾伙搭用户", status: "active" },
+    accessToken: "at-android-1",
+    refreshToken: "rt-android-1",
+    accessExpiresAt: "2099-01-01T00:15:00.000Z",
+    sessionExpiresAt: "2099-02-01T00:00:00.000Z",
+  };
+  const panel = await openPanel(
+    { entry: "login" },
+    installPlatform({ platform: "app" }),
+    "APP-PLUS",
+  );
+  try {
+    const field = (id) =>
+      panel.app.find((n) => n.type === "input" && n.props.id === id);
+
+    // 软键盘确认键类型与焦点顺移：姓名 → 学号 → 密码 → 验证码
+    assert.equal(field("school-name").props["confirm-type"], "next");
+    assert.equal(field("school-name").props["confirm-hold"], true);
+    assert.equal(field("school-account").props["confirm-type"], "next");
+    assert.equal(field("school-password").props["confirm-type"], "next");
+    assert.equal(field("school-captcha").props["confirm-type"], "done");
+    assert.equal(field("school-captcha").props["confirm-hold"], false);
+
+    field("school-name").props.onConfirm();
+    await nextTick();
+    await nextTick();
+    assert.equal(field("school-account").props.focus, true);
+
+    field("school-account").props.onConfirm();
+    await nextTick();
+    await nextTick();
+    assert.equal(field("school-password").props.focus, true);
+
+    field("school-password").props.onConfirm();
+    await nextTick();
+    await nextTick();
+    assert.equal(field("school-captcha").props.focus, true);
+
+    await panel.input("school-name", " 张三 ");
+    await panel.input("school-account", " 20240001 ");
+    await panel.input("school-password", "pw-secret");
+    await panel.input("school-captcha", "old1");
+
+    // 验证码刷新保留姓名学号并清旧验证码
+    panel.button("换一张").props.onClick();
+    await tick();
+    await nextTick();
+    assert.equal(field("school-captcha").props.value, "");
+    const refreshReq = panel.platform.requests[2];
+    assert.equal(refreshReq.url, "/api/v1/auth/school/challenges/tx-1/captcha");
+    refreshReq.success({ statusCode: 200, data: challengePayload("c2") });
+    await tick();
+    await nextTick();
+
+    await panel.input("school-captcha", "5678");
+    panel.consent().props.onClick();
+    await nextTick();
+
+    // 验证码键盘确认直接提交到原生 /submit
+    field("school-captcha").props.onConfirm();
+    await tick();
+    await nextTick();
+    assert.equal(field("school-password")?.props.value ?? "", "");
+    assert.equal(field("school-captcha")?.props.value ?? "", "");
+
+    const submitReq = panel.platform.requests[3];
+    assert.equal(submitReq.method, "POST");
+    assert.equal(submitReq.url, "/api/v1/auth/school/challenges/tx-1/submit");
+    assert.equal(submitReq.withCredentials, undefined);
+    assert.equal(submitReq.header, undefined);
+    assert.equal(submitReq.data.challengeVersion, "c2");
+
+    submitReq.success({
+      statusCode: 200,
+      data: {
+        id: "tx-1",
+        status: "succeeded",
+        expiresAt: "2099-01-01T00:10:00.000Z",
+        reason: null,
+        credential: nativeCredential,
+      },
+    });
+    await tick();
+
+    const meReq = panel.platform.requests[4];
+    assert.equal(meReq.url, "/api/v1/auth/me");
+    assert.equal(meReq.header.Authorization, "Bearer at-android-1");
+    meReq.success({ statusCode: 200, data: profile });
+    await tick();
+    await nextTick();
+
+    assert.equal(
+      panel.platform.storage.size,
+      0,
+      "Android 不得回退明文 uni.setStorageSync",
+    );
+    assert.match(panel.text(), /已登录：禾伙搭用户/);
+    // Node 测试环境无 plus.android，storageDegraded 为 true，界面提示重启需重新登录
+    assert.match(panel.text(), /安全存储不可用.*重启应用后需要重新登录/);
+    assert.equal(panel.platform.calls.switchTab, 1);
+  } finally {
+    panel.app.unmount();
+  }
+});
+
+test("Android APP-PLUS 提交超时后经 /status 查询 404 可恢复重新获取验证码", async () => {
+  const panel = await openPanel(
+    { entry: "login" },
+    installPlatform({ platform: "app" }),
+    "APP-PLUS",
+  );
+  try {
+    await panel.input("school-name", "李四");
+    await panel.input("school-account", "20240002");
+    await panel.input("school-password", "pw-secret");
+    await panel.input("school-captcha", "1234");
+    panel.consent().props.onClick();
+    await nextTick();
+
+    panel.button("学校账号登录").props.onClick();
+    await tick();
+
+    const submitReq = panel.platform.requests[2];
+    assert.equal(submitReq.url, "/api/v1/auth/school/challenges/tx-1/submit");
+    submitReq.fail({ errMsg: "request:fail timeout" });
+    await tick();
+    await nextTick();
+
+    const statusReq = panel.platform.requests[3];
+    assert.equal(statusReq.url, "/api/v1/auth/school/challenges/tx-1/status");
+    statusReq.success({
+      statusCode: 404,
+      data: { code: "CAMPUS_INVALID_SESSION", message: "not found" },
+    });
+    await tick();
+    await nextTick();
+
+    assert.match(panel.text(), /原登录会话已失效/);
+    const restartBtn = panel.button("重新获取验证码");
+    restartBtn.props.onClick();
+    await tick();
+    assert.equal(
+      panel.platform.requests[4].url,
+      "/api/v1/auth/school/challenges",
+    );
+  } finally {
+    panel.app.unmount();
+  }
+});
+
+test("完整说明弹层注册页面弹窗栈，关闭后恢复未开启状态", async () => {
+  const { dialogStack } = await import("../src/navigation/dialog-stack.ts");
+  const p = installPlatform({ platform: "app" });
+  globalThis.uni.getWindowInfo = () => ({ windowHeight: 800 });
+  globalThis.uni.onWindowResize = () => {};
+  globalThis.uni.offWindowResize = () => {};
+  const panel = await openPanel({ entry: "login" }, p, "APP-PLUS");
+  try {
+    assert.equal(dialogStack.has(), false);
+    panel.button("查看完整说明").props.onClick();
+    await nextTick();
+    await nextTick();
+    assert.equal(dialogStack.has(), true);
+    assert.equal(dialogStack.top()?.id, "school-policy-dialog");
+    assert.match(panel.text(), /学校统一身份认证隐私说明/);
+    assert.equal(dialogStack.closeTop(), "closed");
+    await nextTick();
+    assert.equal(dialogStack.has(), false);
+  } finally {
+    panel.app.unmount();
+  }
 });

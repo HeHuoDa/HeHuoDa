@@ -124,6 +124,11 @@ export function createKeystoreAuthStorage(
         payload = port.encrypt(value);
       } catch (error) {
         degrade(errorCodeOf(error, "KEYSTORE_UNAVAILABLE"));
+        try {
+          port.removeCipher();
+        } catch {
+          /* 写失败时尽力清退旧密文，避免后续冷启动重放已轮换凭据 */
+        }
         return;
       }
       try {
@@ -131,6 +136,11 @@ export function createKeystoreAuthStorage(
         ready();
       } catch (error) {
         degrade(errorCodeOf(error, "STORAGE_IO_FAILED"));
+        try {
+          port.removeCipher();
+        } catch {
+          /* 写失败时尽力清退旧密文，避免后续冷启动重放已轮换凭据 */
+        }
       }
     },
     clear() {

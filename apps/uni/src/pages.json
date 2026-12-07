@@ -8,7 +8,10 @@
     },
     {
       "path": "pages/campus/index",
-      "style": { "navigationBarTitleText": "统一身份认证" }
+      "style": {
+        "navigationBarTitleText": "统一身份认证",
+        "navigationStyle": "custom"
+      }
     },
     {
       "path": "pages/source/index",
@@ -85,13 +88,15 @@
     {
       "path": "pages/auth/login",
       "style": {
-        "navigationBarTitleText": "登录"
+        "navigationBarTitleText": "登录",
+        "navigationStyle": "custom"
       }
     },
     {
       "path": "pages/auth/register",
       "style": {
-        "navigationBarTitleText": "注册"
+        "navigationBarTitleText": "注册",
+        "navigationStyle": "custom"
       }
     },
     {

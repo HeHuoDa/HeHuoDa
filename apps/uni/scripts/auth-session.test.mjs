@@ -6,6 +6,10 @@ import {
   authFailureMessage,
   nicknameProblem,
 } from "../src/auth/auth-session.ts";
+import {
+  createKeystoreAuthStorage,
+  KeystorePortError,
+} from "../src/auth/keystore-storage.ts";
 import { RequestError } from "../src/api/http.ts";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -495,4 +499,126 @@ test("H5 模式：登出清除内存凭据且不依赖 Bearer，远端失败可�
   apiA.calls.at(-1).resolve("");
   const res2 = await retryPending;
   assert.equal(res2.remoteRevoked, true);
+});
+
+test("Android Keystore 会话：成功保存、轮换覆盖密文、写失败清退、401/禁用/重放/登出清理及防旧请求覆盖", async () => {
+  let failWrite = false;
+  const portState = { cipher: null, writes: 0, removes: 0 };
+  const port = {
+    readCipher: () => portState.cipher,
+    writeCipher(payload) {
+      if (failWrite) throw new KeystorePortError("STORAGE_IO_FAILED");
+      portState.cipher = payload;
+      portState.writes += 1;
+    },
+    removeCipher() {
+      portState.cipher = null;
+      portState.removes += 1;
+    },
+    encrypt(plain) {
+      return `v1:${Buffer.from("iv").toString("base64")}:${Buffer.from(plain).toString("base64")}`;
+    },
+    decrypt(payload) {
+      const parts = /^v1:([^:]+):([^:]+)$/.exec(payload);
+      if (!parts) throw new KeystorePortError("DECRYPT_FAILED");
+      return Buffer.from(parts[2], "base64").toString();
+    },
+  };
+  const storage = createKeystoreAuthStorage(port);
+  const state = initialAuthState();
+  const api = createApi();
+  const session = createAuthSession(state, api, storage, Date.now, {
+    h5: false,
+  });
+  api.probe = () => session.accessToken();
+
+  // 1. 首次登录保存密文，accessToken 只留内存
+  const loginP = session.applySchoolLogin(
+    credential({ accessToken: "at-1", refreshToken: "rt-1" }),
+  );
+  await tick();
+  api.calls.at(-1).resolve(profile());
+  await loginP;
+  assert.match(portState.cipher, /^v1:/);
+  assert.doesNotMatch(portState.cipher, /rt-1|at-1/);
+  assert.equal(storage.read(), "rt-1");
+  assert.equal(session.accessToken(), "at-1");
+  assert.equal(state.storageDegraded, false);
+
+  // 2. 令牌刷新：请求体传 rt-1，成功后覆盖密文为 rt-2
+  const refreshP = session.refresh();
+  assert.equal(api.calls.at(-1).label, "refresh");
+  assert.equal(api.calls.at(-1).arg, "rt-1");
+  api.calls
+    .at(-1)
+    .resolve(credential({ accessToken: "at-2", refreshToken: "rt-2" }));
+  assert.equal(await refreshP, "at-2");
+  assert.equal(storage.read(), "rt-2");
+  assert.equal(portState.writes, 2);
+
+  // 3. 轮换写失败清退旧密文并置位 storageDegraded，保留本次内存会话
+  failWrite = true;
+  const refreshFailWrite = session.refresh();
+  api.calls
+    .at(-1)
+    .resolve(credential({ accessToken: "at-3", refreshToken: "rt-3" }));
+  assert.equal(await refreshFailWrite, "at-3");
+  assert.equal(portState.cipher, null, "写失败必须清退旧密文防重放");
+  assert.equal(storage.read(), null);
+  assert.equal(state.storageDegraded, true);
+  assert.equal(state.storageErrorCode, "STORAGE_IO_FAILED");
+  assert.equal(state.phase, "authenticated");
+  assert.equal(session.accessToken(), "at-3");
+
+  // 4. 登出清除内存与存储；退出期间在途旧刷新不得覆盖新状态
+  failWrite = false;
+  const loginP2 = session.applySchoolLogin(
+    credential({ accessToken: "at-4", refreshToken: "rt-4" }),
+  );
+  await tick();
+  api.calls.at(-1).resolve(profile());
+  await loginP2;
+  assert.equal(storage.read(), "rt-4");
+
+  const staleRefresh = session.refresh();
+  const staleCall = api.calls.at(-1);
+  const logoutP = session.logout();
+  api.calls.at(-1).resolve("");
+  await logoutP;
+  assert.equal(state.phase, "anonymous");
+  assert.equal(session.accessToken(), null);
+  assert.equal(portState.cipher, null);
+
+  // 迟到的旧刷新返回：被代次拦截，不得写回登录态或密文
+  staleCall.resolve(
+    credential({ accessToken: "at-stale", refreshToken: "rt-stale" }),
+  );
+  await assert.rejects(staleRefresh, (err) => err.kind === "cancelled");
+  assert.equal(state.phase, "anonymous");
+  assert.equal(session.accessToken(), null);
+  assert.equal(portState.cipher, null);
+
+  // 5. 刷新遇到 403 账号受限（禁用）清理密文与内存会话
+  const loginP3 = session.applySchoolLogin(
+    credential({ accessToken: "at-5", refreshToken: "rt-5" }),
+  );
+  await tick();
+  api.calls.at(-1).resolve(profile());
+  await loginP3;
+  const restrictedRefresh = session.refresh();
+  api.calls.at(-1).reject(
+    new RequestError("http", "账号受限", {
+      statusCode: 403,
+      code: "ACCOUNT_RESTRICTED",
+    }),
+  );
+  await assert.rejects(restrictedRefresh);
+  assert.equal(state.phase, "anonymous");
+  assert.equal(session.accessToken(), null);
+  assert.equal(portState.cipher, null);
+  assert.match(state.errorMessage, /账号当前受限/);
+
+  // 6. 冷启动无密文保持游客态且不发请求
+  await session.restore();
+  assert.equal(state.phase, "anonymous");
 });

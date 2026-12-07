@@ -50,9 +50,26 @@ function makeHarness(overrides = {}) {
       calls.push({ label: "refresh", id, holderToken, req });
       return req;
     },
+    schoolSubmit(id, body) {
+      const req = deferred();
+      calls.push({
+        label: "submit",
+        channel: "native",
+        id,
+        body: { ...body },
+        req,
+      });
+      return req;
+    },
     schoolSubmitH5(id, body) {
       const req = deferred();
-      calls.push({ label: "submit", id, body: { ...body }, req });
+      calls.push({
+        label: "submit",
+        channel: "h5",
+        id,
+        body: { ...body },
+        req,
+      });
       return req;
     },
     schoolQueryStatus(id, holderToken) {
@@ -68,6 +85,7 @@ function makeHarness(overrides = {}) {
   };
 
   const controller = createSchoolLoginController(state, api, {
+    h5: overrides.h5 ?? false,
     now: () => now,
     generation: () => gen,
     pollMaxAttempts: overrides.pollMaxAttempts ?? 3,
@@ -107,6 +125,15 @@ function makeHarness(overrides = {}) {
     sessionExpiresAt: "2099-02-01T00:00:00.000Z",
   });
 
+  const nativeCred = (token = "at-native-1") => ({
+    kind: "active",
+    user: { id: "u1", nickname: "禾伙搭用户", status: "active" },
+    accessToken: token,
+    refreshToken: "rt-native-1",
+    accessExpiresAt: "2099-01-01T00:15:00.000Z",
+    sessionExpiresAt: "2099-02-01T00:00:00.000Z",
+  });
+
   async function enterReady(version = 1) {
     const p = controller.show();
     await tick();
@@ -124,6 +151,7 @@ function makeHarness(overrides = {}) {
     policy,
     challenge,
     h5Cred,
+    nativeCred,
     enterReady,
     advanceNow: (ms) => {
       now += ms;
@@ -456,4 +484,67 @@ test("事务本身过期时，提交直接结束事务且不发起验证码刷�
   assert.equal(h.state.transaction?.status, "expired");
   assert.equal(h.calls.filter((c) => c.label === "refresh").length, 0);
   assert.match(h.state.message, /本次登录已过期/);
+});
+
+test("双端提交分流：原生端走 schoolSubmit 传回 refreshToken，H5 走 schoolSubmitH5", async () => {
+  const nativeH = makeHarness({ h5: false });
+  await nativeH.enterReady();
+  nativeH.controller.setConsented(true);
+  nativeH.controller.edit("name", "张三");
+  nativeH.controller.edit("account", "20240001");
+  nativeH.controller.edit("password", "pw");
+  nativeH.controller.edit("captcha", "1234");
+  const pNative = nativeH.controller.submit();
+  const subNative = nativeH.calls.at(-1);
+  assert.equal(subNative.channel, "native");
+  subNative.req.resolve({
+    id: "tx-1",
+    status: "succeeded",
+    expiresAt: "2099-01-01T00:10:00.000Z",
+    reason: null,
+    credential: nativeH.nativeCred("at-app"),
+  });
+  assert.equal(await pNative, true);
+  assert.equal(nativeH.authenticated[0].refreshToken, "rt-native-1");
+
+  const h5H = makeHarness({ h5: true });
+  await h5H.enterReady();
+  h5H.controller.setConsented(true);
+  h5H.controller.edit("name", "张三");
+  h5H.controller.edit("account", "20240001");
+  h5H.controller.edit("password", "pw");
+  h5H.controller.edit("captcha", "1234");
+  const pH5 = h5H.controller.submit();
+  const subH5 = h5H.calls.at(-1);
+  assert.equal(subH5.channel, "h5");
+  subH5.req.resolve({
+    id: "tx-1",
+    status: "succeeded",
+    expiresAt: "2099-01-01T00:10:00.000Z",
+    reason: null,
+    credential: h5H.h5Cred("at-web"),
+  });
+  assert.equal(await pH5, true);
+  assert.equal(h5H.authenticated[0].refreshToken, undefined);
+});
+
+test("status 查询返回 404 时标记事务过期并允许重开事务", async () => {
+  const h = makeHarness({ pollMaxAttempts: 1 });
+  await h.enterReady();
+  h.controller.setConsented(true);
+  h.controller.edit("name", "张三");
+  h.controller.edit("account", "20240001");
+  h.controller.edit("password", "pw");
+  h.controller.edit("captcha", "1234");
+
+  const p = h.controller.submit();
+  h.calls.at(-1).req.reject(new RequestError("timeout", "timeout"));
+  await tick();
+  h.calls
+    .at(-1)
+    .req.reject(new RequestError("http", "not found", { statusCode: 404 }));
+  assert.equal(await p, false);
+  assert.equal(h.state.transaction?.status, "expired");
+  assert.equal(h.state.uncertain, false);
+  assert.match(h.state.message, /原登录会话已失效/);
 });

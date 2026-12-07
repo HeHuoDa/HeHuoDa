@@ -5,6 +5,7 @@ import {
   isCredentialResponse,
   isH5CredentialResponse,
   isProfileResponse,
+  isSchoolLoginCredential,
   isSchoolLoginH5Credential,
   isSchoolLoginTransaction,
 } from "../src/api/auth-client.ts";
@@ -82,15 +83,38 @@ test("资料读取和昵称更新接受后端真实校园资格状态", async ()
   }
 });
 
-test("原生端刷新走公开客户端；会话请求走认证客户端且路径与请求体正确", async () => {
+test("原生端学校登录走 JSON Token 契约且不带 Cookie/CSRF，刷新与会话通道正确", async () => {
   const { calls, api } = makeApi();
+  const txDone = {
+    id: "tx-native",
+    status: "succeeded",
+    expiresAt: "2026-10-25T12:10:00.000Z",
+    reason: null,
+    credential,
+  };
+  const pSubmit = api.schoolSubmit("tx-native", {
+    holderToken: "ht-1",
+    name: "张三",
+    account: "20240001",
+    password: "pw",
+    captcha: "1234",
+    challengeVersion: "v1",
+    consentVersion: 2,
+  });
   const pending = [api.refresh("rt-1")];
   assert.deepEqual(
-    calls.slice(0, 1).map((c) => [c.label, c.options.method, c.options.url]),
-    [["bare", "POST", "/api/v1/auth/refresh"]],
+    calls.slice(0, 2).map((c) => [c.label, c.options.method, c.options.url]),
+    [
+      ["bare", "POST", "/api/v1/auth/school/challenges/tx-native/submit"],
+      ["bare", "POST", "/api/v1/auth/refresh"],
+    ],
   );
-  assert.deepEqual(calls[0].options.data, { refreshToken: "rt-1" });
-  calls[0].options.success({ statusCode: 200, data: credential });
+  assert.equal(calls[0].options.withCredentials, undefined);
+  assert.equal(calls[0].options.header, undefined);
+  assert.deepEqual(calls[1].options.data, { refreshToken: "rt-1" });
+  calls[0].options.success({ statusCode: 200, data: txDone });
+  calls[1].options.success({ statusCode: 200, data: credential });
+  assert.deepEqual(await pSubmit.promise, txDone);
   await Promise.all(pending.map((p) => p.promise));
 
   const sessionCalls = [
@@ -99,18 +123,33 @@ test("原生端刷新走公开客户端；会话请求走认证客户端且路�
     api.updateNickname("新名"),
   ];
   assert.deepEqual(
-    calls.slice(1).map((c) => [c.label, c.options.method, c.options.url]),
+    calls.slice(2).map((c) => [c.label, c.options.method, c.options.url]),
     [
       ["authed", "POST", "/api/v1/auth/logout"],
       ["authed", "GET", "/api/v1/auth/me"],
       ["authed", "POST", "/api/v1/auth/me"],
     ],
   );
-  assert.deepEqual(calls[3].options.data, { nickname: "新名" });
-  calls[1].options.success({ statusCode: 204, data: "" });
-  calls[2].options.success({ statusCode: 200, data: profile });
+  assert.deepEqual(calls[4].options.data, { nickname: "新名" });
+  calls[2].options.success({ statusCode: 204, data: "" });
   calls[3].options.success({ statusCode: 200, data: profile });
+  calls[4].options.success({ statusCode: 200, data: profile });
   await Promise.all(sessionCalls.map((p) => p.promise));
+});
+
+test("动态端别函数按当前运行端切换 refresh / logout / updateNickname 通道", async () => {
+  let h5 = false;
+  const { calls, api } = makeApi({ h5: () => h5 });
+  api.updateNickname("安卓名");
+  h5 = true;
+  api.updateNickname("网页名");
+  assert.deepEqual(
+    calls.map((c) => [c.options.method, c.options.url]),
+    [
+      ["POST", "/api/v1/auth/me"],
+      ["PATCH", "/api/v1/auth/me"],
+    ],
+  );
 });
 
 test("H5 模式：刷新、登出与 submit/h5 携带 withCredentials 与 X-Refresh-CSRF 且不注 Bearer；昵称走 PATCH /auth/me", async () => {
@@ -240,6 +279,26 @@ test("凭据与资料守卫拒绝畸形响应及 H5 响应含 refreshToken", asy
       reason: null,
     }),
     true,
+  );
+  assert.equal(
+    isSchoolLoginCredential({
+      id: "tx-1",
+      status: "succeeded",
+      expiresAt: "2026-10-25T12:10:00.000Z",
+      reason: null,
+      credential,
+    }),
+    true,
+  );
+  assert.equal(
+    isSchoolLoginCredential({
+      id: "tx-1",
+      status: "succeeded",
+      expiresAt: "2026-10-25T12:10:00.000Z",
+      reason: null,
+      credential: h5Credential,
+    }),
+    false,
   );
   assert.equal(
     isSchoolLoginH5Credential({

@@ -169,6 +169,10 @@ export const useAuthStore = defineStore("platform-auth", () => {
     }
   }
 
+  function clearNicknameError(): void {
+    nicknameError.value = "";
+  }
+
   /** 回到前台或冷启动后检查本地会话绝对到期时间。 */
   function expireIfNeeded(): boolean {
     return session.expireIfNeeded();
@@ -206,6 +210,7 @@ export const useAuthStore = defineStore("platform-auth", () => {
     logout,
     retryLogout,
     updateNickname,
+    clearNicknameError,
     expireIfNeeded,
     hasStoredSession: () => session.hasStoredSession(),
   };
