@@ -143,6 +143,57 @@ export class ConfigureChannelDto extends IngestionCommandDto {
   @Type(() => SourceSettingsDto)
   settings?: SourceSettingsDto;
 }
+export class SinglePageVerificationEvidenceDto {
+  @ApiProperty({
+    example: "首页上页1下页尾页（全部为不可点文本，无翻页链接）",
+    description: "实测分页控件文本与不可点击状态；不能仅填 next=null",
+  })
+  @IsString()
+  @Length(1, 200)
+  paginationControl!: string;
+
+  @ApiProperty({
+    minimum: 1,
+    maximum: 500,
+    example: 8,
+    description: "单页真实列表可见条目总数",
+  })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  itemCount!: number;
+
+  @ApiProperty({
+    example: "2026-09-09",
+    format: "date",
+    description: "单页常规通知可确认的最早列表日期（不含独立置顶旧文）",
+  })
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  minDate!: string;
+
+  @ApiProperty({
+    example: "2026-12-05",
+    format: "date",
+    description: "单页常规通知可确认的最新列表日期",
+  })
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  maxDate!: string;
+
+  @ApiPropertyOptional({
+    example: "2025-04-20",
+    format: "date",
+    description:
+      "可选；若单页列表含更早置顶通知，单独记录置顶日期而不计入连续历史",
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  pinnedMinDate?: string;
+}
+
 export class VerifyChannelDto extends IngestionCommandDto {
   @ApiProperty({ enum: ["verified", "rejected", "pending"] })
   @IsIn(["verified", "rejected", "pending"])
@@ -161,9 +212,34 @@ export class VerifyChannelDto extends IngestionCommandDto {
   @IsString({ each: true })
   @Length(1, 2048, { each: true })
   sampleUrls!: string[];
-  @ApiProperty({ enum: ["success", "failed", "inconclusive"] })
-  @IsIn(["success", "failed", "inconclusive"])
-  paginationResult!: "success" | "failed" | "inconclusive";
+  @ApiProperty({ enum: ["success", "single-page", "failed", "inconclusive"] })
+  @IsIn(["success", "single-page", "failed", "inconclusive"])
+  paginationResult!: "success" | "single-page" | "failed" | "inconclusive";
+  @ApiPropertyOptional({ type: SinglePageVerificationEvidenceDto })
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => SinglePageVerificationEvidenceDto)
+  singlePageEvidence?: SinglePageVerificationEvidenceDto;
+}
+
+export class ChannelVerificationRecordDto {
+  @ApiPropertyOptional({ enum: ["verified", "rejected", "pending"] })
+  status?: string;
+  @ApiPropertyOptional({ format: "date" }) checkedAt?: string;
+  @ApiPropertyOptional({ type: [String] }) sampleUrls?: string[];
+  @ApiPropertyOptional({
+    enum: ["success", "single-page", "failed", "inconclusive"],
+  })
+  paginationResult?: string;
+  @ApiPropertyOptional({ type: SinglePageVerificationEvidenceDto })
+  singlePageEvidence?: SinglePageVerificationEvidenceDto;
+  @ApiPropertyOptional({ enum: ["single-page-only"] })
+  coverageScope?: string;
+  @ApiPropertyOptional() coverageLimitation?: string;
+  @ApiPropertyOptional() reason?: string;
+  @ApiPropertyOptional() checkedBy?: string;
+  @ApiPropertyOptional({ format: "date-time" }) recordedAt?: string;
 }
 export class IngestionPageQueryDto {
   @ApiPropertyOptional({ default: 1 })
@@ -309,7 +385,8 @@ export class IngestionChannelDefinitionDto {
   selectors!: Record<string, string>;
 }
 export class IngestionChannelStateDto {
-  @ApiPropertyOptional({ type: [Object] }) verification?: unknown[];
+  @ApiPropertyOptional({ type: [ChannelVerificationRecordDto] })
+  verification?: ChannelVerificationRecordDto[];
   @ApiProperty({ type: String, nullable: true }) backoffUntil!: string | null;
   @ApiProperty() failureCount!: number;
   @ApiProperty() id!: string;
@@ -340,7 +417,8 @@ export class IngestionChannelStateDto {
   };
 }
 export class IngestionChannelMutationDto extends IngestionChannelDefinitionDto {
-  @ApiPropertyOptional({ type: [Object] }) verification?: unknown[];
+  @ApiPropertyOptional({ type: [ChannelVerificationRecordDto] })
+  verification?: ChannelVerificationRecordDto[];
   @ApiProperty() enabled!: boolean;
   @ApiProperty({ type: SourceSettingsDto }) settings!: SourceSettingsDto;
   @ApiProperty() baseline!: string;

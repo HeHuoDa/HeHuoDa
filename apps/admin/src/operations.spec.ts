@@ -138,6 +138,28 @@ it("栏目操作使用登记来源和栏目路径，保留核验与基线命令"
       body: command,
     },
   );
+  const singlePageCommand = {
+    status: "verified" as const,
+    checkedAt: "2026-12-07",
+    sampleUrls: ["https://yyx.sicau.edu.cn/info/1058/9372.htm"],
+    paginationResult: "single-page" as const,
+    singlePageEvidence: {
+      paginationControl: "首页上页1下页尾页",
+      itemCount: 8,
+      minDate: "2026-09-09",
+      maxDate: "2026-12-05",
+    },
+    reason: "单页栏目核验通过",
+    operationId: "op-single",
+  };
+  await service.verify("horticulture", "default", singlePageCommand);
+  expect(request).toHaveBeenLastCalledWith(
+    "/ingestion/sources/horticulture/channels/default/verification",
+    {
+      method: "PUT",
+      body: singlePageCommand,
+    },
+  );
   await service.configure("source", "channel", {
     baseline: "baseline",
     enabled: false,

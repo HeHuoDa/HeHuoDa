@@ -678,4 +678,62 @@ describe("多栏目任务、全局预算与公平持续扫描", () => {
       await runner.scan({ sourceId: source.id, phase: "fresh" }),
     ).toMatchObject({ status: "partial", counts: { failed: 0 } });
   });
+  it("单页栏目本地 backfill 扫描到达单页末尾即结束，且不伪造多页翻页", async () => {
+    const horticulture = sources.find((item) => item.id === "horticulture")!;
+    await db.pool.query(
+      "UPDATE ingestion_sources SET enabled=true WHERE id='horticulture'",
+    );
+    await db.pool.query(
+      "UPDATE ingestion_channels SET enabled=true,verification_status='verified',activated_on='2026-10-28' WHERE source_id='horticulture' AND id='default'",
+    );
+    const singlePageHtml = `<ul><li id="line_u10_0"><div class="date"><p class="str">2026-10</p><p>21</p></div><div class="xwdd"><h1><a href="../info/1058/9372.htm">2026年测试竞赛报名通知</a></h1></div></li></ul><div class="pb_sys_common"><span class="p_pages"><span class="p_first_d p_fun_d">首页</span><span class="p_prev_d p_fun_d">上页</span><span class="p_no_d">1</span><span class="p_next_d p_fun_d">下页</span><span class="p_last_d p_fun_d">尾页</span></span></div>`;
+    const articleHtml = `<form name="_newscontent_fromname"><div class="content"><h3>2026年测试竞赛报名通知</h3><span class="pr">发布日期：2026-10-21</span><div id="vsb_content_2" class="content"><div class="v_news_content"><p>各位同学：现举办2026年测试竞赛校内选拔赛，报名截止2026年10月30日。</p></div></div></div></form>`;
+    const requests: string[] = [];
+    const runner = new IngestionRunner(
+      db.pool,
+      (s, l) =>
+        new BoundedFetcher(
+          s,
+          l,
+          async (u) => {
+            requests.push(u.toString());
+            return {
+              status: u.pathname === "/robots.txt" ? 404 : 200,
+              headers: {},
+              body: new TextEncoder().encode(
+                u.pathname === "/robots.txt"
+                  ? ""
+                  : u.toString() === horticulture.listUrl
+                    ? singlePageHtml
+                    : articleHtml,
+              ),
+            };
+          },
+          () => clock,
+          async (ms) => {
+            clock += ms;
+          },
+        ),
+      () => new Date(clock),
+    );
+    const result = await runner.scan({
+      sourceId: "horticulture",
+      channelId: "default",
+      phase: "backfill",
+    });
+    expect(result).toMatchObject({
+      status: "succeeded",
+      source: "horticulture",
+      channelId: "default",
+      phase: "backfill",
+      budgetUsage: { pages: 1 },
+      cursor: { pages: [], pending: [] },
+      counts: { discovered: 1, new: 1, failed: 0 },
+    });
+    expect(requests).toEqual([
+      "https://yyx.sicau.edu.cn/robots.txt",
+      "https://yyx.sicau.edu.cn/xyxw/xytz.htm",
+      "https://yyx.sicau.edu.cn/info/1058/9372.htm",
+    ]);
+  });
 });

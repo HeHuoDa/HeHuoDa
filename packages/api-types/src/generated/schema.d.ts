@@ -1698,6 +1698,53 @@ export interface components {
                 [key: string]: string;
             };
         };
+        SinglePageVerificationEvidenceDto: {
+            /**
+             * @description 实测分页控件文本与不可点击状态；不能仅填 next=null
+             * @example 首页上页1下页尾页（全部为不可点文本，无翻页链接）
+             */
+            paginationControl: string;
+            /**
+             * @description 单页真实列表可见条目总数
+             * @example 8
+             */
+            itemCount: number;
+            /**
+             * Format: date
+             * @description 单页常规通知可确认的最早列表日期（不含独立置顶旧文）
+             * @example 2026-09-09
+             */
+            minDate: string;
+            /**
+             * Format: date
+             * @description 单页常规通知可确认的最新列表日期
+             * @example 2026-12-05
+             */
+            maxDate: string;
+            /**
+             * Format: date
+             * @description 可选；若单页列表含更早置顶通知，单独记录置顶日期而不计入连续历史
+             * @example 2025-04-20
+             */
+            pinnedMinDate?: string;
+        };
+        ChannelVerificationRecordDto: {
+            /** @enum {string} */
+            status?: "verified" | "rejected" | "pending";
+            /** Format: date */
+            checkedAt?: string;
+            sampleUrls?: string[];
+            /** @enum {string} */
+            paginationResult?: "success" | "single-page" | "failed" | "inconclusive";
+            singlePageEvidence?: components["schemas"]["SinglePageVerificationEvidenceDto"];
+            /** @enum {string} */
+            coverageScope?: "single-page-only";
+            coverageLimitation?: string;
+            reason?: string;
+            checkedBy?: string;
+            /** Format: date-time */
+            recordedAt?: string;
+        };
         SourceSettingsDto: {
             maxPages?: number;
             frequencyMinutes?: number;
@@ -1708,7 +1755,7 @@ export interface components {
             bytes?: number;
         };
         IngestionChannelStateDto: {
-            verification?: Record<string, never>[];
+            verification?: components["schemas"]["ChannelVerificationRecordDto"][];
             backoffUntil: string | null;
             failureCount: number;
             id: string;
@@ -1891,7 +1938,7 @@ export interface components {
             selectors: {
                 [key: string]: string;
             };
-            verification?: Record<string, never>[];
+            verification?: components["schemas"]["ChannelVerificationRecordDto"][];
             enabled: boolean;
             settings: components["schemas"]["SourceSettingsDto"];
             baseline: string;
@@ -1919,7 +1966,8 @@ export interface components {
             /** @description 已核验的公开通知样本 URL */
             sampleUrls: string[];
             /** @enum {string} */
-            paginationResult: "success" | "failed" | "inconclusive";
+            paginationResult: "success" | "single-page" | "failed" | "inconclusive";
+            singlePageEvidence?: components["schemas"]["SinglePageVerificationEvidenceDto"];
         };
         IngestionRunsDto: {
             items: components["schemas"]["IngestionRunDto"][];

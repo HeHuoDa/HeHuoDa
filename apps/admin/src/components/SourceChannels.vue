@@ -37,6 +37,17 @@ const channels = computed(() =>
 const current = computed(() =>
   channels.value.find((c) => c.key === selection.value),
 );
+const currentChannelDef = computed(() =>
+  current.value?.source.channels.find(
+    (c) => c.id === current.value?.channel.id,
+  ),
+);
+const isSinglePageChannel = computed(
+  () => currentChannelDef.value?.pagination?.mode === "single-page",
+);
+const latestVerification = computed(() =>
+  current.value?.channel.verification?.at(-1),
+);
 // 与 admin-ingestion.service.ts sourceDetail 的 coverage 聚合形状对应。
 type PhaseCoverage = {
   total: number;
@@ -71,12 +82,20 @@ const verification = ref<Schema["VerifyChannelDto"]>({
   reason: "",
 });
 const sampleUrls = ref("");
+const singlePageEvidence = ref({
+  paginationControl: "",
+  itemCount: 1,
+  minDate: "",
+  maxDate: "",
+  pinnedMinDate: "",
+});
 const snapshot = () =>
   JSON.stringify({
     settings: settings.value,
     enabled: enabled.value,
     verification: verification.value,
     sampleUrls: sampleUrls.value,
+    singlePageEvidence: singlePageEvidence.value,
   });
 const dirty = computed(() => !!initial.value && snapshot() !== initial.value);
 let epoch = 0;
@@ -106,6 +125,13 @@ function reset() {
     reason: "",
   };
   sampleUrls.value = "";
+  singlePageEvidence.value = {
+    paginationControl: "",
+    itemCount: 1,
+    minDate: "",
+    maxDate: "",
+    pinnedMinDate: "",
+  };
   initial.value = snapshot();
   stale.value = false;
   dialog.value = false;
@@ -153,17 +179,81 @@ let command: {
 function open(kind: "verify" | "configure") {
   if (!current.value || busy.value || stale.value) return;
   error.value = "";
-  if (
-    kind === "verify" &&
-    (!validDate(verification.value.checkedAt) || !sampleUrls.value.trim())
-  ) {
-    error.value = "请填写有效核验日期和公开样本 URL。";
-    return;
+  const urls = sampleUrls.value.split(/\s+/).filter(Boolean);
+  if (kind === "verify") {
+    if (!validDate(verification.value.checkedAt) || !urls.length) {
+      error.value = "请填写有效核验日期和公开样本 URL。";
+      return;
+    }
+    if (
+      verification.value.paginationResult === "single-page" &&
+      !isSinglePageChannel.value
+    ) {
+      error.value = "当前栏目未登记为单页模式，不能选择 single-page。";
+      return;
+    }
+    if (
+      verification.value.status === "verified" &&
+      isSinglePageChannel.value &&
+      verification.value.paginationResult !== "single-page"
+    ) {
+      error.value = "单页栏目核验通过须选择 single-page 并填写单页证据。";
+      return;
+    }
+    if (
+      verification.value.status === "verified" &&
+      verification.value.paginationResult === "single-page"
+    ) {
+      const ev = singlePageEvidence.value;
+      const control = ev.paginationControl.trim();
+      if (!control || /^next\s*=\s*null$/i.test(control)) {
+        error.value =
+          "单页核验不能仅填 next=null，请填写实测分页控件文案（如不可点翻页按钮）。";
+        return;
+      }
+      if (
+        !Number.isInteger(ev.itemCount) ||
+        ev.itemCount < urls.length ||
+        ev.itemCount > 500
+      ) {
+        error.value = "单页列表条目数须为不小于样本数的 1–500 整数。";
+        return;
+      }
+      if (
+        !validDate(ev.minDate) ||
+        !validDate(ev.maxDate) ||
+        ev.minDate > ev.maxDate ||
+        ev.maxDate > verification.value.checkedAt
+      ) {
+        error.value = "请填写有效的单页常规日期范围，且不得晚于核验日期。";
+        return;
+      }
+      if (
+        ev.pinnedMinDate &&
+        (!validDate(ev.pinnedMinDate) || ev.pinnedMinDate > ev.minDate)
+      ) {
+        error.value = "置顶更早日期须为有效日期，且不晚于常规最早日期。";
+        return;
+      }
+    }
   }
   if (kind === "configure" && validateSettings(settings.value)) {
     error.value = validateSettings(settings.value)!;
     return;
   }
+  const evidence =
+    verification.value.paginationResult === "single-page" &&
+    singlePageEvidence.value.paginationControl.trim()
+      ? {
+          paginationControl: singlePageEvidence.value.paginationControl.trim(),
+          itemCount: singlePageEvidence.value.itemCount,
+          minDate: singlePageEvidence.value.minDate,
+          maxDate: singlePageEvidence.value.maxDate,
+          ...(singlePageEvidence.value.pinnedMinDate
+            ? { pinnedMinDate: singlePageEvidence.value.pinnedMinDate }
+            : {}),
+        }
+      : undefined;
   command = {
     source: current.value.source.id,
     channel: current.value.channel.id,
@@ -172,7 +262,8 @@ function open(kind: "verify" | "configure") {
       kind === "verify"
         ? {
             ...toRaw(verification.value),
-            sampleUrls: sampleUrls.value.split(/\s+/).filter(Boolean),
+            sampleUrls: urls,
+            ...(evidence ? { singlePageEvidence: evidence } : {}),
             operationId: crypto.randomUUID(),
             reason: "",
           }
@@ -351,6 +442,29 @@ void load();
             </tbody>
           </table>
         </div>
+        <p v-if="isSinglePageChannel" class="coverage-limit">
+          单页限制：仅限单页列表（无多页翻页），回补只检查当前单页可见通知，不代表首年
+          366 天完整历史覆盖。
+        </p>
+        <p v-if="latestVerification?.singlePageEvidence" class="coverage-limit">
+          最近单页核验实况：{{
+            latestVerification.singlePageEvidence.itemCount
+          }}
+          条 · 常规日期
+          {{ latestVerification.singlePageEvidence.minDate }} 至
+          {{ latestVerification.singlePageEvidence.maxDate
+          }}<template
+            v-if="latestVerification.singlePageEvidence.pinnedMinDate"
+          >
+            （含更早置顶
+            {{
+              latestVerification.singlePageEvidence.pinnedMinDate
+            }}，不计入连续历史）
+          </template>
+          · 分页控件：{{
+            latestVerification.singlePageEvidence.paginationControl
+          }}
+        </p>
         <p>
           fresh
           完成只表示首页检查；历史范围完成也不表示学院全站覆盖。轮次结束、扫描完成和按时结束分别核对。
@@ -386,13 +500,81 @@ void load();
             <label
               >分页结果<select v-model="verification.paginationResult">
                 <option value="inconclusive">未确定</option>
-                <option value="success">成功</option>
+                <option value="success" :disabled="isSinglePageChannel">
+                  成功{{ isSinglePageChannel ? "（单页栏目请选单页）" : "" }}
+                </option>
+                <option value="single-page" :disabled="!isSinglePageChannel">
+                  单页{{
+                    isSinglePageChannel
+                      ? "（仅限单页可见通知）"
+                      : "（仅已登记单页栏目可用）"
+                  }}
+                </option>
                 <option value="failed">失败</option>
               </select></label
             >
             <label
               >公开赛事样本 URL（逐行）<textarea v-model="sampleUrls" />
             </label>
+            <template
+              v-if="
+                isSinglePageChannel &&
+                verification.paginationResult === 'single-page'
+              "
+            >
+              <div class="field-stack wide-field">
+                <label for="sp-pagination-control">分页控件实况</label>
+                <span id="sp-control-hint" class="field-hint"
+                  >填写实测分页控件文本与不可点状态（如「首页上页1下页尾页（无翻页链接）」），不能仅填
+                  next=null。</span
+                >
+                <input
+                  id="sp-pagination-control"
+                  v-model="singlePageEvidence.paginationControl"
+                  type="text"
+                  maxlength="200"
+                  aria-describedby="sp-control-hint"
+                />
+              </div>
+              <div class="field-stack">
+                <label for="sp-item-count">列表条目数</label>
+                <input
+                  id="sp-item-count"
+                  v-model.number="singlePageEvidence.itemCount"
+                  type="number"
+                  min="1"
+                  max="500"
+                />
+              </div>
+              <div class="field-stack">
+                <label for="sp-min-date">常规最早日期</label>
+                <input
+                  id="sp-min-date"
+                  v-model="singlePageEvidence.minDate"
+                  type="date"
+                />
+              </div>
+              <div class="field-stack">
+                <label for="sp-max-date">常规最新日期</label>
+                <input
+                  id="sp-max-date"
+                  v-model="singlePageEvidence.maxDate"
+                  type="date"
+                />
+              </div>
+              <div class="field-stack wide-field">
+                <label for="sp-pinned-min-date">置顶更早日期（可选）</label>
+                <span id="sp-pinned-hint" class="field-hint"
+                  >若列表含独立置顶旧文请单独记录，不计入连续历史范围。</span
+                >
+                <input
+                  id="sp-pinned-min-date"
+                  v-model="singlePageEvidence.pinnedMinDate"
+                  type="date"
+                  aria-describedby="sp-pinned-hint"
+                />
+              </div>
+            </template>
           </div>
           <ElButton @click="open('verify')">确认登记核验</ElButton>
         </fieldset>
@@ -431,8 +613,42 @@ select,
 textarea {
   max-width: 100%;
 }
+.review-fields select {
+  border: 1px solid #cbd7cf;
+  border-radius: 6px;
+  padding: 9px;
+  min-width: 0;
+  width: 100%;
+  color: #243d32;
+  background: white;
+  font: inherit;
+}
+.field-stack {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  align-content: start;
+}
+.field-hint {
+  font-size: 11px;
+  line-height: 1.5;
+  color: #56655c;
+}
+.coverage-limit {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-left: 3px solid #9bbba5;
+  background: #f5f8f3;
+  font-size: 12px;
+  line-height: 1.6;
+}
 details ul {
   max-height: 360px;
   overflow: auto;
+}
+@media (max-width: 640px) {
+  .review-fields {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

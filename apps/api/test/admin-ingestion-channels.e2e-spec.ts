@@ -718,4 +718,292 @@ describe("管理采集栏目核验与调度 API", () => {
       ]);
     }
   });
+
+  it("单页核验仅允许园艺与商旅默认栏目，拒绝伪造翻页与多页来源绕过，并正确启用与扫描覆盖", async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const horticultureUrl =
+      "admin/ingestion/sources/horticulture/channels/default";
+    const businessUrl =
+      "admin/ingestion/sources/business-tourism/channels/default";
+
+    const resetColleges = async () => {
+      for (const id of [
+        "horticulture",
+        "business-tourism",
+        "landscape-architecture",
+      ]) {
+        await test.pool.query(
+          `UPDATE ingestion_channels SET enabled=false,settings='{}'::jsonb,
+            verification_status='pending',verification='[]'::jsonb,
+            verified_at=NULL,verified_by=NULL,activated_on=NULL
+           WHERE source_id=$1 AND id='default'`,
+          [id],
+        );
+        await test.pool.query(
+          "UPDATE ingestion_sources SET enabled=false,settings='{}'::jsonb WHERE id=$1",
+          [id],
+        );
+      }
+    };
+
+    try {
+      await resetColleges();
+
+      // 1. 多页来源 / 未声明单页的栏目不能用 single-page 结论跳过分页核验
+      for (const [targetSource, targetChannel, url] of [
+        [sourceId, channelId, sampleUrl],
+        [
+          "landscape-architecture",
+          "default",
+          "https://fjylxy.sicau.edu.cn/info/1046/55091.htm",
+        ],
+      ] as const) {
+        const res = await test.request(
+          "PUT",
+          `admin/ingestion/sources/${targetSource}/channels/${targetChannel}/verification`,
+          {
+            status: "verified",
+            checkedAt: today,
+            sampleUrls: [url],
+            paginationResult: "single-page",
+            singlePageEvidence: {
+              paginationControl: "首页上页1下页尾页",
+              itemCount: 3,
+              minDate: "2026-10-15",
+              maxDate: today,
+            },
+            operationId: randomUUID(),
+            reason: "未声明单页的多页栏目不应允许 single-page 核验",
+          },
+          authHeaders(),
+        );
+        expect(res.statusCode).toBe(400);
+      }
+
+      // 2. 园艺拒绝 failed / inconclusive / success、缺证据、仅 next=null、无效样本路径或日期
+      for (const badBody of [
+        {
+          paginationResult: "failed",
+          sampleUrls: ["https://yyx.sicau.edu.cn/info/1058/9372.htm"],
+        },
+        {
+          paginationResult: "inconclusive",
+          sampleUrls: ["https://yyx.sicau.edu.cn/info/1058/9372.htm"],
+        },
+        {
+          paginationResult: "success",
+          sampleUrls: ["https://yyx.sicau.edu.cn/info/1058/9372.htm"],
+        },
+        {
+          paginationResult: "single-page",
+          sampleUrls: ["https://yyx.sicau.edu.cn/info/1058/9372.htm"],
+        },
+        {
+          paginationResult: "single-page",
+          sampleUrls: ["https://yyx.sicau.edu.cn/info/1058/9372.htm"],
+          singlePageEvidence: {
+            paginationControl: "next=null",
+            itemCount: 8,
+            minDate: "2026-09-09",
+            maxDate: today,
+          },
+        },
+        {
+          paginationResult: "single-page",
+          sampleUrls: [
+            "https://yyx.sicau.edu.cn/info/1058/9372.htm",
+            "https://yyx.sicau.edu.cn/info/1058/22693.htm",
+          ],
+          singlePageEvidence: {
+            paginationControl: "首页上页1下页尾页",
+            itemCount: 1,
+            minDate: "2026-09-09",
+            maxDate: today,
+          },
+        },
+        {
+          paginationResult: "single-page",
+          sampleUrls: ["https://yyx.sicau.edu.cn/info/1058/9372.htm"],
+          singlePageEvidence: {
+            paginationControl: "首页上页1下页尾页",
+            itemCount: 8,
+            minDate: "2026-12-05",
+            maxDate: "2026-09-09",
+          },
+        },
+        {
+          paginationResult: "single-page",
+          sampleUrls: ["https://other.sicau.edu.cn/info/1058/9372.htm"],
+          singlePageEvidence: {
+            paginationControl: "首页上页1下页尾页",
+            itemCount: 8,
+            minDate: "2026-09-09",
+            maxDate: today,
+          },
+        },
+        {
+          paginationResult: "single-page",
+          sampleUrls: ["https://yyx.sicau.edu.cn/xyxw/xytz.htm"],
+          singlePageEvidence: {
+            paginationControl: "首页上页1下页尾页",
+            itemCount: 8,
+            minDate: "2026-09-09",
+            maxDate: today,
+          },
+        },
+      ]) {
+        const res = await test.request(
+          "PUT",
+          `${horticultureUrl}/verification`,
+          {
+            status: "verified",
+            checkedAt: today,
+            operationId: randomUUID(),
+            reason: "单页核验无效输入应被拒绝",
+            ...badBody,
+          },
+          authHeaders(),
+        );
+        expect(res.statusCode).toBe(400);
+      }
+
+      // 3. 两院真实单页样本通过，写审计并回读，且允许启用栏目
+      const horticulturePayload = {
+        status: "verified",
+        checkedAt: today,
+        sampleUrls: [
+          "https://yyx.sicau.edu.cn/info/1058/9372.htm",
+          "https://yyx.sicau.edu.cn/info/1058/22633.htm",
+        ],
+        paginationResult: "single-page",
+        singlePageEvidence: {
+          paginationControl:
+            "首页上页1下页尾页（全部为不可点文本，无翻页链接）",
+          itemCount: 8,
+          minDate: "2026-09-09",
+          maxDate: today,
+        },
+        operationId: randomUUID(),
+        reason: "园艺学院单页实测核验通过",
+      };
+      const hVerify = await test.request(
+        "PUT",
+        `${horticultureUrl}/verification`,
+        horticulturePayload,
+        authHeaders(),
+      );
+      expect(hVerify.statusCode).toBe(200);
+      expect(hVerify.json()).toMatchObject({
+        id: "default",
+        verificationStatus: "verified",
+        enabled: false,
+      });
+      // 幂等重放返回相同响应
+      const hReplay = await test.request(
+        "PUT",
+        `${horticultureUrl}/verification`,
+        horticulturePayload,
+        authHeaders(),
+      );
+      expect(hReplay.statusCode).toBe(200);
+      expect(hReplay.json()).toEqual(hVerify.json());
+
+      const hReadback = (
+        await test.request(
+          "GET",
+          "admin/ingestion/sources/horticulture",
+          undefined,
+          { cookie },
+        )
+      ).json();
+      expect(hReadback.channelStates[0]).toMatchObject({
+        verificationStatus: "verified",
+        verification: [
+          expect.objectContaining({
+            status: "verified",
+            paginationResult: "single-page",
+            coverageScope: "single-page-only",
+            singlePageEvidence: horticulturePayload.singlePageEvidence,
+          }),
+        ],
+      });
+
+      const bVerify = await test.request(
+        "PUT",
+        `${businessUrl}/verification`,
+        {
+          status: "verified",
+          checkedAt: today,
+          sampleUrls: [
+            "https://slxy.sicau.edu.cn/info/1053/20017.htm",
+            "https://slxy.sicau.edu.cn/info/1053/19967.htm",
+          ],
+          paginationResult: "single-page",
+          singlePageEvidence: {
+            paginationControl:
+              "首页上页下页尾页（全部为不可点文本，无翻页链接）",
+            itemCount: 10,
+            minDate: "2026-09-22",
+            maxDate: "2026-11-20",
+            pinnedMinDate: "2025-04-20",
+          },
+          operationId: randomUUID(),
+          reason: "商旅学院单页实测核验通过（含1条置顶与9条常规通知）",
+        },
+        authHeaders(),
+      );
+      expect(bVerify.statusCode).toBe(200);
+
+      // 启用已核验单页栏目
+      const hEnable = await test.request(
+        "PATCH",
+        horticultureUrl,
+        {
+          enabled: true,
+          baseline: hVerify.json().baseline,
+          operationId: randomUUID(),
+          reason: "启用单页核验通过的园艺学院默认栏目",
+        },
+        authHeaders(),
+      );
+      expect(hEnable.statusCode).toBe(200);
+      expect(hEnable.json().enabled).toBe(true);
+      expect(hEnable.json().activatedOn).toBeTruthy();
+
+      // 4. 本地单页 backfill 任务完成后，覆盖范围明确标为 single-page-only，不标为 list-traversal
+      const taskId = randomUUID();
+      await test.pool.query(
+        `INSERT INTO ingestion_scan_tasks(id,source_id,channel_id,phase,from_date,to_date,config_hash,status,cursor)
+         VALUES($1,'horticulture','default','backfill','2025-12-07','2026-12-07','single-page-fixture','succeeded',$2)`,
+        [
+          taskId,
+          {
+            pending: [],
+            pages: [],
+            seen: ["https://yyx.sicau.edu.cn/xyxw/xytz.htm"],
+          },
+        ],
+      );
+      const withCoverage = (
+        await test.request(
+          "GET",
+          "admin/ingestion/sources/horticulture",
+          undefined,
+          { cookie },
+        )
+      ).json();
+      expect(withCoverage.channelStates[0].coverage.backfill.ranges).toEqual([
+        expect.objectContaining({
+          status: "succeeded",
+          completed: true,
+          scope: "single-page-only",
+        }),
+      ]);
+      await test.pool.query("DELETE FROM ingestion_scan_tasks WHERE id=$1", [
+        taskId,
+      ]);
+    } finally {
+      await resetColleges();
+    }
+  });
 });
