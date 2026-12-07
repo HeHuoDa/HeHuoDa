@@ -557,7 +557,7 @@ export class SchoolLoginService implements OnApplicationShutdown {
     await this.maintain();
     const holderHash = hashToken(holderToken);
     const phone = input.phone.trim();
-    const existing = await this.transaction(async (tx) => {
+    await this.transaction(async (tx) => {
       const row = await this.owned(tx, id, holderHash);
       if (row.status !== "waiting")
         throw createApiError(
@@ -567,9 +567,7 @@ export class SchoolLoginService implements OnApplicationShutdown {
         );
       if (row.challengeVersion !== input.challengeVersion)
         throw createApiError(409, "CAMPUS_STALE_CHALLENGE", "验证码版本已变化");
-      return row;
     });
-    void existing;
     const settings = this.requireEnabled(this.clock.now()).settings;
     this.assertConsent(input.consentVersion);
     const phoneCooldownSubject = subjectIndex(

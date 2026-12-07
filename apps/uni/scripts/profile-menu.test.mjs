@@ -782,8 +782,14 @@ test("H5 登录态读取只读学校资料与个人补充资料，支持编辑�
     assert.match(view.text(), /计算机科学与技术/);
     assert.match(view.text(), /计科2401/);
 
-    // 清空三项选填字段
+    // 清空三项选填字段；同时校验超过 60 字不会发出保存请求
     await view.clickButton("编辑个人资料");
+    await view.input("student-major", "专".repeat(61));
+    await view.clickButton("保存资料");
+    await nextTick();
+    assert.match(view.text(), /专业名称最多 60 个字/);
+    assert.equal(getReqs().at(-1), patchReq, "前端超长校验失败不得发请求");
+
     await view.pick("student-collegeId", "");
     await view.input("student-major", "   ");
     await view.input("student-className", "");
@@ -817,6 +823,57 @@ test("H5 登录态读取只读学校资料与个人补充资料，支持编辑�
     await tick();
     await nextTick();
     assert.doesNotMatch(view.text(), /计科2401/);
+  } finally {
+    cleanup(view);
+  }
+});
+
+test("学生资料读取失败时禁止打开编辑弹窗，防止空草稿覆盖服务端原有资料", async () => {
+  const getReqs = installPlatform("web");
+  setActivePinia(createPinia());
+  const auth = useAuthStore();
+
+  const loginPending = auth.applySchoolLogin({
+    kind: "active",
+    user: { id: "u-err", nickname: "禾伙搭用户", status: "active" },
+    accessToken: "at-err",
+    accessExpiresAt: "2099-01-01T00:15:00.000Z",
+    sessionExpiresAt: "2099-02-01T00:00:00.000Z",
+  });
+  await tick();
+  getReqs()
+    .at(-1)
+    .success({
+      statusCode: 200,
+      data: {
+        user: { id: "u-err", nickname: "禾伙搭用户", status: "active" },
+        campus: {
+          status: "valid",
+          termId: null,
+          verifiedAt: null,
+          validUntil: null,
+        },
+        availability: { teaming: false },
+      },
+    });
+  await loginPending;
+
+  const view = await mountOverview("H5");
+  try {
+    await tick();
+    const stuReq = getReqs().find(
+      (r) => r.url === "/api/v1/auth/student-profile",
+    );
+    stuReq.fail({ errMsg: "request:fail" });
+    await tick();
+    await nextTick();
+    const disabledEditBtn = view.app.find(
+      (n) =>
+        (n.type === "button" || n.props.role === "button") &&
+        textOf(n).includes("待资料读取完成后可编辑"),
+    );
+    assert.ok(disabledEditBtn);
+    assert.equal(disabledEditBtn.props["aria-disabled"], true);
   } finally {
     cleanup(view);
   }

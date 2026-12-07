@@ -263,7 +263,7 @@ function ensureStudentProfileLoaded() {
 }
 
 async function openStudentEditor() {
-  if (!auth.authenticated) return;
+  if (!auth.authenticated || !auth.studentProfile) return;
   feedback.value = "";
   auth.clearStudentProfileSaveError();
   studentFieldErrors.value = {};
@@ -290,8 +290,8 @@ async function saveStudentProfile() {
   const major = studentDraft.value.major.trim();
   const className = studentDraft.value.className.trim();
   const nextErrors: { major?: string; className?: string } = {};
-  if (major.length > 64) nextErrors.major = "专业名称最多 64 个字";
-  if (className.length > 64) nextErrors.className = "班级名称最多 64 个字";
+  if (major.length > 60) nextErrors.major = "专业名称最多 60 个字";
+  if (className.length > 60) nextErrors.className = "班级名称最多 60 个字";
   studentFieldErrors.value = nextErrors;
   if (Object.keys(nextErrors).length > 0) {
     studentFocusField.value = nextErrors.major ? "major" : "className";
@@ -560,9 +560,11 @@ onBeforeUnmount(unregister);
         <view class="student-card__actions">
           <FormButton
             variant="secondary"
-            :disabled="auth.studentProfilePending && !auth.studentProfile"
+            :disabled="!auth.studentProfile"
             @click="openStudentEditor"
-            >编辑个人资料</FormButton
+            >{{
+              auth.studentProfile ? "编辑个人资料" : "待资料读取完成后可编辑"
+            }}</FormButton
           >
         </view>
       </view>
@@ -594,7 +596,7 @@ onBeforeUnmount(unregister);
 
     <view class="mt-6 text-xs text-muted">
       <text v-if="auth.authenticated"
-        >账号昵称与校园身份状态来自服务端；专业、年级、技能与简介仅保留在当前会话内，收藏不会因退出或重新登录而清空。</text
+        >账号昵称、学校认证资料与个人补充资料均保存于服务端且仅本人可见；本地临时收藏不会因退出或重新登录而清空。</text
       >
       <text v-else
         >当前游客浏览，专业、年级、技能与简介为会话示例，编辑仅影响本次会话。</text
@@ -738,8 +740,8 @@ onBeforeUnmount(unregister);
           v-model="studentDraft.major"
           label="专业（选填）"
           placeholder="请输入专业名称，留空即清空"
-          :maxlength="64"
-          hint="最多 64 个字；留空保存即可清空。"
+          :maxlength="60"
+          hint="最多 60 个字；留空保存即可清空。"
           :error="studentFieldErrors.major"
           :disabled="auth.studentProfileSavePending"
           :focus="studentFocusField === 'major'"
@@ -755,8 +757,8 @@ onBeforeUnmount(unregister);
           v-model="studentDraft.className"
           label="班级（选填）"
           placeholder="请输入班级，留空即清空"
-          :maxlength="64"
-          hint="最多 64 个字；留空保存即可清空。"
+          :maxlength="60"
+          hint="最多 60 个字；留空保存即可清空。"
           :error="studentFieldErrors.className"
           :disabled="auth.studentProfileSavePending"
           :focus="studentFocusField === 'className'"

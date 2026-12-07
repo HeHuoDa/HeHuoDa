@@ -1158,8 +1158,8 @@ defineExpose({
   flex: 0 0 auto;
   width: auto;
   min-width: 102px;
-  height: 42px;
-  min-height: 42px;
+  height: 44px;
+  min-height: 44px;
   padding: 0 12px;
   border: 1px solid var(--login-input-border);
   border-radius: 9px;
