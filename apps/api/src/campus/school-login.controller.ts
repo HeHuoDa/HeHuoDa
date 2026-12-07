@@ -31,6 +31,9 @@ import {
   SchoolLoginCredentialDto,
   SchoolLoginH5CredentialDto,
   SchoolLoginHolderQueryDto,
+  SchoolLoginSmsSendDto,
+  SchoolLoginSmsSendResponseDto,
+  SchoolLoginSmsSubmitDto,
   SchoolLoginSubmitDto,
   SchoolLoginTransactionDto,
 } from "./school-login.dto.js";
@@ -83,7 +86,7 @@ export class SchoolLoginController {
   @HttpCode(200)
   @Header("Cache-Control", "no-store")
   @ApiOperation({
-    summary: "提交姓名、学号、密码与验证码；成功时一次性签发原生 Bearer 会话",
+    summary: "提交学号、密码与验证码；成功时一次性签发原生 Bearer 会话",
   })
   @ApiOkResponse({ type: SchoolLoginCredentialDto })
   submit(
@@ -103,40 +106,10 @@ export class SchoolLoginController {
     );
   }
 
-  @Post("challenges/:id/submit/h5")
-  @HttpCode(200)
-  @Header("Cache-Control", "no-store")
-  @ApiOperation({
-    summary:
-      "H5 提交姓名、学号、密码与验证码；成功时通过 HttpOnly Cookie 下发刷新凭据，JSON 仅返回短期访问凭据",
-  })
-  @ApiHeader({
-    name: "Origin",
-    required: false,
-    description: "精确匹配允许的 H5 Origin（缺失时回退检查 Referer 源）",
-  })
-  @ApiHeader({
-    name: "X-Refresh-CSRF",
-    required: true,
-    description: "固定 CSRF 防护头，值为 1",
-  })
-  @ApiOkResponse({ type: SchoolLoginH5CredentialDto })
-  async submitH5(
-    @Req() request: FastifyRequest,
-    @Res({ passthrough: true }) reply: FastifyReply,
-    @Param("id") id: string,
-    @Body() body: SchoolLoginSubmitDto,
-  ): Promise<SchoolLoginH5CredentialDto> {
-    this.service.assertH5Security(request.headers);
-    const { holderToken, ...input } = body;
-    const result = await this.service.submit(
-      id,
-      holderToken,
-      input,
-      request.ip ?? "unknown",
-      request.id,
-      "h5",
-    );
+  private respondH5(
+    reply: FastifyReply,
+    result: Awaited<ReturnType<SchoolLoginService["submit"]>>,
+  ): SchoolLoginH5CredentialDto {
     if (!result.credential) {
       return {
         id: result.id,
@@ -159,6 +132,130 @@ export class SchoolLoginController {
       reason: result.reason,
       credential: toH5Credential(result.credential),
     };
+  }
+
+  @Post("challenges/:id/submit/h5")
+  @HttpCode(200)
+  @Header("Cache-Control", "no-store")
+  @ApiOperation({
+    summary:
+      "H5 提交学号、密码与验证码；成功时通过 HttpOnly Cookie 下发刷新凭据，JSON 仅返回短期访问凭据",
+  })
+  @ApiHeader({
+    name: "Origin",
+    required: false,
+    description: "精确匹配允许的 H5 Origin（缺失时回退检查 Referer 源）",
+  })
+  @ApiHeader({
+    name: "X-Refresh-CSRF",
+    required: true,
+    description: "固定 CSRF 防护头，值为 1",
+  })
+  @ApiOkResponse({ type: SchoolLoginH5CredentialDto })
+  async submitH5(
+    @Req() request: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+    @Param("id") id: string,
+    @Body() body: SchoolLoginSubmitDto,
+  ): Promise<SchoolLoginH5CredentialDto> {
+    this.service.assertH5Security(request.headers);
+    const { holderToken, ...input } = body;
+    return this.respondH5(
+      reply,
+      await this.service.submit(
+        id,
+        holderToken,
+        input,
+        request.ip ?? "unknown",
+        request.id,
+        "h5",
+      ),
+    );
+  }
+
+  @Post("challenges/:id/sms/send")
+  @HttpCode(200)
+  @Header("Cache-Control", "no-store")
+  @ApiOperation({
+    summary: "校验图形验证码并向川农发送登录短信验证码",
+  })
+  @ApiOkResponse({ type: SchoolLoginSmsSendResponseDto })
+  sendSms(
+    @Req() request: FastifyRequest,
+    @Param("id") id: string,
+    @Body() body: SchoolLoginSmsSendDto,
+  ) {
+    const { holderToken, ...input } = body;
+    return this.service.sendSms(
+      id,
+      holderToken,
+      input,
+      request.ip ?? "unknown",
+      request.id,
+    );
+  }
+
+  @Post("challenges/:id/sms/submit")
+  @HttpCode(200)
+  @Header("Cache-Control", "no-store")
+  @ApiOperation({
+    summary: "提交绑定手机号与短信验证码；成功时一次性签发原生 Bearer 会话",
+  })
+  @ApiOkResponse({ type: SchoolLoginCredentialDto })
+  submitSms(
+    @Req() request: FastifyRequest,
+    @Param("id") id: string,
+    @Body() body: SchoolLoginSmsSubmitDto,
+  ) {
+    this.service.assertNativeBoundary(request.headers);
+    const { holderToken, ...input } = body;
+    return this.service.submitSms(
+      id,
+      holderToken,
+      input,
+      request.ip ?? "unknown",
+      request.id,
+      "native",
+    );
+  }
+
+  @Post("challenges/:id/sms/submit/h5")
+  @HttpCode(200)
+  @Header("Cache-Control", "no-store")
+  @ApiOperation({
+    summary:
+      "H5 提交绑定手机号与短信验证码；成功时通过 HttpOnly Cookie 下发刷新凭据，JSON 仅返回短期访问凭据",
+  })
+  @ApiHeader({
+    name: "Origin",
+    required: false,
+    description: "精确匹配允许的 H5 Origin（缺失时回退检查 Referer 源）",
+  })
+  @ApiHeader({
+    name: "X-Refresh-CSRF",
+    required: true,
+    description: "固定 CSRF 防护头，值为 1",
+  })
+  @ApiOkResponse({ type: SchoolLoginH5CredentialDto })
+  async submitSmsH5(
+    @Req() request: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+    @Param("id") id: string,
+    @Body() body: SchoolLoginSmsSubmitDto,
+  ): Promise<SchoolLoginH5CredentialDto> {
+    this.service.assertH5Security(request.headers);
+    const { holderToken, ...input } = body;
+    return this.respondH5(
+      reply,
+      await this.service.submitSms(
+        id,
+        holderToken,
+        input,
+        request.ip ?? "unknown",
+        request.id,
+        "h5",
+      ),
+    );
   }
 
   @Post("challenges/:id/status")

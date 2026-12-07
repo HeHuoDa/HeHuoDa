@@ -7,7 +7,9 @@ import {
   isProfileResponse,
   isSchoolLoginCredential,
   isSchoolLoginH5Credential,
+  isSchoolLoginSmsSendResponse,
   isSchoolLoginTransaction,
+  isStudentProfileResponse,
 } from "../src/api/auth-client.ts";
 import { createHttpClient, RequestError } from "../src/api/http.ts";
 
@@ -94,7 +96,6 @@ test("原生端学校登录走 JSON Token 契约且不带 Cookie/CSRF，刷新�
   };
   const pSubmit = api.schoolSubmit("tx-native", {
     holderToken: "ht-1",
-    name: "张三",
     account: "20240001",
     password: "pw",
     captcha: "1234",
@@ -179,7 +180,6 @@ test("H5 模式：刷新、登出与 submit/h5 携带 withCredentials 与 X-Refr
   const pRefreshCap = api.schoolRefreshChallenge("tx-1", "ht-1");
   const pSubmit = api.schoolSubmitH5("tx-1", {
     holderToken: "ht-1",
-    name: "张三",
     account: "20240001",
     password: "pw",
     captcha: "1234",
@@ -326,4 +326,151 @@ test("凭据与资料守卫拒绝畸形响应及 H5 响应含 refreshToken", asy
     (error) =>
       error instanceof RequestError && error.kind === "invalid-response",
   );
+});
+
+test("短信发送、短信提交（含 H5 Cookie/CSRF 通道）与学生资料读写（含端别 PATCH/POST）", async () => {
+  const smsSent = {
+    id: "tx-sms",
+    status: "waiting",
+    expiresAt: "2026-10-25T12:10:00.000Z",
+    reason: null,
+    challengeVersion: "v1",
+    cooldownSeconds: 60,
+    resendAvailableAt: "2026-10-25T12:01:00.000Z",
+  };
+  const studentProfile = {
+    campusProfile: {
+      name: "学生示例",
+      accountNumber: "202400001",
+      enrollmentYear: 2024,
+      source: "sicau_cas",
+      updatedAt: "2026-10-25T12:00:00.000Z",
+    },
+    campusProfileUnavailable: false,
+    editableProfile: {
+      collegeId: "cs",
+      major: "计算机科学与技术",
+      className: "计科2401",
+      updatedAt: "2026-10-25T12:02:00.000Z",
+    },
+  };
+
+  assert.equal(isSchoolLoginSmsSendResponse(smsSent), true);
+  assert.equal(
+    isSchoolLoginSmsSendResponse({ ...smsSent, cooldownSeconds: -1 }),
+    false,
+  );
+  assert.equal(isStudentProfileResponse(studentProfile), true);
+  assert.equal(
+    isStudentProfileResponse({
+      campusProfile: null,
+      campusProfileUnavailable: true,
+      editableProfile: {
+        collegeId: null,
+        major: null,
+        className: null,
+        updatedAt: null,
+      },
+    }),
+    true,
+  );
+  assert.equal(
+    isStudentProfileResponse({
+      ...studentProfile,
+      campusProfile: {
+        ...studentProfile.campusProfile,
+        enrollmentYear: "2024",
+      },
+    }),
+    false,
+  );
+
+  const nativeMock = makeApi({ h5: false });
+  const pSend = nativeMock.api.schoolSmsSend("tx-sms", {
+    holderToken: "ht-1",
+    phone: "13800000000",
+    captcha: "1234",
+    challengeVersion: "v1",
+    consentVersion: 2,
+  });
+  const pNativeSubmit = nativeMock.api.schoolSmsSubmit("tx-sms", {
+    holderToken: "ht-1",
+    phone: "13800000000",
+    smsCode: "654321",
+    consentVersion: 2,
+  });
+  const pGetStudent = nativeMock.api.studentProfile();
+  const pNativeUpdateStudent = nativeMock.api.updateStudentProfile({
+    collegeId: null,
+    major: null,
+    className: "",
+  });
+  assert.deepEqual(
+    nativeMock.calls.map((c) => [c.label, c.options.method, c.options.url]),
+    [
+      ["bare", "POST", "/api/v1/auth/school/challenges/tx-sms/sms/send"],
+      ["bare", "POST", "/api/v1/auth/school/challenges/tx-sms/sms/submit"],
+      ["authed", "GET", "/api/v1/auth/student-profile"],
+      ["authed", "POST", "/api/v1/auth/student-profile"],
+    ],
+  );
+  assert.equal(nativeMock.calls[1].options.withCredentials, undefined);
+  nativeMock.calls[0].options.success({ statusCode: 200, data: smsSent });
+  nativeMock.calls[1].options.success({
+    statusCode: 200,
+    data: {
+      id: "tx-sms",
+      status: "succeeded",
+      expiresAt: "2026-10-25T12:10:00.000Z",
+      reason: null,
+      credential,
+    },
+  });
+  nativeMock.calls[2].options.success({
+    statusCode: 200,
+    data: studentProfile,
+  });
+  nativeMock.calls[3].options.success({
+    statusCode: 200,
+    data: studentProfile,
+  });
+  await Promise.all([
+    pSend.promise,
+    pNativeSubmit.promise,
+    pGetStudent.promise,
+    pNativeUpdateStudent.promise,
+  ]);
+
+  const h5Mock = makeApi({ h5: true });
+  const pH5Submit = h5Mock.api.schoolSmsSubmitH5("tx-sms", {
+    holderToken: "ht-1",
+    phone: "13800000000",
+    smsCode: "654321",
+    consentVersion: 2,
+  });
+  const pH5UpdateStudent = h5Mock.api.updateStudentProfile({
+    collegeId: "cs",
+  });
+  assert.deepEqual(
+    h5Mock.calls.map((c) => [c.label, c.options.method, c.options.url]),
+    [
+      ["bare", "POST", "/api/v1/auth/school/challenges/tx-sms/sms/submit/h5"],
+      ["authed", "PATCH", "/api/v1/auth/student-profile"],
+    ],
+  );
+  assert.equal(h5Mock.calls[0].options.withCredentials, true);
+  assert.equal(h5Mock.calls[0].options.header["X-Refresh-CSRF"], "1");
+  assert.equal(h5Mock.calls[0].options.header.Authorization, undefined);
+  h5Mock.calls[0].options.success({
+    statusCode: 200,
+    data: {
+      id: "tx-sms",
+      status: "succeeded",
+      expiresAt: "2026-10-25T12:10:00.000Z",
+      reason: null,
+      credential: h5Credential,
+    },
+  });
+  h5Mock.calls[1].options.success({ statusCode: 200, data: studentProfile });
+  await Promise.all([pH5Submit.promise, pH5UpdateStudent.promise]);
 });

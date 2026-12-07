@@ -47,6 +47,7 @@ import {
   subjectIndex,
 } from "./campus.config.js";
 import { safeSchoolReason, schoolApiError } from "./school-errors.js";
+import { parseEnrollmentYear } from "./student-profile.js";
 
 const SOURCE = "sicau-eauth";
 const ACTIVE = ["waiting", "processing"];
@@ -215,6 +216,38 @@ export class CampusService implements OnApplicationShutdown {
     } catch {
       // 本人账号与昵称仍可读取，学校资料不可用时省略尾号。
       return undefined;
+    }
+  }
+  async studentCampusProfile(
+    tx: AccessTransaction,
+    userId: string,
+    now: Date,
+  ): Promise<{
+    campusProfile: {
+      name: string;
+      accountNumber: string;
+      enrollmentYear: number | null;
+      source: string;
+      updatedAt: string;
+    } | null;
+    campusProfileUnavailable: boolean;
+  }> {
+    const row = await this.profileRow(tx, userId);
+    if (!row) return { campusProfile: null, campusProfileUnavailable: false };
+    try {
+      const opened = openProfile(this.settings(), row.userId, row.source, row);
+      return {
+        campusProfile: {
+          name: opened.name,
+          accountNumber: opened.accountNumber,
+          enrollmentYear: parseEnrollmentYear(opened.accountNumber, now),
+          source: row.source,
+          updatedAt: row.updatedAt.toISOString(),
+        },
+        campusProfileUnavailable: false,
+      };
+    } catch {
+      return { campusProfile: null, campusProfileUnavailable: true };
     }
   }
   private async profileRow(tx: AccessTransaction, userId: string) {

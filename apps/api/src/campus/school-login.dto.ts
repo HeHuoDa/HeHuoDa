@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { Transform } from "class-transformer";
 import {
   IsInt,
   IsNotEmpty,
@@ -28,12 +29,6 @@ export class SchoolLoginHolderQueryDto {
 export class SchoolLoginSubmitDto extends SchoolLoginHolderQueryDto {
   @ApiProperty({ maxLength: 128 })
   @IsString()
-  @Matches(/\S/u)
-  @MaxLength(128)
-  name!: string;
-
-  @ApiProperty({ maxLength: 128 })
-  @IsString()
   @IsNotEmpty()
   @Matches(/\S/u)
   @MaxLength(128)
@@ -56,6 +51,61 @@ export class SchoolLoginSubmitDto extends SchoolLoginHolderQueryDto {
   @IsNotEmpty()
   @MaxLength(128)
   challengeVersion!: string;
+
+  @ApiProperty({
+    minimum: 1,
+    description: "用户已确认的统一身份认证说明版本",
+  })
+  @IsInt()
+  @Min(1)
+  consentVersion!: number;
+}
+
+export class SchoolLoginSmsSendDto extends SchoolLoginHolderQueryDto {
+  @ApiProperty({ maxLength: 20, description: "学校已绑定手机号" })
+  @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/^1[3-9]\d{9}$/)
+  @MaxLength(20)
+  phone!: string;
+
+  @ApiProperty({ maxLength: 32, writeOnly: true })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(32)
+  captcha!: string;
+
+  @ApiProperty({ maxLength: 128 })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  challengeVersion!: string;
+
+  @ApiProperty({
+    minimum: 1,
+    description: "用户已确认的统一身份认证说明版本",
+  })
+  @IsInt()
+  @Min(1)
+  consentVersion!: number;
+}
+
+export class SchoolLoginSmsSubmitDto extends SchoolLoginHolderQueryDto {
+  @ApiProperty({ maxLength: 20, description: "接收短信验证码的绑定手机号" })
+  @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/^1[3-9]\d{9}$/)
+  @MaxLength(20)
+  phone!: string;
+
+  @ApiProperty({ maxLength: 32, writeOnly: true })
+  @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(32)
+  smsCode!: string;
 
   @ApiProperty({
     minimum: 1,
@@ -97,6 +147,12 @@ export class SchoolLoginChallengeResponseDto extends SchoolLoginTransactionDto {
       "持有凭证，只在创建与刷新验证码时下发；后续请求必须回传，服务端只保存摘要",
   })
   holderToken!: string;
+}
+
+export class SchoolLoginSmsSendResponseDto extends SchoolLoginTransactionDto {
+  @ApiProperty() challengeVersion!: string;
+  @ApiProperty() cooldownSeconds!: number;
+  @ApiProperty({ format: "date-time" }) resendAvailableAt!: string;
 }
 
 export class SchoolLoginCredentialDto {

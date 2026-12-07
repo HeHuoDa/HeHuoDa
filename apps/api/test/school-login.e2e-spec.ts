@@ -191,18 +191,22 @@ describe("学校唯一登录：匿名事务边界与凭据保护", () => {
     expect(f.counts.post).toBe(0);
   });
 
-  it("姓名或学号与校方返回不一致时拒绝，不建号也不签发会话", async () => {
+  it("学号与校方返回不一致时拒绝且取消手填姓名字段，不建号也不签发会话", async () => {
     f.transport(async (r) =>
       r.method === "GET"
         ? challengeResponse()
         : syntheticSuccess("SYNTHETIC_SUBJECT", "00123456", "合成姓名"),
     );
     const t = await f.createChallenge();
-    const response = await f.submitChallenge(t, { name: "不同姓名" });
+    const withName = await f.submitChallenge(t, { name: "合成姓名" });
+    expect(withName.statusCode).toBe(400);
+    expect(f.counts.post).toBe(0);
+
+    const response = await f.submitChallenge(t, { account: "00999999" });
     expect(response.statusCode).toBe(400);
     expect(response.json()).toMatchObject({
       code: "CAMPUS_IDENTITY_MISMATCH",
-      message: "验证失败，姓名与学号不匹配",
+      message: "验证失败，学号不匹配",
     });
     for (const table of [
       "users",
@@ -224,7 +228,7 @@ describe("学校唯一登录：匿名事务边界与凭据保护", () => {
         metadata: { reason: "identity_mismatch" },
       },
     ]);
-    expect(JSON.stringify(reasons)).not.toContain("不同姓名");
+    expect(JSON.stringify(reasons)).not.toContain("00999999");
   });
 
   it("多身份返回 unsupported_verification，不创建空账号", async () => {
@@ -304,7 +308,7 @@ describe("学校唯一登录：匿名事务边界与凭据保护", () => {
       expect(response.statusCode).toBe(200);
       expect(response.json().campus.maskedAccountNumber).toBe("••••56");
       expect(response.body).not.toContain(loginCredentials.account);
-      expect(response.body).not.toContain(loginCredentials.name);
+      expect(response.body).not.toContain("合成姓名");
     }
   });
 
@@ -502,5 +506,262 @@ describe("学校唯一登录：匿名事务边界与凭据保护", () => {
       /^hh_user_refresh=h5_[A-Za-z0-9_-]{43};/,
     );
     expect(f.counts.post).toBe(1);
+  });
+
+  it("短信登录：必须先通过图形验证码发短信，执行 60s 冷却、重试上限、不落手机号与 H5/原生边界", async () => {
+    const t = await f.createChallenge();
+    const phone = "13800000001";
+
+    // 未发送短信直接提交手机号登录必须被拒（禁止绕过图形验证码）
+    const bypassed = await f.request(
+      "POST",
+      `auth/school/challenges/${t.id}/sms/submit`,
+      {
+        holderToken: t.holderToken,
+        phone,
+        smsCode: "123456",
+        consentVersion: 2,
+      },
+    );
+    expect(bypassed.statusCode).toBe(409);
+    expect(bypassed.json().code).toBe("CAMPUS_SMS_REQUIRED");
+    expect(f.counts.smsSubmit).toBe(0);
+
+    // 图形验证码失败后，不触发 60s 冷却，刷新验证码可继续发送
+    f.transport(async (r) =>
+      r.url.endsWith("/sms/send")
+        ? schoolFailure("验证码错误")
+        : challengeResponse(),
+    );
+    const badCaptcha = await f.request(
+      "POST",
+      `auth/school/challenges/${t.id}/sms/send`,
+      {
+        holderToken: t.holderToken,
+        phone,
+        captcha: "BAD1",
+        challengeVersion: t.challenge.version,
+        consentVersion: 2,
+      },
+    );
+    expect(badCaptcha.statusCode).toBe(400);
+    expect(badCaptcha.json().code).toBe("CAMPUS_CAPTCHA_FAILED");
+
+    // 刷新图形验证码并成功发送短信
+    const refreshed = await f.request(
+      "POST",
+      `auth/school/challenges/${t.id}/captcha`,
+      { holderToken: t.holderToken },
+    );
+    expect(refreshed.statusCode).toBe(200);
+    const v2 = refreshed.json().challenge.version as string;
+    f.transport(async (r) => {
+      if (r.method === "GET") return challengeResponse();
+      if (r.url.endsWith("/sms/send"))
+        return {
+          status: 200,
+          headers: { "content-type": "application/json" },
+          body: Buffer.from(
+            JSON.stringify({ code: 200, msg: "ok", data: null }),
+          ),
+        };
+      return schoolFailure("验证码错误");
+    });
+    const sent = await f.request(
+      "POST",
+      `auth/school/challenges/${t.id}/sms/send`,
+      {
+        holderToken: t.holderToken,
+        phone,
+        captcha: "ABCD",
+        challengeVersion: v2,
+        consentVersion: 2,
+      },
+    );
+    expect(sent.statusCode).toBe(200);
+    expect(sent.json().cooldownSeconds).toBe(60);
+
+    // 60s 冷却内新事务对同一手机号重发被拒
+    const t2 = await f.createChallenge();
+    const cooldown = await f.request(
+      "POST",
+      `auth/school/challenges/${t2.id}/sms/send`,
+      {
+        holderToken: t2.holderToken,
+        phone,
+        captcha: "ABCD",
+        challengeVersion: t2.challenge.version,
+        consentVersion: 2,
+      },
+    );
+    expect(cooldown.statusCode).toBe(429);
+    expect(cooldown.json().code).toBe("CAMPUS_SMS_COOLDOWN");
+
+    // 更换手机号提交短信登录被拒
+    const wrongPhone = await f.request(
+      "POST",
+      `auth/school/challenges/${t.id}/sms/submit`,
+      {
+        holderToken: t.holderToken,
+        phone: "13800000002",
+        smsCode: "123456",
+        consentVersion: 2,
+      },
+    );
+    expect(wrongPhone.statusCode).toBe(409);
+    expect(wrongPhone.json().code).toBe("CAMPUS_SMS_REQUIRED");
+
+    // 短信验证码输错一次仍可重试成功
+    const badSms = await f.request(
+      "POST",
+      `auth/school/challenges/${t.id}/sms/submit/h5`,
+      {
+        holderToken: t.holderToken,
+        phone,
+        smsCode: "000000",
+        consentVersion: 2,
+      },
+      { origin: "https://h5.example", "x-refresh-csrf": "1" },
+    );
+    expect(badSms.statusCode).toBe(400);
+    expect(badSms.json().code).toBe("CAMPUS_SMS_CODE_FAILED");
+
+    f.transport(async () =>
+      syntheticSuccess("SYNTHETIC_SUBJECT", "202400001", "合成姓名"),
+    );
+    const okH5 = await f.request(
+      "POST",
+      `auth/school/challenges/${t.id}/sms/submit/h5`,
+      {
+        holderToken: t.holderToken,
+        phone,
+        smsCode: "123456",
+        consentVersion: 2,
+      },
+      { origin: "https://h5.example", "x-refresh-csrf": "1" },
+    );
+    expect(okH5.statusCode).toBe(200);
+    expect(okH5.json().credential.refreshToken).toBeUndefined();
+    expect(String(okH5.headers["set-cookie"])).toMatch(
+      /^hh_user_refresh=h5_[A-Za-z0-9_-]{43};/,
+    );
+
+    // 手机号不落业务用户表、资料表或审计日志
+    const dump = JSON.stringify(
+      (
+        await f.isolated.pool.query(
+          "select (select array_agg(t) from users t) u, (select array_agg(t) from campus_profiles t) p, (select array_agg(t) from auth_audit_logs t) a",
+        )
+      ).rows,
+    );
+    expect(dump).not.toContain(phone);
+    expect(dump).not.toContain("123456");
+  });
+
+  it("本人学生资料接口展示学校只读字段与入学年份，三项选填仅本人可读改清", async () => {
+    f.transport(async (r) =>
+      r.method === "GET"
+        ? challengeResponse()
+        : syntheticSuccess("SUBJ_A", "202400001", "学生甲"),
+    );
+    const ta = await f.createChallenge();
+    const la = await f.submitChallenge(ta, { account: "202400001" });
+    const tokenA = la.json().credential.accessToken as string;
+
+    f.transport(async (r) =>
+      r.method === "GET"
+        ? challengeResponse()
+        : syntheticSuccess("SUBJ_B", "12345", "教职工乙"),
+    );
+    const tb = await f.createChallenge();
+    const lb = await f.submitChallenge(tb, { account: "12345" });
+    const tokenB = lb.json().credential.accessToken as string;
+
+    // 9 位本专科学号识别入学年份；5 位工号留空
+    const profileA = await f.request(
+      "GET",
+      "auth/student-profile",
+      undefined,
+      tokenA,
+    );
+    expect(profileA.statusCode).toBe(200);
+    expect(profileA.json()).toEqual({
+      campusProfile: {
+        name: "学生甲",
+        accountNumber: "202400001",
+        enrollmentYear: 2024,
+        source: "sicau-eauth",
+        updatedAt: expect.any(String),
+      },
+      campusProfileUnavailable: false,
+      editableProfile: {
+        collegeId: null,
+        major: null,
+        className: null,
+        updatedAt: null,
+      },
+    });
+    const profileB = await f.request(
+      "GET",
+      "auth/student-profile",
+      undefined,
+      tokenB,
+    );
+    expect(profileB.statusCode).toBe(200);
+    expect(profileB.json().campusProfile.enrollmentYear).toBeNull();
+
+    // 学校只读字段不可通过更新接口篡改
+    const tamper = await f.request(
+      "PATCH",
+      "auth/student-profile",
+      { name: "伪造", major: "计算机" },
+      tokenA,
+    );
+    expect(tamper.statusCode).toBe(400);
+
+    // 选填、修改与清空（PATCH & POST 均支持）
+    const saved = await f.request(
+      "PATCH",
+      "auth/student-profile",
+      {
+        collegeId: "information-engineering",
+        major: " 计算机科学与技术 ",
+        className: " 计科202401 ",
+      },
+      tokenA,
+    );
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json().editableProfile).toMatchObject({
+      collegeId: "information-engineering",
+      major: "计算机科学与技术",
+      className: "计科202401",
+    });
+
+    // 用户 B 看不到用户 A 的资料
+    const checkB = await f.request(
+      "GET",
+      "auth/student-profile",
+      undefined,
+      tokenB,
+    );
+    expect(checkB.json().editableProfile).toEqual({
+      collegeId: null,
+      major: null,
+      className: null,
+      updatedAt: null,
+    });
+
+    const cleared = await f.request(
+      "POST",
+      "auth/student-profile",
+      { collegeId: null, major: "  ", className: "" },
+      tokenA,
+    );
+    expect(cleared.statusCode).toBe(200);
+    expect(cleared.json().editableProfile).toMatchObject({
+      collegeId: null,
+      major: null,
+      className: null,
+    });
   });
 });

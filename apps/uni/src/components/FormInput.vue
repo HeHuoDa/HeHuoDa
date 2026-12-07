@@ -22,6 +22,8 @@ const props = withDefaults(
     adjustPosition?: boolean;
     autocomplete?: string;
     email?: boolean;
+    tel?: boolean;
+    numeric?: boolean;
     confirmType?: "send" | "search" | "next" | "go" | "done";
     /** 只保留无障碍名称，不渲染框上标签；默认关闭，其他表单外观不变。 */
     hideLabel?: boolean;
@@ -106,8 +108,18 @@ function blur(event: unknown) {
         :model-value="modelValue"
         :multiline="multiline"
         :password="secret && !visible"
-        :type="email ? 'email' : type === 'digit' ? 'text' : type"
-        :inputmode="email ? 'email' : type === 'digit' ? 'decimal' : undefined"
+        :type="email ? 'email' : tel ? 'tel' : type === 'digit' ? 'text' : type"
+        :inputmode="
+          email
+            ? 'email'
+            : tel
+              ? 'tel'
+              : numeric
+                ? 'numeric'
+                : type === 'digit'
+                  ? 'decimal'
+                  : undefined
+        "
         :autocomplete="autocomplete"
         :placeholder="placeholder"
         :focus="focused"
@@ -160,7 +172,7 @@ function blur(event: unknown) {
         v-else
         :id="id"
         :value="modelValue"
-        :type="type"
+        :type="tel || numeric ? 'number' : type"
         :password="secret && !visible"
         :focus="focused"
         :disabled="disabled"
@@ -197,7 +209,7 @@ function blur(event: unknown) {
         <view
           v-if="revealIcon"
           class="hhr-eye"
-          :class="{ 'is-hidden': visible }"
+          :class="{ 'is-hidden': !visible }"
           aria-hidden="true"
         >
           <view class="hhr-eye__pupil"></view>

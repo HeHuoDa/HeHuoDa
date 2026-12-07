@@ -35,3 +35,28 @@ export async function consumeBudget(
     });
   return allowed;
 }
+
+/** 只读检查窗口内最近一次成功事件的剩余冷却秒数，不消费预算。 */
+export async function peekCooldownSeconds(
+  tx: AccessTransaction,
+  budget: {
+    kind: string;
+    scope: string;
+    subject: string;
+    windowMs: number;
+    now: Date;
+  },
+): Promise<number> {
+  const id = JSON.stringify([budget.kind, budget.scope, budget.subject]);
+  const ms = budget.now.getTime();
+  const [row] = await tx
+    .select()
+    .from(campusRateBudgets)
+    .where(eq(campusRateBudgets.id, id));
+  const active = (row?.events ?? []).filter(
+    (time) => time > ms - budget.windowMs,
+  );
+  if (!active.length) return 0;
+  const latest = Math.max(...active);
+  return Math.max(1, Math.ceil((latest + budget.windowMs - ms) / 1000));
+}

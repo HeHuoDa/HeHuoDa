@@ -71,12 +71,14 @@ export const multiIdentity = () =>
   });
 
 export const loginCredentials = {
-  name: "合成姓名",
   account: "00123456",
   password: "SYNTHETIC_PASSWORD",
   captcha: "ABCD",
   consentVersion: 2,
 };
+
+export const smsSendSuccess = () =>
+  syntheticResponse({ code: 200, msg: "发送成功", data: null });
 
 /**
  * 匿名学校登录的隔离装配：真实 PostgreSQL schema、真实包内解密与 Cookie 逻辑，
@@ -136,12 +138,19 @@ export async function schoolLoginFixture(
     clock = new AuthClock();
   let now = new Date("2026-10-25T00:00:00Z");
   clock.now = () => new Date(now);
-  const counts = { get: 0, post: 0 };
-  let transport: AuthTransport = async (r) =>
-    r.method === "GET" ? challengeResponse() : syntheticSuccess();
+  const counts = { get: 0, post: 0, smsSend: 0, smsSubmit: 0 };
+  let transport: AuthTransport = async (r) => {
+    if (r.method === "GET") return challengeResponse();
+    if (r.url.endsWith("/api/v1/sms/send")) return smsSendSuccess();
+    return syntheticSuccess();
+  };
   const school = new SchoolAuthClient({ requestTimeoutMs: 1000 }, async (r) => {
     if (r.method === "GET") counts.get++;
-    else counts.post++;
+    else {
+      counts.post++;
+      if (r.url.endsWith("/api/v1/sms/send")) counts.smsSend++;
+      if (r.url.endsWith("/api/v1/cas/loginByPhone")) counts.smsSubmit++;
+    }
     return transport(r);
   });
   const repository = new AuthRepository(database);

@@ -13,9 +13,11 @@ const props = withDefaults(
     title: string;
     saving?: boolean;
     saveLabel?: string;
+    cancelLabel?: string;
+    hideSave?: boolean;
     errorTarget?: string;
   }>(),
-  { saveLabel: "保存", errorTarget: "" },
+  { saveLabel: "保存", cancelLabel: "取消并关闭", errorTarget: "" },
 );
 const emit = defineEmits<{ cancel: []; save: [] }>();
 const root = ref();
@@ -130,12 +132,12 @@ onBeforeUnmount(stop);
         <view class="hhr-dialog-content"><slot /></view>
       </scroll-view>
       <view class="hhr-dialog-actions">
-        <FormButton :loading="saving" @click="emit('save')">{{
+        <FormButton v-if="!hideSave" :loading="saving" @click="emit('save')">{{
           saving ? "保存中…" : saveLabel
         }}</FormButton>
-        <FormButton variant="secondary" :disabled="saving" @click="cancel"
-          >取消并关闭</FormButton
-        >
+        <FormButton variant="secondary" :disabled="saving" @click="cancel">{{
+          cancelLabel
+        }}</FormButton>
       </view>
     </view>
   </view>

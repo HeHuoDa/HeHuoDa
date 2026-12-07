@@ -7,6 +7,7 @@ export type AuthErrorCode =
   | "capacity_exceeded"
   | "disposed"
   | "captcha_failed"
+  | "sms_send_failed"
   | "credentials_failed"
   | "unsupported_verification"
   | "upstream_unavailable"
@@ -65,6 +66,19 @@ export interface AuthSubmission {
   account: string;
   password: string;
   captcha: string;
+  signal?: AbortSignal;
+}
+export interface AuthSmsSend {
+  handle: string;
+  challengeVersion: string;
+  phone: string;
+  captcha: string;
+  signal?: AbortSignal;
+}
+export interface AuthSmsSubmission {
+  handle: string;
+  phone: string;
+  smsCode: string;
   signal?: AbortSignal;
 }
 export interface AuthIdentity {

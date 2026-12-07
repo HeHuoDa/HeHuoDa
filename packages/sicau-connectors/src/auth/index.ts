@@ -8,6 +8,9 @@ import {
   origin,
   parseChallenge,
   parseIdentity,
+  parseSmsSend,
+  smsLoginPath,
+  smsSendPath,
 } from "./protocol.js";
 import { schoolTransport } from "./transport.js";
 import {
@@ -16,6 +19,8 @@ import {
   type AuthErrorCode,
   type AuthIdentity,
   type AuthOptions,
+  type AuthSmsSend,
+  type AuthSmsSubmission,
   type AuthSubmission,
   type AuthTransport,
   type ChallengeOptions,
@@ -28,6 +33,8 @@ export type {
   AuthHttpResponse,
   AuthIdentity,
   AuthOptions,
+  AuthSmsSend,
+  AuthSmsSubmission,
   AuthSubmission,
   AuthTransport,
   ChallengeOptions,
@@ -37,8 +44,9 @@ interface Session {
   handle: string;
   version: string;
   uuid?: string;
+  smsPhone?: string;
   expiresAt: number;
-  phase: "waiting" | "refreshing" | "submitting";
+  phase: "waiting" | "refreshing" | "sending_sms" | "submitting";
   controller: AbortController;
   timer: ReturnType<typeof setTimeout>;
   unlisten: Set<() => void>;
@@ -147,6 +155,102 @@ export class SchoolAuthClient {
       return parseIdentity(envelope);
     } finally {
       this.drop(session, "invalid_session");
+    }
+  }
+
+  async sendSms(input: AuthSmsSend): Promise<{ challengeVersion: string }> {
+    const session = this.live(input.handle);
+    if (session.phase !== "waiting") throw new SchoolAuthError("session_busy");
+    if (!session.uuid || session.version !== input.challengeVersion)
+      throw new SchoolAuthError("stale_challenge");
+    if (
+      ![input.phone, input.captcha].every(
+        (value) =>
+          typeof value === "string" &&
+          value.length > 0 &&
+          value.length <= 64 &&
+          !/\p{Cc}/u.test(value),
+      )
+    )
+      throw new SchoolAuthError("invalid_input");
+    const uuid = session.uuid;
+    session.uuid = undefined;
+    session.version = token();
+    session.phase = "sending_sms";
+    const unbind = this.bind(session, input.signal);
+    try {
+      const body = JSON.stringify({
+        uuid,
+        code: input.captcha,
+        type: "login",
+        phone: input.phone,
+      });
+      const envelope = await this.send(session, smsSendPath, body);
+      this.check(session);
+      parseSmsSend(envelope);
+      session.smsPhone = input.phone;
+      session.phase = "waiting";
+      return { challengeVersion: session.version };
+    } catch (error) {
+      if (
+        !session.controller.signal.aborted &&
+        Date.now() < session.expiresAt &&
+        error instanceof SchoolAuthError &&
+        (error.code === "captcha_failed" || error.code === "sms_send_failed")
+      ) {
+        session.phase = "waiting";
+      } else if (!session.controller.signal.aborted) {
+        this.drop(
+          session,
+          error instanceof SchoolAuthError
+            ? error.code
+            : "upstream_unavailable",
+        );
+      }
+      throw error;
+    } finally {
+      unbind();
+    }
+  }
+
+  async submitSms(input: AuthSmsSubmission): Promise<AuthIdentity> {
+    const session = this.live(input.handle);
+    if (session.phase !== "waiting") throw new SchoolAuthError("session_busy");
+    if (!session.smsPhone || session.smsPhone !== input.phone)
+      throw new SchoolAuthError("invalid_session");
+    if (
+      typeof input.smsCode !== "string" ||
+      input.smsCode.length === 0 ||
+      input.smsCode.length > 32 ||
+      /\p{Cc}/u.test(input.smsCode)
+    )
+      throw new SchoolAuthError("invalid_input");
+    session.phase = "submitting";
+    const unbind = this.bind(session, input.signal);
+    let keepAlive = false;
+    try {
+      const body = JSON.stringify({
+        code: input.smsCode,
+        phone: input.phone,
+        appid,
+      });
+      const envelope = await this.send(session, smsLoginPath, body);
+      this.check(session);
+      return parseIdentity(envelope);
+    } catch (error) {
+      if (
+        !session.controller.signal.aborted &&
+        Date.now() < session.expiresAt &&
+        error instanceof SchoolAuthError &&
+        error.code === "captcha_failed"
+      ) {
+        session.phase = "waiting";
+        keepAlive = true;
+      }
+      throw error;
+    } finally {
+      unbind();
+      if (!keepAlive) this.drop(session, "invalid_session");
     }
   }
 

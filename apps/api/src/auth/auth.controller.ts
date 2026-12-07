@@ -45,7 +45,9 @@ import {
   H5CredentialResponseDto,
   ProfileResponseDto,
   RefreshRequestDto,
+  StudentProfileResponseDto,
   UpdateProfileRequestDto,
+  UpdateStudentProfileRequestDto,
   WechatLoginRequestDto,
 } from "./auth.dto.js";
 
@@ -287,5 +289,61 @@ export class AuthController {
   ) {
     reply.header("Cache-Control", NO_STORE);
     return this.service.updateNickname(request.auth!, body, request.id);
+  }
+
+  @Get("student-profile")
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: "获取本人学校来源只读资料（含可识别入学年份）与本人选填资料",
+  })
+  @ApiOkResponse({ type: StudentProfileResponseDto })
+  @ApiUnauthorizedResponse({ type: ApiErrorDto })
+  @ApiForbiddenResponse({ type: ApiErrorDto })
+  studentProfile(
+    @Req() request: AuthenticatedRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    reply.header("Cache-Control", NO_STORE);
+    return this.service.studentProfile(request.auth!);
+  }
+
+  @Patch("student-profile")
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: "选填、修改或清空本人学院、专业、班级（仅本人可读）",
+  })
+  @ApiOkResponse({ type: StudentProfileResponseDto })
+  @ApiBadRequestResponse({ type: ApiErrorDto })
+  @ApiUnauthorizedResponse({ type: ApiErrorDto })
+  @ApiForbiddenResponse({ type: ApiErrorDto })
+  updateStudentProfile(
+    @Body() body: UpdateStudentProfileRequestDto,
+    @Req() request: AuthenticatedRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    reply.header("Cache-Control", NO_STORE);
+    return this.service.updateStudentProfile(request.auth!, body, request.id);
+  }
+
+  @Post("student-profile")
+  @HttpCode(200)
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: "选填、修改或清空本人学院、专业、班级（原生端 POST 别名）",
+  })
+  @ApiOkResponse({ type: StudentProfileResponseDto })
+  @ApiBadRequestResponse({ type: ApiErrorDto })
+  @ApiUnauthorizedResponse({ type: ApiErrorDto })
+  @ApiForbiddenResponse({ type: ApiErrorDto })
+  updateStudentProfilePost(
+    @Body() body: UpdateStudentProfileRequestDto,
+    @Req() request: AuthenticatedRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    reply.header("Cache-Control", NO_STORE);
+    return this.service.updateStudentProfile(request.auth!, body, request.id);
   }
 }
