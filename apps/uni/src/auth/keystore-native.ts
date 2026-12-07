@@ -116,8 +116,7 @@ function fromBytes(bytes: unknown): string {
   );
 }
 
-/** 取（必要时创建）当前版本别名的 AES 密钥；失败一律视为密钥库不可用。 */
-function loadKey(): unknown {
+function openKeyStore(): unknown {
   const keyStoreClass = importClass("java.security.KeyStore");
   const keyStore = call<unknown>(
     keyStoreClass,
@@ -125,6 +124,12 @@ function loadKey(): unknown {
     "AndroidKeyStore",
   );
   call(keyStore, "load", null);
+  return keyStore;
+}
+
+/** 取（必要时创建）当前版本别名的 AES 密钥；失败一律视为密钥库不可用。 */
+function loadKey(): unknown {
+  const keyStore = openKeyStore();
   const existing = call<unknown>(keyStore, "getKey", KEY_ALIAS, null);
   if (existing) return existing;
 
@@ -219,11 +224,15 @@ export function createAndroidKeystorePort(): KeystorePort | null {
       try {
         const editor = call<unknown>(preferences(), "edit");
         call(editor, "remove", CIPHER_KEY);
-        call(editor, "commit");
-      } catch (error) {
-        throw error instanceof KeystorePortError
-          ? error
-          : new KeystorePortError("STORAGE_IO_FAILED");
+        if (call<unknown>(editor, "commit") !== false) return;
+      } catch {
+        // 偏好存储不可用时仍尝试撤销密钥。
+      }
+      try {
+        // 只撤销本会话专用别名，防止旧密文在冷启动时恢复。
+        call(openKeyStore(), "deleteEntry", KEY_ALIAS);
+      } catch {
+        throw new KeystorePortError("STORAGE_IO_FAILED");
       }
     },
     encrypt(plain) {
