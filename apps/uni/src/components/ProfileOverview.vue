@@ -1423,22 +1423,26 @@ onBeforeUnmount(() => {
   position: relative;
   box-sizing: border-box;
   flex-shrink: 0;
-  width: 14px;
-  height: 14px;
-  border: 1.6px solid currentColor;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid currentColor;
   border-radius: 50%;
 }
-.profile-icon-gear::before {
+.profile-icon-gear::before,
+.profile-icon-gear::after {
   content: "";
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 4px;
-  height: 4px;
-  margin: -2px 0 0 -2px;
-  border: 1.4px solid currentColor;
-  border-radius: 50%;
+  width: 15px;
+  height: 2px;
+  margin: -1px 0 0 -7.5px;
+  border-left: 2.2px solid currentColor;
+  border-right: 2.2px solid currentColor;
   box-sizing: border-box;
+}
+.profile-icon-gear::after {
+  transform: rotate(90deg);
 }
 .profile-auth-banner {
   display: grid;
