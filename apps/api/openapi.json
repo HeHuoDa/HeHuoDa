@@ -8726,6 +8726,101 @@
           "selectors"
         ]
       },
+      "SinglePageVerificationEvidenceDto": {
+        "type": "object",
+        "properties": {
+          "paginationControl": {
+            "type": "string",
+            "example": "首页上页1下页尾页（全部为不可点文本，无翻页链接）",
+            "description": "实测分页控件文本与不可点击状态；不能仅填 next=null"
+          },
+          "itemCount": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 500,
+            "example": 8,
+            "description": "单页真实列表可见条目总数"
+          },
+          "minDate": {
+            "type": "string",
+            "example": "2026-09-09",
+            "format": "date",
+            "description": "单页常规通知可确认的最早列表日期（不含独立置顶旧文）"
+          },
+          "maxDate": {
+            "type": "string",
+            "example": "2026-12-05",
+            "format": "date",
+            "description": "单页常规通知可确认的最新列表日期"
+          },
+          "pinnedMinDate": {
+            "type": "string",
+            "example": "2025-04-20",
+            "format": "date",
+            "description": "可选；若单页列表含更早置顶通知，单独记录置顶日期而不计入连续历史"
+          }
+        },
+        "required": [
+          "paginationControl",
+          "itemCount",
+          "minDate",
+          "maxDate"
+        ]
+      },
+      "ChannelVerificationRecordDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "rejected",
+              "pending"
+            ]
+          },
+          "checkedAt": {
+            "type": "string",
+            "format": "date"
+          },
+          "sampleUrls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "paginationResult": {
+            "type": "string",
+            "enum": [
+              "success",
+              "single-page",
+              "failed",
+              "inconclusive"
+            ]
+          },
+          "singlePageEvidence": {
+            "$ref": "#/components/schemas/SinglePageVerificationEvidenceDto"
+          },
+          "coverageScope": {
+            "type": "string",
+            "enum": [
+              "single-page-only"
+            ]
+          },
+          "coverageLimitation": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "checkedBy": {
+            "type": "string"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "SourceSettingsDto": {
         "type": "object",
         "properties": {
@@ -8772,7 +8867,7 @@
           "verification": {
             "type": "array",
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/ChannelVerificationRecordDto"
             }
           },
           "backoffUntil": {
@@ -9400,7 +9495,7 @@
           "verification": {
             "type": "array",
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/ChannelVerificationRecordDto"
             }
           },
           "enabled": {
@@ -9489,9 +9584,13 @@
             "type": "string",
             "enum": [
               "success",
+              "single-page",
               "failed",
               "inconclusive"
             ]
+          },
+          "singlePageEvidence": {
+            "$ref": "#/components/schemas/SinglePageVerificationEvidenceDto"
           }
         },
         "required": [

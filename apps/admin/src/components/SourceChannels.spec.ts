@@ -195,3 +195,176 @@ it("会话失效后不再读取目录与栏目，退出时不打无意义请求"
     adminHttp.state.ready = ready;
   }
 });
+
+it("管理端仅在单页栏目开放 single-page 选项，校验并提交单页证据，且展示覆盖限制", async () => {
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([
+      {
+        id: "landscape-architecture",
+        publisher: "风景园林学院",
+        collegeId: "landscape-architecture",
+        enabled: false,
+        channels: [{ id: "default", adapterId: "vsb-selectors", version: "2" }],
+        channelStates: [
+          {
+            id: "default",
+            settings: defaultSettings,
+            enabled: false,
+            baseline: "b-multi",
+            verificationStatus: "pending",
+            pendingCount: 0,
+            coverage: {},
+            verification: [],
+          },
+        ],
+      },
+      {
+        id: "horticulture",
+        publisher: "园艺学院",
+        collegeId: "horticulture",
+        enabled: false,
+        channels: [
+          {
+            id: "default",
+            adapterId: "vsb-selectors",
+            version: "1",
+            pagination: { mode: "single-page" },
+          },
+        ],
+        channelStates: [
+          {
+            id: "default",
+            settings: defaultSettings,
+            enabled: false,
+            baseline: "b-single",
+            verificationStatus: "pending",
+            pendingCount: 0,
+            coverage: {
+              backfill: {
+                total: 1,
+                statuses: { succeeded: 1 },
+                ranges: [
+                  {
+                    status: "succeeded",
+                    from: "2025-12-07",
+                    to: "2026-12-07",
+                    pendingNotices: 0,
+                    pendingPages: 0,
+                    scope: "single-page-only",
+                  },
+                ],
+              },
+            },
+            verification: [],
+          },
+        ],
+      },
+    ])
+    .mockResolvedValueOnce({ id: "default", verificationStatus: "verified" })
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([]);
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: "/source", component: SourceChannels }],
+  });
+  await router.push("/source");
+  const wrapper = mount(
+    { template: "<RouterView />" },
+    {
+      global: {
+        plugins: [router, ElementPlus],
+        provide: {
+          [operationsKey as symbol]: createOperationsService({ request }),
+        },
+      },
+      attachTo: document.body,
+    },
+  );
+  await flushPromises();
+
+  // 默认选中多页栏目：single-page 选项禁用
+  const singlePageOption = () =>
+    wrapper.get('option[value="single-page"]').element as HTMLOptionElement;
+  expect(singlePageOption().disabled).toBe(true);
+
+  // 切换到园艺学院单页栏目
+  await wrapper
+    .get('select[aria-label="运营栏目"]')
+    .setValue("horticulture/default");
+  await flushPromises();
+  expect(singlePageOption().disabled).toBe(false);
+  expect(wrapper.text()).toContain("仅限单页列表");
+  expect(wrapper.text()).toContain("single-page-only");
+
+  // 选择核验通过 + single-page，填写真实单页证据
+  await wrapper
+    .findAll("label")
+    .find((l) => l.text().startsWith("核验结论"))!
+    .get("select")
+    .setValue("verified");
+  await wrapper
+    .findAll("label")
+    .find((l) => l.text().startsWith("核验日期"))!
+    .get("input")
+    .setValue("2026-12-07");
+  await wrapper
+    .findAll("label")
+    .find((l) => l.text().startsWith("分页结果"))!
+    .get("select")
+    .setValue("single-page");
+  await wrapper
+    .findAll("label")
+    .find((l) => l.text().startsWith("公开赛事样本 URL"))!
+    .get("textarea")
+    .setValue("https://yyx.sicau.edu.cn/info/1058/9372.htm");
+
+  // 仅填 next=null 时前端表单拒绝提交
+  await wrapper.get("#sp-pagination-control").setValue("next=null");
+  await wrapper
+    .findAll("button")
+    .find((b) => b.text() === "确认登记核验")!
+    .trigger("click");
+  await flushPromises();
+  expect(wrapper.get('[role="alert"]').text()).toContain("next=null");
+
+  await wrapper
+    .get("#sp-pagination-control")
+    .setValue("首页上页1下页尾页（无翻页链接）");
+  await wrapper.get("#sp-item-count").setValue("8");
+  await wrapper.get("#sp-min-date").setValue("2026-09-09");
+  await wrapper.get("#sp-max-date").setValue("2026-12-05");
+
+  await wrapper
+    .findAll("button")
+    .find((b) => b.text() === "确认登记核验")!
+    .trigger("click");
+  await flushPromises();
+  await wrapper.get("#action-reason").setValue("园艺学院单页实测核验");
+  await wrapper.get("form.editor-form").trigger("submit");
+  await flushPromises();
+
+  expect(request).toHaveBeenCalledWith(
+    "/ingestion/sources/horticulture/channels/default/verification",
+    expect.objectContaining({
+      method: "PUT",
+      body: expect.objectContaining({
+        status: "verified",
+        checkedAt: "2026-12-07",
+        paginationResult: "single-page",
+        sampleUrls: ["https://yyx.sicau.edu.cn/info/1058/9372.htm"],
+        singlePageEvidence: {
+          paginationControl: "首页上页1下页尾页（无翻页链接）",
+          itemCount: 8,
+          minDate: "2026-09-09",
+          maxDate: "2026-12-05",
+        },
+        reason: "园艺学院单页实测核验",
+      }),
+    }),
+  );
+
+  wrapper.unmount();
+  document.body.innerHTML = "";
+});
