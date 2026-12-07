@@ -57,25 +57,71 @@ const nicknameOpened = ref(false);
 const nicknameDraft = ref("");
 const nicknameLocalError = ref("");
 const nicknameFocus = ref(false);
+const settingsOpened = ref(false);
+const logoutConfirming = ref(false);
 
 const displayNickname = computed(() =>
   auth.authenticated ? auth.nickname || "禾伙搭用户" : session.profile.nickname,
 );
-const avatarInitial = computed(() => {
-  if (!auth.authenticated) return "苗";
-  return Array.from(displayNickname.value.trim())[0] || "禾";
-});
-const campusStatusLabel = computed(() => {
-  if (!auth.authenticated) return "游客浏览 · 未登录学校账号";
-  if (auth.campusStatus === "valid") return "学校账号 · 校园身份已验证";
-  if (auth.campusStatus === "expired") return "学校账号 · 校园身份已过期";
-  if (auth.campusStatus === "revoked") return "学校账号 · 校园身份已撤销";
-  if (auth.campusStatus === "unverified") return "学校账号 · 校园身份未验证";
-  return "学校账号已登录";
+const headingDisplayName = computed(() =>
+  auth.restoring ? "正在恢复登录…" : displayNickname.value,
+);
+type StatusTone = "brand" | "warning" | "danger" | "muted";
+const accountStatusBadge = computed<{
+  label: string;
+  tone: StatusTone;
+  icon: "check" | "alert" | "clock" | "loading";
+}>(() => {
+  if (auth.restoring) {
+    return { label: "正在恢复学校登录…", tone: "muted", icon: "loading" };
+  }
+  if (!auth.authenticated) {
+    return {
+      label: "游客浏览 · 未登录学校账号",
+      tone: "muted",
+      icon: "alert",
+    };
+  }
+  if (!auth.campus) {
+    return auth.profileError
+      ? { label: "认证状态读取失败", tone: "danger", icon: "alert" }
+      : { label: "正在读取认证状态…", tone: "muted", icon: "loading" };
+  }
+  if (auth.campusStatus === "valid") {
+    return { label: "校园身份已验证", tone: "brand", icon: "check" };
+  }
+  if (auth.campusStatus === "expired") {
+    return { label: "校园身份已过期", tone: "warning", icon: "clock" };
+  }
+  if (auth.campusStatus === "revoked") {
+    return { label: "校园身份已撤销", tone: "danger", icon: "alert" };
+  }
+  if (auth.campusStatus === "unverified") {
+    return { label: "校园身份未认证", tone: "warning", icon: "alert" };
+  }
+  return { label: "学校账号已登录", tone: "brand", icon: "check" };
 });
 const campusValidUntilText = computed(() => {
   if (!auth.authenticated || !auth.campus?.validUntil) return "";
   return beijingTime(auth.campus.validUntil);
+});
+const campusValidityLine = computed(() => {
+  if (!auth.authenticated) return "";
+  if (campusValidUntilText.value && campusValidUntilText.value !== "—") {
+    return auth.campusStatus === "expired"
+      ? `认证有效期：${campusValidUntilText.value}（已过期）`
+      : `认证有效期：${campusValidUntilText.value}`;
+  }
+  if (!auth.campus) {
+    return auth.profileError
+      ? "认证有效期：暂未获取到"
+      : "认证有效期：正在读取…";
+  }
+  if (auth.campusStatus === "unverified") return "认证有效期：尚未完成校园认证";
+  if (auth.campusStatus === "expired")
+    return "认证有效期：已过期，请重新认证";
+  if (auth.campusStatus === "revoked") return "认证有效期：已撤销";
+  return "认证有效期：暂无";
 });
 
 const collegeName = computed(
@@ -308,9 +354,42 @@ async function saveStudentProfile() {
   }
 }
 
+function openSettings() {
+  if (!auth.authenticated) return;
+  feedback.value = "";
+  logoutConfirming.value = false;
+  settingsOpened.value = true;
+}
+
+function closeSettings() {
+  if (auth.logoutPending) return;
+  settingsOpened.value = false;
+  logoutConfirming.value = false;
+}
+
+function requestLogoutConfirm() {
+  if (auth.logoutPending) return;
+  logoutConfirming.value = true;
+}
+
+function cancelLogoutConfirm() {
+  if (auth.logoutPending) return;
+  logoutConfirming.value = false;
+}
+
+async function confirmLogout() {
+  if (auth.logoutPending) return;
+  await auth.logout();
+  if (!auth.authenticated) {
+    settingsOpened.value = false;
+    logoutConfirming.value = false;
+  }
+}
+
 const unregister = session.registerReset("profile-editor", () => {
   cancel();
   closeNicknameEditor();
+  closeSettings();
   closeStudentEditor();
   feedback.value = "会话已重置，示例资料回到初始状态。";
 });
@@ -326,6 +405,8 @@ watch(
   (authed) => {
     if (!authed) {
       closeNicknameEditor();
+      settingsOpened.value = false;
+      logoutConfirming.value = false;
       closeStudentEditor();
     } else {
       ensureStudentProfileLoaded();
@@ -342,11 +423,13 @@ onBeforeUnmount(unregister);
   <view class="profile-page">
     <view class="profile-heading">
       <text class="profile-eyebrow">A LITTLE SPACE FOR YOU</text>
-      <text class="profile-title font-serif font-semibold">你好，欢迎回来</text>
+      <text class="profile-title" role="heading" aria-level="1"
+        >你好，欢迎回来</text
+      >
       <text class="profile-subtitle">发现比赛，遇见志同道合的伙伴</text>
     </view>
 
-    <view v-if="feedback" role="status" class="hhr-notice mb-4">{{
+    <view v-if="feedback" role="status" class="hhr-notice mb-3">{{
       feedback
     }}</view>
 
@@ -355,7 +438,7 @@ onBeforeUnmount(unregister);
       :role="
         auth.logoutRemoteUnconfirmed || auth.errorMessage ? 'alert' : 'status'
       "
-      class="hhr-notice mb-4 profile-auth-banner"
+      class="hhr-notice mb-3 profile-auth-banner"
     >
       <text class="block">{{ auth.logoutNotice || auth.errorMessage }}</text>
       <FormButton
@@ -372,28 +455,36 @@ onBeforeUnmount(unregister);
     <view
       class="profile-panel"
       role="region"
-      :aria-label="auth.authenticated ? '学校账号与示例资料' : '游客示例资料'"
+      :aria-label="auth.authenticated ? '学校账号资料' : '游客示例资料'"
     >
       <view class="profile-identity">
-        <view class="profile-avatar" aria-hidden="true">{{
-          avatarInitial
-        }}</view>
+        <view class="profile-avatar" aria-hidden="true">禾</view>
         <view class="profile-identity-text">
-          <text class="profile-name font-serif">{{ displayNickname }}</text>
-          <text class="profile-account-badge">{{ campusStatusLabel }}</text>
+          <text class="profile-name">{{ headingDisplayName }}</text>
+          <view class="profile-status-row">
+            <view
+              class="profile-account-badge"
+              :class="`profile-account-badge--${accountStatusBadge.tone}`"
+            >
+              <view
+                v-if="accountStatusBadge.icon === 'loading'"
+                class="profile-mini-spinner"
+                aria-hidden="true"
+              />
+              <view
+                v-else
+                :class="`profile-status-icon profile-status-icon--${accountStatusBadge.icon}`"
+                aria-hidden="true"
+              />
+              <text>{{ accountStatusBadge.label }}</text>
+            </view>
+          </view>
           <text
-            v-if="
-              auth.campus?.status === 'valid' && auth.campus.maskedAccountNumber
-            "
-            class="block mt-1 text-xs text-muted"
+            v-if="auth.authenticated && auth.campus?.maskedAccountNumber"
+            class="profile-campus-number"
             >校园账号 {{ auth.campus.maskedAccountNumber }}</text
           >
-          <text
-            v-if="campusValidUntilText && campusValidUntilText !== '—'"
-            class="block mt-1 text-xs text-muted"
-            >认证有效期至 {{ campusValidUntilText }}</text
-          >
-          <template v-if="!auth.authenticated">
+          <template v-if="!auth.authenticated && !auth.restoring">
             <text class="block mt-2 text-xs text-muted"
               >会话示例：四川农业大学 · {{ session.profile.campus }} ·
               {{ collegeName }} · {{ session.profile.grade }} 级</text
@@ -401,7 +492,7 @@ onBeforeUnmount(unregister);
             <text class="block mt-1 text-xs text-muted">{{
               session.profile.major
             }}</text>
-            <view class="mt-3 flex flex-wrap gap-2">
+            <view class="mt-2 flex flex-wrap gap-2">
               <text
                 v-for="skill in profileSkills(session.profile.skills)"
                 :key="skill"
@@ -414,6 +505,11 @@ onBeforeUnmount(unregister);
             </view>
           </template>
         </view>
+      </view>
+
+      <view v-if="auth.authenticated" class="profile-validity-row">
+        <view class="profile-icon-calendar" aria-hidden="true" />
+        <text class="profile-validity-text">{{ campusValidityLine }}</text>
       </view>
 
       <view
@@ -440,34 +536,37 @@ onBeforeUnmount(unregister);
 
       <view class="profile-account-actions">
         <template v-if="auth.authenticated">
-          <FormButton variant="secondary" @click="openNicknameEditor"
-            >修改昵称</FormButton
-          >
-          <FormButton
-            variant="soft"
-            :loading="auth.logoutPending"
-            :disabled="auth.logoutPending"
-            @click="auth.logout()"
-            >退出登录</FormButton
-          >
+          <FormButton variant="secondary" @click="openNicknameEditor">
+            <AppIcon name="pencil" :size="15" />
+            <text>修改昵称</text>
+          </FormButton>
+          <FormButton variant="soft" @click="openSettings">
+            <view class="profile-icon-gear" aria-hidden="true" />
+            <text>账号设置</text>
+          </FormButton>
         </template>
         <template v-else>
           <FormButton :disabled="auth.restoring" @click="openLogin">{{
             auth.restoring ? "正在恢复登录…" : "使用学校账号登录"
           }}</FormButton>
-          <FormButton variant="secondary" @click="edit"
+          <FormButton
+            variant="secondary"
+            :disabled="auth.restoring"
+            @click="edit"
             >编辑示例资料</FormButton
           >
         </template>
       </view>
 
-      <text v-if="!auth.authenticated" class="profile-session-hint"
+      <text
+        v-if="!auth.authenticated && !auth.restoring"
+        class="profile-session-hint"
         >示例资料仅保留在本次会话，刷新或重置后恢复初始示例。</text
       >
 
       <text
-        v-if="!auth.authenticated"
-        class="block mt-5 whitespace-pre-wrap text-sm text-muted"
+        v-if="!auth.authenticated && !auth.restoring"
+        class="block mt-3 whitespace-pre-wrap text-sm text-muted"
         >{{
           session.profile.bio || "还没有填写简介，期待和伙伴一起成长。"
         }}</text
@@ -602,6 +701,87 @@ onBeforeUnmount(unregister);
         >当前游客浏览，专业、年级、技能与简介为会话示例，编辑仅影响本次会话。</text
       >
     </view>
+
+    <FormDialog
+      id="account-settings"
+      :open="settingsOpened"
+      title="账号设置"
+      cancel-label="关闭"
+      hide-save
+      :saving="auth.logoutPending"
+      @cancel="closeSettings"
+    >
+      <view class="settings-summary">
+        <view class="settings-summary-row">
+          <text class="settings-summary-label">当前账号</text>
+          <text class="settings-summary-value">{{ displayNickname }}</text>
+        </view>
+        <view class="settings-summary-row">
+          <text class="settings-summary-label">校园认证</text>
+          <text class="settings-summary-value">{{
+            accountStatusBadge.label
+          }}</text>
+        </view>
+        <view
+          v-if="auth.campus?.maskedAccountNumber"
+          class="settings-summary-row"
+        >
+          <text class="settings-summary-label">校园账号</text>
+          <text class="settings-summary-value">{{
+            auth.campus.maskedAccountNumber
+          }}</text>
+        </view>
+        <view v-if="campusValidityLine" class="settings-summary-row">
+          <text class="settings-summary-label">有效期</text>
+          <text class="settings-summary-value">{{
+            campusValidityLine.replace(/^认证有效期：/, "")
+          }}</text>
+        </view>
+      </view>
+      <text class="settings-note"
+        >退出登录将清除当前登录状态与本地认证凭据；当前运行内存中的临时收藏（{{
+          session.favoriteCount
+        }}
+        项）不会因退出或重新登录而被清除。</text
+      >
+      <view class="settings-logout-zone">
+        <FormButton
+          v-if="!logoutConfirming"
+          variant="danger"
+          :disabled="auth.logoutPending"
+          @click="requestLogoutConfirm"
+          >退出登录</FormButton
+        >
+        <view
+          v-else
+          class="settings-confirm-box"
+          role="region"
+          aria-label="退出登录确认"
+        >
+          <text
+            role="status"
+            aria-live="polite"
+            class="settings-confirm-text"
+            >确认退出当前学校账号吗？退出后需要重新通过统一身份认证登录。</text
+          >
+          <view class="settings-confirm-actions">
+            <FormButton
+              variant="secondary"
+              :disabled="auth.logoutPending"
+              @click="cancelLogoutConfirm"
+              >取消</FormButton
+            >
+            <FormButton
+              variant="danger"
+              :loading="auth.logoutPending"
+              :disabled="auth.logoutPending"
+              @click="confirmLogout"
+              >确认退出登录</FormButton
+            >
+          </view>
+        </view>
+      </view>
+    </FormDialog>
 
     <FormDialog
       id="nickname-editor"
@@ -795,39 +975,198 @@ onBeforeUnmount(unregister);
 .profile-heading {
   display: flex;
   flex-direction: column;
-  margin-bottom: 28px;
+  gap: 4px;
+  margin-bottom: 14px;
 }
 .profile-eyebrow {
   color: var(--hhr-color-brand);
-  font-size: 12px;
-  letter-spacing: 0.2em;
-  line-height: 1.5;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  line-height: 1.4;
 }
 .profile-title {
-  margin-top: 8px;
-  font-size: 30px;
-  font-weight: 600;
-  line-height: 1.35;
+  color: var(--hhr-color-brand);
+  font-size: 25px;
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: break-word;
 }
 .profile-subtitle {
-  margin-top: 8px;
   color: var(--hhr-color-muted);
-  font-size: 14px;
-  line-height: 1.65;
+  font-size: 13px;
+  line-height: 1.5;
 }
 .profile-name {
   display: block;
-  font-size: 24px;
+  color: var(--hhr-color-ink);
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.profile-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 6px;
 }
 .profile-account-badge {
-  display: inline-block;
-  margin-top: 6px;
-  padding: 2px 8px;
-  border-radius: var(--hhr-radius-badge);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 9px;
+  border-radius: 999px;
   background: var(--hhr-color-brand-soft);
   color: var(--hhr-color-brand);
   font-size: 12px;
-  line-height: 1.5;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.profile-account-badge--warning {
+  background: var(--hhr-color-accent-soft);
+  color: var(--hhr-color-status-amber);
+}
+.profile-account-badge--danger {
+  background: var(--hhr-color-danger-soft);
+  color: var(--hhr-color-danger);
+}
+.profile-account-badge--muted {
+  background: var(--hhr-color-page);
+  color: var(--hhr-color-muted);
+}
+.profile-campus-number {
+  display: block;
+  margin-top: 5px;
+  color: var(--hhr-color-muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.profile-validity-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hhr-color-line);
+}
+.profile-validity-text {
+  min-width: 0;
+  color: var(--hhr-color-muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.profile-mini-spinner {
+  box-sizing: border-box;
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  border: 1.6px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: profile-spin 720ms linear infinite;
+}
+.profile-status-icon {
+  position: relative;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  width: 13px;
+  height: 13px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+}
+.profile-status-icon--check::after {
+  content: "";
+  position: absolute;
+  top: 2.5px;
+  left: 2.5px;
+  width: 5px;
+  height: 3px;
+  border-left: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+}
+.profile-status-icon--alert::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  width: 1.5px;
+  height: 4px;
+  margin-left: -0.75px;
+  background: currentColor;
+}
+.profile-status-icon--alert::after {
+  content: "";
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  width: 1.6px;
+  height: 1.6px;
+  margin-left: -0.8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.profile-status-icon--clock::before {
+  content: "";
+  position: absolute;
+  top: 2.2px;
+  left: 4.5px;
+  width: 3px;
+  height: 3.5px;
+  border-left: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+}
+.profile-icon-calendar {
+  position: relative;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  width: 14px;
+  height: 13px;
+  border: 1.5px solid var(--hhr-color-muted);
+  border-radius: 3px;
+}
+.profile-icon-calendar::before {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: 2px;
+  width: 1.5px;
+  height: 3px;
+  background: var(--hhr-color-muted);
+  box-shadow: 6px 0 0 var(--hhr-color-muted);
+}
+.profile-icon-calendar::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 0;
+  right: 0;
+  height: 1.2px;
+  background: var(--hhr-color-muted);
+}
+.profile-icon-gear {
+  position: relative;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  border: 1.6px solid currentColor;
+  border-radius: 50%;
+}
+.profile-icon-gear::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border: 1.4px solid currentColor;
+  border-radius: 50%;
+  box-sizing: border-box;
 }
 .profile-auth-banner {
   display: grid;
@@ -839,21 +1178,24 @@ onBeforeUnmount(unregister);
 .profile-sub-alert {
   display: grid;
   gap: 8px;
-  margin-top: 14px;
+  margin-top: 12px;
   padding: 10px 12px;
   border-radius: var(--hhr-radius-control);
   background: var(--hhr-color-accent-soft);
-  color: var(--hhr-color-accent-ink);
+  color: var(--hhr-color-status-amber);
 }
 .profile-account-actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
-  margin-top: 16px;
+  margin-top: 14px;
 }
 .profile-account-actions :deep(.hhr-button) {
-  width: auto;
-  flex: 1 1 132px;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 10px;
+  border-radius: 11px;
+  font-size: 13.5px;
 }
 /* 游客态的会话边界紧邻操作按钮，避免与底部说明重复阅读。 */
 .profile-session-hint {
@@ -861,19 +1203,20 @@ onBeforeUnmount(unregister);
   margin-top: 8px;
   color: var(--hhr-color-muted);
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 1.55;
 }
 .profile-panel {
   background: var(--hhr-color-surface);
   border: 1px solid var(--hhr-color-line);
-  border-radius: var(--hhr-radius-panel);
-  padding: 26px;
+  border-radius: 18px;
+  box-shadow: 0 2px 10px rgb(36 61 50 / 4%);
+  padding: 16px;
   min-width: 0;
 }
 .profile-identity {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 14px;
 }
 .profile-identity-text {
   min-width: 0;
@@ -882,14 +1225,77 @@ onBeforeUnmount(unregister);
 .profile-avatar {
   display: grid;
   place-items: center;
-  width: 78px;
-  height: 78px;
+  width: 60px;
+  height: 60px;
   flex-shrink: 0;
-  border-radius: 24px;
+  border-radius: 16px;
   background: var(--hhr-color-brand-soft);
   color: var(--hhr-color-brand);
   font-family: var(--hhr-font-display);
-  font-size: 38px;
+  font-size: 28px;
+  font-weight: 600;
+}
+.settings-summary {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--hhr-color-line);
+  border-radius: 12px;
+  background: var(--hhr-color-page);
+}
+.settings-summary-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.settings-summary-label {
+  flex-shrink: 0;
+  color: var(--hhr-color-muted);
+  font-size: 13px;
+}
+.settings-summary-value {
+  min-width: 0;
+  color: var(--hhr-color-ink);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.settings-note {
+  display: block;
+  margin-top: 14px;
+  color: var(--hhr-color-muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.settings-logout-zone {
+  margin-top: 16px;
+}
+.settings-confirm-box {
+  display: grid;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--hhr-color-danger-soft);
+  border-radius: 12px;
+  background: var(--hhr-color-danger-soft);
+}
+.settings-confirm-text {
+  color: var(--hhr-color-danger);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.55;
+}
+.settings-confirm-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+@keyframes profile-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 /*
  * 入口列表：白底整行，行间细线分隔。
@@ -1054,50 +1460,8 @@ onBeforeUnmount(unregister);
   gap: 14px;
 }
 @media (max-width: 600px) {
-  .profile-panel,
-  .student-card {
-    padding: 18px 16px;
-  }
   .profile-form {
     grid-template-columns: 1fr;
-  }
-  .profile-links {
-    margin-top: 18px;
-  }
-  /* 窄屏收紧左右内边距：两个操作按钮并排时文案不被拆行。 */
-  .profile-account-actions :deep(.hhr-button) {
-    padding-left: 12px;
-    padding-right: 12px;
-  }
-  .profile-link {
-    padding: 12px 16px;
-  }
-  .profile-link-label {
-    font-size: 14px;
-  }
-  .profile-avatar {
-    width: 65px;
-    height: 65px;
-    border-radius: 20px;
-    font-size: 31px;
-  }
-  .profile-identity {
-    gap: 14px;
-  }
-  .profile-name {
-    font-size: 23px;
-  }
-  .profile-identity-text > .text-xs {
-    font-size: 13px;
-  }
-  .profile-heading {
-    margin-bottom: 20px;
-  }
-  .profile-title {
-    font-size: 27px;
-  }
-  .profile-subtitle {
-    font-size: 13px;
   }
 }
 </style>
