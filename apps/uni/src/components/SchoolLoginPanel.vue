@@ -837,6 +837,11 @@ defineExpose({
   background-color: var(--hhr-color-surface);
 }
 
+.school-form :deep(.hhr-form-input-row:has(:focus-visible)) {
+  outline: 3px solid var(--hhr-color-focus);
+  outline-offset: 2px;
+}
+
 .school-form :deep(.hhr-form-input-row.has-error) {
   border-color: var(--hhr-color-danger);
 }
@@ -847,6 +852,31 @@ defineExpose({
   padding: 8px 10px 8px 8px;
   font-size: 16px;
   line-height: 1.4;
+}
+
+.school-form :deep(.hhr-form-input-row .hhr-input:focus),
+.school-form :deep(.hhr-form-input-row .hhr-input:focus-visible),
+.school-form :deep(.hhr-form-input-row .hhr-input:focus-within) {
+  outline: none;
+}
+
+/* 覆盖浏览器自动填充（:-webkit-autofill）默认浅蓝底，保持暖白输入区质感。 */
+.school-form :deep(input:-webkit-autofill),
+.school-form :deep(input:-webkit-autofill:hover),
+.school-form :deep(input:-webkit-autofill:focus),
+.school-form :deep(input:-webkit-autofill:active) {
+  -webkit-text-fill-color: var(--hhr-color-ink);
+  -webkit-box-shadow: 0 0 0 1000px var(--login-input-bg) inset;
+  box-shadow: 0 0 0 1000px var(--login-input-bg) inset;
+  transition: background-color 5000s ease-in-out 0s;
+  caret-color: var(--hhr-color-ink);
+}
+
+.school-form :deep(.hhr-form-input-row:focus-within input:-webkit-autofill),
+.school-form
+  :deep(.hhr-form-input-row:focus-within input:-webkit-autofill:focus) {
+  -webkit-box-shadow: 0 0 0 1000px var(--hhr-color-surface) inset;
+  box-shadow: 0 0 0 1000px var(--hhr-color-surface) inset;
 }
 
 .school-form :deep(.hhr-form-input-row .hhr-input::placeholder) {

@@ -109,7 +109,8 @@ function onBackKeydown(event: {
 
 <style scoped>
 .auth-shell {
-  --auth-bg: #f7f8f3;
+  --auth-bg: #faf8f3;
+  --auth-topbar-bg: #fdfcf9;
   --auth-brand: #246b45;
   --auth-title-ink: #1d3529;
   --auth-subtitle: #67756d;
@@ -123,6 +124,18 @@ function onBackKeydown(event: {
   min-height: 100vh;
   min-height: 100dvh;
   background-color: var(--auth-bg);
+  background-image:
+    radial-gradient(
+      circle at 18% 12%,
+      rgba(255, 253, 248, 0.95) 0%,
+      rgba(250, 248, 243, 0) 58%
+    ),
+    radial-gradient(
+      circle at 86% 24%,
+      rgba(253, 245, 224, 0.55) 0%,
+      rgba(250, 248, 243, 0) 48%
+    );
+  color-scheme: light;
 }
 
 .auth-bg {
@@ -141,27 +154,27 @@ function onBackKeydown(event: {
 }
 
 .auth-wave--top {
-  top: 52px;
+  top: 44px;
   right: 0;
   width: 300px;
-  height: 220px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 220' fill='none'%3E%3Cdefs%3E%3ClinearGradient id='g1' x1='0.5' y1='0' x2='0.5' y2='1'%3E%3Cstop offset='0%25' stop-color='%23E8B44C' stop-opacity='0.24'/%3E%3Cstop offset='70%25' stop-color='%23E8B44C' stop-opacity='0.12'/%3E%3Cstop offset='100%25' stop-color='%23E8B44C' stop-opacity='0'/%3E%3C/linearGradient%3E%3ClinearGradient id='g2' x1='0.5' y1='0' x2='0.5' y2='1'%3E%3Cstop offset='0%25' stop-color='%23246B45' stop-opacity='0.14'/%3E%3Cstop offset='74%25' stop-color='%23246B45' stop-opacity='0.07'/%3E%3Cstop offset='100%25' stop-color='%23246B45' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M300 22C236 52 200 100 116 126C60 144 26 174 0 218L300 218Z' fill='url(%23g1)'/%3E%3Cpath d='M300 0C248 36 228 84 170 114C122 140 84 174 52 218L300 218Z' fill='url(%23g2)'/%3E%3C/svg%3E");
+  height: 175px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 175' fill='none'%3E%3Cdefs%3E%3ClinearGradient id='wy' x1='0.15' y1='0.9' x2='0.95' y2='0.2'%3E%3Cstop offset='0%25' stop-color='%23FDF2D6' stop-opacity='0'/%3E%3Cstop offset='32%25' stop-color='%23FCE6B4' stop-opacity='0.78'/%3E%3Cstop offset='100%25' stop-color='%23F9DC9B' stop-opacity='0.68'/%3E%3C/linearGradient%3E%3ClinearGradient id='wg' x1='0.15' y1='0.85' x2='1' y2='0.1'%3E%3Cstop offset='0%25' stop-color='%23E3EFE0' stop-opacity='0'/%3E%3Cstop offset='32%25' stop-color='%23D2E5CE' stop-opacity='0.92'/%3E%3Cstop offset='100%25' stop-color='%23C6DFC2' stop-opacity='0.88'/%3E%3C/linearGradient%3E%3ClinearGradient id='wfade' x1='0.5' y1='0' x2='0.5' y2='1'%3E%3Cstop offset='0%25' stop-color='%23FAF8F3' stop-opacity='0'/%3E%3Cstop offset='74%25' stop-color='%23FAF8F3' stop-opacity='0'/%3E%3Cstop offset='100%25' stop-color='%23FAF8F3' stop-opacity='0.95'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M120 120C165 92 204 68 250 60C272 56 288 58 300 62L300 126C254 124 198 134 142 146C128 138 118 128 120 120Z' fill='url(%23wy)'/%3E%3Cpath d='M300 6C260 36 234 68 184 98C166 109 150 122 146 134C188 118 238 104 300 102Z' fill='url(%23wg)'/%3E%3Crect x='0' y='115' width='300' height='60' fill='url(%23wfade)'/%3E%3C/svg%3E");
 }
 
 .auth-wave--bottom-left {
   bottom: 0;
   left: 0;
   width: 240px;
-  height: 96px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 96' fill='none'%3E%3Cpath d='M0 32C48 44 88 74 148 80C188 84 218 90 240 96L0 96Z' fill='%23246B45' fill-opacity='0.09'/%3E%3Cpath d='M0 56C44 62 76 82 126 88C164 92 192 94 218 96L0 96Z' fill='%23E8B44C' fill-opacity='0.10'/%3E%3C/svg%3E");
+  height: 92px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 92' fill='none'%3E%3Cpath d='M0 28C46 38 92 66 156 76C192 82 218 87 240 92L0 92Z' fill='%23DCEAD6' fill-opacity='0.82'/%3E%3Cpath d='M0 54C42 60 78 78 132 85C166 89 194 91 218 92L0 92Z' fill='%23FCE7BC' fill-opacity='0.58'/%3E%3C/svg%3E");
 }
 
 .auth-wave--bottom-right {
   bottom: 0;
   right: 0;
   width: 240px;
-  height: 96px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 96' fill='none'%3E%3Cpath d='M240 28C194 42 152 68 96 78C58 84 24 90 0 96L240 96Z' fill='%23E8B44C' fill-opacity='0.15'/%3E%3Cpath d='M240 48C198 60 164 80 112 88C74 93 38 95 16 96L240 96Z' fill='%23246B45' fill-opacity='0.09'/%3E%3C/svg%3E");
+  height: 92px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 92' fill='none'%3E%3Cpath d='M240 24C194 38 152 64 94 75C58 82 24 88 0 92L240 92Z' fill='%23FCE7BC' fill-opacity='0.88'/%3E%3Cpath d='M240 48C198 60 164 78 112 86C74 90 38 91 16 92L240 92Z' fill='%23DCEAD6' fill-opacity='0.65'/%3E%3C/svg%3E");
 }
 
 .auth-topbar {
@@ -174,6 +187,7 @@ function onBackKeydown(event: {
   width: 100%;
   min-height: calc(44px + var(--hhr-safe-top, env(safe-area-inset-top, 0px)));
   padding: var(--hhr-safe-top, env(safe-area-inset-top, 0px)) 8px 0;
+  background-color: var(--auth-topbar-bg);
 }
 
 .auth-topbar__back {
