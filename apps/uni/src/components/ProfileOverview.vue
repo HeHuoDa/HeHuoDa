@@ -121,8 +121,7 @@ const campusValidityLine = computed(() => {
       : "认证有效期：正在读取…";
   }
   if (auth.campusStatus === "unverified") return "认证有效期：尚未完成校园认证";
-  if (auth.campusStatus === "expired")
-    return "认证有效期：已过期，请重新认证";
+  if (auth.campusStatus === "expired") return "认证有效期：已过期，请重新认证";
   if (auth.campusStatus === "revoked") return "认证有效期：已撤销";
   return "认证有效期：暂无";
 });
@@ -815,10 +814,7 @@ onBeforeUnmount(() => {
         </view>
 
         <template v-if="auth.studentProfilePending && !auth.studentProfile">
-          <text
-            role="status"
-            aria-live="polite"
-            class="student-state-copy"
+          <text role="status" aria-live="polite" class="student-state-copy"
             >正在读取个人补充资料…</text
           >
           <view class="student-card__actions">
@@ -952,7 +948,9 @@ onBeforeUnmount(() => {
             : undefined
         "
         @click="link.enabled && link.action?.()"
-        @keydown="link.enabled && link.action && entryKeydown($event, link.action)"
+        @keydown="
+          link.enabled && link.action && entryKeydown($event, link.action)
+        "
       >
         <view class="profile-link-icon" aria-hidden="true"
           ><AppIcon :name="link.icon" :size="18"
@@ -964,10 +962,7 @@ onBeforeUnmount(() => {
           :class="{ 'profile-link-badge': !link.enabled }"
           >{{ link.value() }}</text
         >
-        <text
-          v-if="link.enabled"
-          class="profile-link-arrow"
-          aria-hidden="true"
+        <text v-if="link.enabled" class="profile-link-arrow" aria-hidden="true"
           >›</text
         >
       </view>
@@ -1038,10 +1033,7 @@ onBeforeUnmount(() => {
           role="region"
           aria-label="退出登录确认"
         >
-          <text
-            role="status"
-            aria-live="polite"
-            class="settings-confirm-text"
+          <text role="status" aria-live="polite" class="settings-confirm-text"
             >确认退出当前学校账号吗？退出后需要重新通过统一身份认证登录。</text
           >
           <view class="settings-confirm-actions">

@@ -46,6 +46,12 @@ after(() => loader.deregister());
 
 const { useAuthStore } = await import("../src/stores/auth.ts");
 const { useSessionStore } = await import("../src/stores/session.ts");
+const {
+  maskStudentNumber,
+  countFilledStudentFields,
+  resolveStudentAuthBadge,
+  resolveSupplementaryBadge,
+} = await import("../src/components/profile-overview-model.ts");
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -56,6 +62,7 @@ const overviewSource = readFileSync(
 
 function installPlatform(uniPlatform = "web") {
   globalThis.__profileRequests = [];
+  globalThis.__formPageHooks = [];
   globalThis.uni = {
     getSystemInfoSync: () => ({ uniPlatform }),
     getWindowInfo: () => ({ windowHeight: 800 }),
@@ -70,7 +77,7 @@ function installPlatform(uniPlatform = "web") {
   return () => globalThis.__profileRequests;
 }
 
-/** 收集渲染树中带指定 class 的节点，用于断言入口顺序。 */
+/** 收集渲染树中带指定 class 且为 button 角色的节点。 */
 function collectByClass(root, className) {
   const found = [];
   (function walk(node) {
@@ -84,6 +91,27 @@ function collectByClass(root, className) {
     for (const child of node.children ?? []) walk(child);
   })(root);
   return found;
+}
+
+/** 收集所有带指定 class 的节点（含非交互静态项）。 */
+function collectAllByClass(root, className) {
+  const found = [];
+  (function walk(node) {
+    const value = node.props?.class;
+    if (typeof value === "string" && value.split(/\s+/).includes(className))
+      found.push(node);
+    for (const child of node.children ?? []) walk(child);
+  })(root);
+  return found;
+}
+
+/** 递归检查整棵渲染树中是否出现过指定字符串（含文本节点与所有 props）。 */
+function treeContainsText(node, target) {
+  if ((node.text ?? "").includes(target)) return true;
+  for (const val of Object.values(node.props ?? {})) {
+    if (typeof val === "string" && val.includes(target)) return true;
+  }
+  return (node.children ?? []).some((child) => treeContainsText(child, target));
 }
 
 function collectByRole(root, role) {
@@ -122,7 +150,8 @@ async function mountOverview(platform = "H5") {
       (n) =>
         (n.type === "button" || n.props.role === "button") &&
         n.props.onClick &&
-        textOf(n).includes(label),
+        (textOf(n).includes(label) ||
+          String(n.props["aria-label"] ?? "").includes(label)),
     );
     assert.ok(node, `找不到按钮：${label}`);
     node.props.onClick();
@@ -151,6 +180,7 @@ function cleanup(view) {
   view.app.unmount();
   delete globalThis.uni;
   delete globalThis.getCurrentPages;
+  delete globalThis.__formPageHooks;
 }
 
 const WELCOME = [
@@ -236,7 +266,7 @@ test("游客资料卡保留登录与编辑示例资料操作，并就近提示�
   }
 });
 
-test("入口列表依次为我的收藏、站内通知、关于我们，每行整行可点击且键盘可激活", async () => {
+test("常用功能依次为我的收藏、站内通知、关于我们；收藏/关于可点击和键盘跳转，通知不可交互", async () => {
   installPlatform("web");
   setActivePinia(createPinia());
   const navigations = [];
@@ -249,32 +279,44 @@ test("入口列表依次为我的收藏、站内通知、关于我们，每行�
   };
   const view = await mountOverview("H5");
   try {
-    const labels = view.rows().map(textOf);
-    assert.equal(labels.length, 3);
+    const allLinks = collectAllByClass(view.app.container, "profile-link");
+    assert.equal(allLinks.length, 3);
     assert.deepEqual(
-      labels.map((text) =>
+      allLinks.map((node) =>
         ["我的收藏", "站内通知", "关于我们"].find((label) =>
-          text.includes(label),
+          textOf(node).includes(label),
         ),
       ),
       ["我的收藏", "站内通知", "关于我们"],
     );
+
+    // 仅我的收藏、关于我们为可交互按钮入口
+    assert.equal(view.rows().length, 2);
     for (const node of view.rows()) {
       assert.equal(node.props.role, "button");
-      assert.equal(node.props.tabindex, "0");
+      assert.equal(node.props.tabindex, 0);
+      assert.match(textOf(node), /›/);
     }
 
-    // 鼠标点击与 Enter / Space 都能触发整行跳转。
+    // 鼠标点击与 Enter / Space 都能触发可用行跳转。
     await view.clickRow("我的收藏");
     assert.equal(navigations.at(-1), "/pages/my/favorites");
-
-    keydown(view.row("站内通知"), "Enter");
-    await nextTick();
-    assert.equal(navigations.at(-1), "/pages/notifications/index");
 
     keydown(view.row("关于我们"), " ");
     await nextTick();
     assert.equal(navigations.at(-1), "/pages/about/index");
+
+    // 站内通知：灰色即将开放、不渲染箭头、不允许点击与键盘跳转
+    const noticeNode = allLinks.find((n) => textOf(n).includes("站内通知"));
+    assert.ok(noticeNode);
+    assert.match(textOf(noticeNode), /即将开放/);
+    assert.doesNotMatch(textOf(noticeNode), /›/);
+    assert.equal(noticeNode.props.role, undefined);
+    assert.equal(noticeNode.props.tabindex, undefined);
+    noticeNode.props.onClick?.();
+    noticeNode.props.onKeydown?.({ key: "Enter", preventDefault() {} });
+    await nextTick();
+    assert.equal(navigations.length, 2, "站内通知不得触发路由跳转");
 
     assert.doesNotMatch(view.text(), /暂时无法打开/);
   } finally {
@@ -312,28 +354,6 @@ test("我的收藏显示会话数量并在增减后同步，空收藏显示 0 �
   }
 });
 
-test("站内通知行标注暂未开放并仍可进入现有通知说明页", async () => {
-  installPlatform("web");
-  setActivePinia(createPinia());
-  const navigations = [];
-  globalThis.uni = {
-    ...globalThis.uni,
-    navigateTo: (options) => {
-      navigations.push(options.url);
-      options.success?.({});
-    },
-  };
-  const view = await mountOverview("H5");
-  try {
-    const notification = textOf(view.row("站内通知"));
-    assert.match(notification, /暂未开放/);
-    await view.clickRow("站内通知");
-    assert.equal(navigations.at(-1), "/pages/notifications/index");
-  } finally {
-    cleanup(view);
-  }
-});
-
 test("入口导航失败给出对应可重试提示，恢复后可再次打开且提示清除", async () => {
   installPlatform("web");
   setActivePinia(createPinia());
@@ -348,7 +368,6 @@ test("入口导航失败给出对应可重试提示，恢复后可再次打开�
   try {
     const cases = [
       ["我的收藏", /暂时无法打开收藏页，请重试/],
-      ["站内通知", /暂时无法打开通知页，请重试/],
       ["关于我们", /暂时无法打开关于页面，请重试/],
     ];
     for (const [label, message] of cases) {
@@ -468,8 +487,16 @@ test("H5 登录态展示服务端账号与昵称，支持 PATCH 改昵称与退�
     assert.equal(auth.nickname, "向阳花");
     assert.match(view.text(), /账号昵称已更新/);
 
-    // 退出失败保留远端未确认提示与重试按钮，同时保留临时收藏
+    // 打开账号设置 → 退出登录 → 取消二次确认不应退出
+    await view.clickButton("账号设置");
     await view.clickButton("退出登录");
+    assert.match(view.text(), /确认退出当前学校账号吗/);
+    await view.clickButton("取消");
+    assert.equal(auth.authenticated, true);
+
+    // 确认退出失败保留远端未确认提示与重试按钮，同时保留临时收藏
+    await view.clickButton("退出登录");
+    await view.clickButton("确认退出登录");
     await tick();
     const logoutReq = getReqs().at(-1);
     assert.equal(logoutReq.url, "/api/v1/auth/logout");
@@ -652,7 +679,9 @@ test("Android APP-PLUS 个人中心走 POST /auth/me 改昵称与 Bearer 退出�
     assert.equal(auth.nickname, "禾小苗二号");
     assert.match(view.text(), /账号昵称已更新/);
 
+    await view.clickButton("账号设置");
     await view.clickButton("退出登录");
+    await view.clickButton("确认退出登录");
     await tick();
     const logoutReq = getReqs().at(-1);
     assert.equal(logoutReq.method, "POST");
@@ -732,17 +761,30 @@ test("H5 登录态读取只读学校资料与个人补充资料，支持编辑�
     await nextTick();
 
     const content = view.text();
-    assert.match(content, /学校认证资料/);
+    assert.match(content, /校园认证信息/);
     assert.match(content, /仅本人可见/);
     assert.match(content, /不作为在读证明/);
     assert.match(content, /学生姓名示例/);
-    assert.match(content, /202400001/);
+    assert.match(content, /••••01/);
+    assert.equal(
+      treeContainsText(view.app.container, "202400001"),
+      false,
+      "默认渲染与无障碍文本中不得包含完整学号",
+    );
     assert.match(content, /2024 级/);
     assert.match(content, /个人补充资料/);
+    assert.match(content, /待完善/);
+    assert.match(content, /0 \/ 3/);
     assert.doesNotMatch(content, /会话示例：/, "登录态不混用游客示例资料");
 
-    // 编辑并保存学院、专业、班级
-    await view.clickButton("编辑个人资料");
+    // 主动操作查看完整学号并可再次隐藏
+    await view.clickButton("查看完整学号");
+    assert.match(view.text(), /202400001/);
+    await view.clickButton("隐藏完整学号");
+    assert.equal(treeContainsText(view.app.container, "202400001"), false);
+
+    // 编辑并保存学院、专业、班级（满 3/3 后切换为已完善，隐藏进度与引导）
+    await view.clickButton("完善个人资料");
     await view.pick("student-collegeId", "information-engineering");
     await view.input("student-major", "  计算机科学与技术  ");
     await view.input("student-className", "  计科2401  ");
@@ -778,6 +820,9 @@ test("H5 登录态读取只读学校资料与个人补充资料，支持编辑�
     });
     await tick();
     await nextTick();
+    assert.match(view.text(), /已完善/);
+    assert.doesNotMatch(view.text(), /资料完善度/);
+    assert.doesNotMatch(view.text(), /自主填写 · 仅本人可见/);
     assert.match(view.text(), /信息工程学院/);
     assert.match(view.text(), /计算机科学与技术/);
     assert.match(view.text(), /计科2401/);
@@ -937,7 +982,7 @@ test("Android APP-PLUS 走 POST /auth/student-profile，空年份/历史空资�
       /历史登录账号暂未记录学校身份资料|暂未同步学校身份资料/,
     );
 
-    await view.clickButton("编辑个人资料");
+    await view.clickButton("完善个人资料");
     await view.pick("student-collegeId", "information-engineering", 1);
     await view.input("student-major", "物联网工程");
     await view.clickButton("保存资料");
@@ -971,13 +1016,285 @@ test("Android APP-PLUS 走 POST /auth/student-profile，空年份/历史空资�
     assert.match(view.text(), /未识别/);
     assert.match(view.text(), /农学院/);
     assert.match(view.text(), /物联网工程/);
+    assert.match(view.text(), /2 \/ 3/);
 
     // 退出登录立刻清理学生资料
+    await view.clickButton("账号设置");
     await view.clickButton("退出登录");
+    await view.clickButton("确认退出登录");
     await tick();
     getReqs().at(-1).success({ statusCode: 204, data: "" });
     await tick();
     assert.equal(auth.studentProfile, null);
+  } finally {
+    cleanup(view);
+  }
+});
+
+test("纯模型函数覆盖学号脱敏边界、0/1/2/3 计数与加载/失败/认证角标映射", () => {
+  assert.equal(maskStudentNumber(null), "暂无");
+  assert.equal(maskStudentNumber("   "), "暂无");
+  assert.equal(maskStudentNumber("1"), "••••");
+  assert.equal(maskStudentNumber("12"), "••••");
+  assert.equal(maskStudentNumber("1234"), "••34");
+  assert.equal(maskStudentNumber("202400001"), "••••01");
+
+  assert.equal(countFilledStudentFields(null), 0);
+  assert.equal(
+    countFilledStudentFields({
+      collegeId: " ",
+      major: null,
+      className: "",
+      updatedAt: null,
+    }),
+    0,
+  );
+  assert.equal(
+    countFilledStudentFields({
+      collegeId: "agriculture",
+      major: null,
+      className: "",
+      updatedAt: null,
+    }),
+    1,
+  );
+  assert.equal(
+    countFilledStudentFields({
+      collegeId: "agriculture",
+      major: "农学",
+      className: null,
+      updatedAt: null,
+    }),
+    2,
+  );
+  assert.equal(
+    countFilledStudentFields({
+      collegeId: "agriculture",
+      major: "农学",
+      className: "2401",
+      updatedAt: null,
+    }),
+    3,
+  );
+
+  assert.equal(
+    resolveSupplementaryBadge({
+      pending: true,
+      hasData: false,
+      hasError: false,
+      filledCount: 0,
+    }).label,
+    "读取中",
+  );
+  assert.equal(
+    resolveSupplementaryBadge({
+      pending: false,
+      hasData: false,
+      hasError: true,
+      filledCount: 0,
+    }).label,
+    "读取失败",
+  );
+  assert.equal(
+    resolveSupplementaryBadge({
+      pending: false,
+      hasData: true,
+      hasError: false,
+      filledCount: 2,
+    }).label,
+    "待完善",
+  );
+  assert.equal(
+    resolveSupplementaryBadge({
+      pending: false,
+      hasData: true,
+      hasError: false,
+      filledCount: 3,
+    }).label,
+    "已完善",
+  );
+
+  assert.equal(
+    resolveStudentAuthBadge({
+      pending: false,
+      hasData: true,
+      hasError: false,
+      campusStatus: "expired",
+      campusUnavailable: false,
+    }).label,
+    "已过期",
+  );
+  assert.equal(
+    resolveStudentAuthBadge({
+      pending: false,
+      hasData: true,
+      hasError: false,
+      campusStatus: "unverified",
+      campusUnavailable: true,
+    }).label,
+    "未认证",
+  );
+});
+
+test("学生资料加载中与读取失败不得显示 0/3 或待完善，且学号显隐在页面隐藏/换号/退出后重置", async () => {
+  const getReqs = installPlatform("web");
+  setActivePinia(createPinia());
+  const auth = useAuthStore();
+
+  const loginPending = auth.applySchoolLogin({
+    kind: "active",
+    user: { id: "u-a", nickname: "账号甲", status: "active" },
+    accessToken: "at-a",
+    accessExpiresAt: "2099-01-01T00:15:00.000Z",
+    sessionExpiresAt: "2099-02-01T00:00:00.000Z",
+  });
+  await tick();
+  getReqs()
+    .at(-1)
+    .success({
+      statusCode: 200,
+      data: {
+        user: { id: "u-a", nickname: "账号甲", status: "active" },
+        campus: {
+          status: "expired",
+          termId: "2026-fall",
+          verifiedAt: "2026-01-01T00:00:00.000Z",
+          validUntil: "2026-09-01T00:00:00.000Z",
+          maskedAccountNumber: "••••88",
+        },
+        availability: { teaming: false },
+      },
+    });
+  await loginPending;
+
+  const view = await mountOverview("H5");
+  try {
+    await tick();
+    await nextTick();
+    // 加载中：不把无数据当成 0/3
+    assert.match(view.text(), /读取中/);
+    assert.match(view.text(), /校园身份已过期/);
+    assert.doesNotMatch(view.text(), /0 \/ 3/);
+    assert.doesNotMatch(view.text(), /待完善/);
+
+    // 请求失败：不显示 0/3，保留重试按钮与禁用编辑
+    const stuReq1 = getReqs().find(
+      (r) => r.url === "/api/v1/auth/student-profile",
+    );
+    stuReq1.fail({ errMsg: "request:fail" });
+    await tick();
+    await nextTick();
+    assert.match(view.text(), /读取失败/);
+    assert.doesNotMatch(view.text(), /0 \/ 3/);
+    assert.doesNotMatch(view.text(), /待完善/);
+
+    // 重试成功（1/3）
+    await view.clickButton("重新读取学生资料");
+    await tick();
+    const stuReq2 = getReqs().at(-1);
+    assert.equal(stuReq2.url, "/api/v1/auth/student-profile");
+    stuReq2.success({
+      statusCode: 200,
+      data: {
+        campusProfile: {
+          name: "学生甲",
+          accountNumber: "202300088",
+          enrollmentYear: 2023,
+          source: "sicau_cas",
+          updatedAt: "2026-10-25T10:00:00.000Z",
+        },
+        campusProfileUnavailable: false,
+        editableProfile: {
+          collegeId: "science",
+          major: null,
+          className: null,
+          updatedAt: null,
+        },
+      },
+    });
+    await tick();
+    await nextTick();
+    assert.match(view.text(), /1 \/ 3/);
+    assert.equal(treeContainsText(view.app.container, "202300088"), false);
+
+    // 键盘 Space 查看完整学号，触发页面隐藏后自动重置
+    const toggleBtn = view.app.find(
+      (n) => n.props["aria-label"] === "查看完整学号",
+    );
+    assert.ok(toggleBtn);
+    keydown(toggleBtn, " ");
+    await nextTick();
+    assert.match(view.text(), /202300088/);
+
+    for (const cb of globalThis.__formPageHooks ?? []) cb();
+    await nextTick();
+    assert.equal(
+      treeContainsText(view.app.container, "202300088"),
+      false,
+      "页面隐藏后应自动重新脱敏",
+    );
+
+    // 再次查看后切换账号，应重置为脱敏
+    await view.clickButton("查看完整学号");
+    assert.match(view.text(), /202300088/);
+
+    const loginB = auth.applySchoolLogin({
+      kind: "active",
+      user: { id: "u-b", nickname: "账号乙", status: "active" },
+      accessToken: "at-b",
+      accessExpiresAt: "2099-01-01T00:15:00.000Z",
+      sessionExpiresAt: "2099-02-01T00:00:00.000Z",
+    });
+    await tick();
+    const meReqB = getReqs().findLast((r) => r.url === "/api/v1/auth/me");
+    assert.ok(meReqB);
+    meReqB.success({
+      statusCode: 200,
+      data: {
+        user: { id: "u-b", nickname: "账号乙", status: "active" },
+        campus: {
+          status: "valid",
+          termId: "2026-fall",
+          verifiedAt: "2026-10-25T10:00:00.000Z",
+          validUntil: "2027-01-31T16:00:00.000Z",
+          maskedAccountNumber: "••••99",
+        },
+        availability: { teaming: false },
+      },
+    });
+    await loginB;
+    await tick();
+    const stuReqB = getReqs().findLast(
+      (r) => r.url === "/api/v1/auth/student-profile",
+    );
+    assert.ok(stuReqB);
+    stuReqB.success({
+      statusCode: 200,
+      data: {
+        campusProfile: {
+          name: "学生乙",
+          accountNumber: "202500099",
+          enrollmentYear: 2025,
+          source: "sicau_cas",
+          updatedAt: "2026-10-25T10:00:00.000Z",
+        },
+        campusProfileUnavailable: false,
+        editableProfile: {
+          collegeId: null,
+          major: null,
+          className: null,
+          updatedAt: null,
+        },
+      },
+    });
+    await tick();
+    await nextTick();
+    assert.equal(
+      treeContainsText(view.app.container, "202500099"),
+      false,
+      "切换账号后新学号必须默认脱敏",
+    );
+    assert.match(view.text(), /••••99/);
   } finally {
     cleanup(view);
   }
