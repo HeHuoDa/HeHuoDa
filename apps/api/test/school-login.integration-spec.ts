@@ -7,6 +7,7 @@ import {
   schoolLoginFixture,
   syntheticSuccess,
   challengeResponse,
+  deferred,
   loginCredentials,
   smsSendSuccess,
 } from "./school-login-fixture.js";
@@ -392,15 +393,13 @@ describe("学校唯一登录：唯一绑定、原子签发与会话生命周期"
   });
 
   it("同一手机号跨事务并发请求短信时只向学校发送一次", async () => {
-    const { promise: firstSent, resolve: signalFirst } =
-      Promise.withResolvers<void>();
-    const { promise: releaseFirst, resolve: finishFirst } =
-      Promise.withResolvers<void>();
+    const firstSent = deferred<void>();
+    const releaseFirst = deferred<void>();
     f.transport(async (request) => {
       if (request.method === "GET") return challengeResponse();
       if (f.counts.smsSend === 1) {
-        signalFirst();
-        await releaseFirst;
+        firstSent.resolve();
+        await releaseFirst.promise;
       }
       return smsSendSuccess();
     });
@@ -418,12 +417,12 @@ describe("学校唯一登录：唯一绑定、原子签发与会话生命周期"
       });
 
     const pending = send(first);
-    await firstSent;
+    await firstSent.promise;
     let overlapping;
     try {
       overlapping = await send(second);
     } finally {
-      finishFirst();
+      releaseFirst.resolve();
     }
     expect((await pending).statusCode).toBe(200);
     expect(overlapping.statusCode).toBe(429);
