@@ -1057,4 +1057,128 @@ describe("来源适配器的离线页面", () => {
     expect(page.next).toBeNull();
     expect(page.items).toHaveLength(1);
   });
+  it("食品学院允许静态同源 /__local PDF 并保留 download.jsp，拒绝跨域、任意路径与非 PDF", () => {
+    const source = sources.find((item) => item.id === "food-science")!;
+    expect(source.version).toBe("2");
+    expect(source.channels[0].version).toBe("2");
+    const page = (body: string, extraAttachments = "") =>
+      `<div class="article"><h2 class="tit">食品质量与安全专业工程教育认证工作通知</h2><p class="conttime"><span>发布时间：2026-11-10</span></p><div class="cont" id="vsb_content"><div class="v_news_content">${body}</div>${extraAttachments}</div></div>`;
+    const url = "https://spxy.sicau.edu.cn/info/1021/152891.htm";
+    const article = extractArticle(
+      page(
+        '<p><script>showVsbpdfIframe("/__local/D/8C/D1/E082D7AD83D29BA3C6B1C18F797_51E5D4F7_178AD.pdf","100%","600");</script></p>',
+        '<ul><li>附件【<a href="/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=2&wbfileid=42B76B57">附件1：工作指南.pdf</a>】</li></ul>',
+      ),
+      url,
+      source,
+    );
+    expect(article).toMatchObject({
+      title: "食品质量与安全专业工程教育认证工作通知",
+      publishedAt: "2026-11-10",
+      text: "",
+      paragraphs: [],
+      attachments: [
+        {
+          title: "附件1：工作指南.pdf",
+          url: "https://spxy.sicau.edu.cn/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=2&wbfileid=42B76B57",
+        },
+        {
+          title: "食品质量与安全专业工程教育认证工作通知",
+          url: "https://spxy.sicau.edu.cn/__local/D/8C/D1/E082D7AD83D29BA3C6B1C18F797_51E5D4F7_178AD.pdf",
+        },
+      ],
+    });
+    for (const badScript of [
+      'showVsbpdfIframe("https://other.test/__local/D/8C/D1/ABC.pdf","100%");',
+      'showVsbpdfIframe("/private/ABC.pdf","100%");',
+      'showVsbpdfIframe("/__local/ABC.pdf","100%");',
+      'showVsbpdfIframe("/__local/D/8C/D1/ABC.jpg","100%");',
+      'showVsbpdfIframe("/__local/D/8C/D1/ABC.pdf" + token,"100%");',
+    ])
+      expect(() =>
+        extractArticle(
+          page(`<p><script>${badScript}</script></p>`),
+          url,
+          source,
+        ),
+      ).toThrow("正文为空");
+  });
+  it("公共管理学院仅对严格纯图公管大讲堂海报跳过，保留空容器、普通纯图、竞赛线索、链接与他院报错", () => {
+    const source = sources.find((item) => item.id === "public-administration")!;
+    const otherSource = sources.find((item) => item.id === "law")!;
+    const url = "https://fpa.sicau.edu.cn/info/1074/9440.htm";
+    const posterImg =
+      '<p><img class="img_vsb_content" src="/__local/D/7A/04/1DE077AB97CF96C02406F60B484_64140804_DB707.jpg"></p>';
+    const article = (title: string, body: string, attachments = "") =>
+      `<div id="newsconttitle"><h1>${title}</h1><p>2026-11-11</p></div><form name="_newscontent_fromname"><div id="vsb_content"><div class="v_news_content">${body}</div></div>${attachments}</form>`;
+
+    let thrown: unknown;
+    try {
+      extractArticle(
+        article("公管大讲堂：新时代的土地经济学", posterImg),
+        url,
+        source,
+      );
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toMatchObject({
+      code: "public-administration-academic-poster",
+    });
+
+    const normal = extractArticle(
+      article(
+        "公管大讲堂：新时代的土地经济学",
+        `${posterImg}<p>讲座时间：2026年11月15日，地点：文法楼报告厅，欢迎全院师生参加。</p>`,
+      ),
+      url,
+      source,
+    );
+    expect(normal.text).toContain("讲座时间：2026年11月15日");
+
+    for (const [targetSource, title, body, attachments] of [
+      [source, "公管大讲堂：新时代的土地经济学", "<p><br></p>", ""],
+      [source, "关于学院近期教学安排的通知", posterImg, ""],
+      [source, "公管大讲堂：挑战杯竞赛专题辅导", posterImg, ""],
+      [
+        source,
+        "公管大讲堂：新时代的土地经济学",
+        `${posterImg}<p><a href="https://fpa.sicau.edu.cn/info/1074/9400.htm">详情</a></p>`,
+        "",
+      ],
+      [
+        source,
+        "公管大讲堂：新时代的土地经济学",
+        posterImg,
+        '<ul><li><a href="/system/_content/download.jsp?owner=1">附件：资料.pdf</a></li></ul>',
+      ],
+      [
+        source,
+        "公管大讲堂：新时代的土地经济学",
+        '<p><img class="img_vsb_content" src="/__local/D/7A/04/1DE077AB97CF96C02406F60B484_64140804_DB707.jpg" alt="竞赛海报"></p>',
+        "",
+      ],
+      [
+        source,
+        "公管大讲堂：新时代的土地经济学",
+        `${posterImg}<script>showVsbpdfIframe("/private/bad.pdf","100%");</script>`,
+        "",
+      ],
+      [otherSource, "公管大讲堂：新时代的土地经济学", posterImg, ""],
+    ] as const) {
+      let negativeError: unknown;
+      try {
+        extractArticle(
+          targetSource.id === "law"
+            ? `<form name="_newscontent_fromname"><h3>${title}</h3><p class="abstitle">2026-11-11</p><div id="vsb_content"><div class="v_news_content">${body}</div></div></form>`
+            : article(title, body, attachments),
+          url,
+          targetSource,
+        );
+      } catch (error) {
+        negativeError = error;
+      }
+      expect(negativeError).toMatchObject({ code: "empty-article" });
+    }
+  });
 });

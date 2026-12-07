@@ -43,6 +43,7 @@ export class NoticeParseError extends Error {
       | "pagination"
       | "article-selector"
       | "science-academic-poster"
+      | "public-administration-academic-poster"
       | "empty-article",
     message: string,
   ) {
@@ -413,6 +414,21 @@ export function extractList(
   };
 }
 
+const academicPosterRules = [
+  {
+    sourceId: "science",
+    code: "science-academic-poster",
+    titlePattern: /^【学术报告】\s*理学讲堂第\s*\d+\s*期$/,
+    message: "理学讲堂学术报告仅含海报，跳过该条",
+  },
+  {
+    sourceId: "public-administration",
+    code: "public-administration-academic-poster",
+    titlePattern: /^公管大讲堂\s*[：:]/,
+    message: "公管大讲堂学术讲座仅含海报，跳过该条",
+  },
+] as const;
+
 export function extractArticle(
   html: string,
   url: string,
@@ -427,11 +443,14 @@ export function extractArticle(
   if (!title || !content.length)
     throw new NoticeParseError("article-selector", "正文选择器失效");
   const embeddedPdfs: Article["attachments"] = [];
+  let hasVsbPdfScript = false;
   // 只读取VSB的静态参数，不执行脚本；下载仍须通过逐站核准的附件路径。
   content.find("script").each((_, element) => {
-    for (const match of $(element)
-      .text()
-      .matchAll(/\bshowVsbpdfIframe\(\s*(["'])([^"'\\\r\n]+)\1\s*,/g)) {
+    const scriptText = $(element).text();
+    if (/\bshowVsbpdfIframe\s*\(/.test(scriptText)) hasVsbPdfScript = true;
+    for (const match of scriptText.matchAll(
+      /\bshowVsbpdfIframe\(\s*(["'])([^"'\\\r\n]+)\1\s*,/g,
+    )) {
       try {
         const link = normalizeAttachmentUrl(
           new URL(match[2], url).toString(),
@@ -455,19 +474,27 @@ export function extractArticle(
   const text = paragraphs.join("\n");
   const wrapper = $(selectors.attachments).first();
   if (text.length < 20 && !embeddedPdfs.length) {
+    const posterRule = academicPosterRules.find(
+      (rule) =>
+        rule.sourceId === source.id &&
+        rule.titlePattern.test(title) &&
+        !isCompetitionNotice(title),
+    );
+    const images = content.find("img");
+    const validPosterImages = content.find(
+      'img.img_vsb_content[src^="/__local/"][src$=".jpg"]',
+    );
     if (
-      source.id === "science" &&
-      /^【学术报告】\s*理学讲堂第\s*\d+\s*期$/.test(title) &&
+      posterRule &&
       !text &&
-      content.find('img.img_vsb_content[src^="/__local/"][src$=".jpg"]')
-        .length &&
-      !content.add(wrapper).find("a[href], iframe, object, embed, img[alt]")
-        .length
+      !hasVsbPdfScript &&
+      validPosterImages.length > 0 &&
+      validPosterImages.length === images.length &&
+      !content
+        .add(wrapper)
+        .find("a[href], iframe, object, embed, video, audio, img[alt]").length
     )
-      throw new NoticeParseError(
-        "science-academic-poster",
-        "理学讲堂学术报告仅含海报，跳过该条",
-      );
+      throw new NoticeParseError(posterRule.code, posterRule.message);
     throw new NoticeParseError("empty-article", "通知正文为空或过短");
   }
   const attachments: Article["attachments"] = [];

@@ -563,16 +563,19 @@ export const sources: Source[] = [
     collegeId: "food-science",
     publisher: "食品学院",
     host: "spxy.sicau.edu.cn",
-    attachmentPaths: ["^/system/_content/download\\.jsp$"],
+    attachmentPaths: [
+      "^/system/_content/download\\.jsp$",
+      "^/__local/[0-9A-F]/[0-9A-F]{2}/[0-9A-F]{2}/[A-Za-z0-9_]+\\.pdf$",
+    ],
     listUrl: "https://spxy.sicau.edu.cn/index/tzgg.htm",
-    version: "1",
+    version: "2",
     defaultChannelId: "default",
     channels: [
       {
         id: "default",
         listUrl: "https://spxy.sicau.edu.cn/index/tzgg.htm",
         adapterId: "vsb-selectors",
-        version: "1",
+        version: "2",
         noticePath: "^/info/\\d+/\\d+\\.htm$",
         listPath: "^/index/(?:tzgg\\.htm|tzgg/\\d+\\.htm)$",
         selectors: {
