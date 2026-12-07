@@ -188,6 +188,9 @@ const isErrorFeedback = computed(
 );
 
 const policyModalOpen = ref(false);
+type MethodTab = { focus?: () => void; $el?: { focus?: () => void } };
+const passwordTab = ref<MethodTab>();
+const smsTab = ref<MethodTab>();
 const policyDialogRoot = ref();
 const policyDialogHeight = ref<number>();
 const policyDialogTop = ref(0);
@@ -317,13 +320,11 @@ async function onMethodTabKeydown(
   }
   event.preventDefault();
   if (event.repeat || busy.value) return;
-  // #ifdef H5
-  const tabList = document.activeElement?.closest('[role="tablist"]');
-  // #endif
   switchMethod(target);
   // #ifdef H5
   await nextTick();
-  tabList?.querySelector<HTMLElement>(`#school-tab-${target}`)?.focus();
+  const tab = (target === "password" ? passwordTab : smsTab).value;
+  (tab?.$el ?? tab)?.focus?.();
   // #endif
 }
 
@@ -499,6 +500,7 @@ defineExpose({
         >
           <view
             id="school-tab-password"
+            ref="passwordTab"
             class="school-method-tab"
             :class="{ 'is-active': state.method === 'password' }"
             role="tab"
@@ -511,6 +513,7 @@ defineExpose({
           >
           <view
             id="school-tab-sms"
+            ref="smsTab"
             class="school-method-tab"
             :class="{ 'is-active': state.method === 'sms' }"
             role="tab"
