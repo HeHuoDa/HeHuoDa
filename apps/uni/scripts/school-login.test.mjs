@@ -72,6 +72,38 @@ function makeHarness(overrides = {}) {
       });
       return req;
     },
+    schoolSmsSend(id, body) {
+      const req = deferred();
+      calls.push({
+        label: "sms-send",
+        id,
+        body: { ...body },
+        req,
+      });
+      return req;
+    },
+    schoolSmsSubmit(id, body) {
+      const req = deferred();
+      calls.push({
+        label: "sms-submit",
+        channel: "native",
+        id,
+        body: { ...body },
+        req,
+      });
+      return req;
+    },
+    schoolSmsSubmitH5(id, body) {
+      const req = deferred();
+      calls.push({
+        label: "sms-submit",
+        channel: "h5",
+        id,
+        body: { ...body },
+        req,
+      });
+      return req;
+    },
     schoolQueryStatus(id, holderToken) {
       const req = deferred();
       calls.push({ label: "status", id, holderToken, req });
@@ -175,11 +207,10 @@ test("进入加载政策并建码：holderToken 不暴露在响应式 state 中"
   );
 });
 
-test("缺字段、未同意或图片失效时不发起提交；姓名学号去空格、密码原样提交并立清凭据", async () => {
+test("缺字段、未同意或图片失效时不发起提交；学号去空格、密码原样提交并立清凭据", async () => {
   const h = makeHarness();
   await h.enterReady();
 
-  h.controller.edit("name", " 张三 ");
   h.controller.edit("account", " 20240001 ");
   h.controller.edit("password", "  pw space  ");
   h.controller.edit("captcha", " abcd ");
@@ -218,7 +249,6 @@ test("缺字段、未同意或图片失效时不发起提交；姓名学号去�
   const sub = h.calls.find((c) => c.label === "submit");
   assert.deepEqual(sub.body, {
     holderToken: "ht-secret",
-    name: "张三",
     account: "20240001",
     password: "  pw space  ",
     captcha: "1234",
@@ -238,16 +268,14 @@ test("缺字段、未同意或图片失效时不发起提交；姓名学号去�
   assert.equal(h.authenticated[0].accessToken, "at-school");
 });
 
-test("验证码刷新清除旧验证码答案并保留已输入账号姓名", async () => {
+test("验证码刷新清除旧验证码答案并保留已输入账号", async () => {
   const h = makeHarness();
   await h.enterReady();
-  h.controller.edit("name", "李四");
   h.controller.edit("account", "20240002");
   h.controller.edit("captcha", "old");
 
   const p = h.controller.refresh();
   assert.equal(h.state.captcha, "");
-  assert.equal(h.state.name, "李四");
   assert.equal(h.state.account, "20240002");
   h.calls.at(-1).req.resolve({
     ...h.challenge("c2"),
@@ -261,7 +289,6 @@ test("告知版本过期时取消勾选并重读说明，绝不自动重发密�
   const h = makeHarness();
   await h.enterReady(1);
   h.controller.setConsented(true);
-  h.controller.edit("name", "王五");
   h.controller.edit("account", "20240003");
   h.controller.edit("password", "secret");
   h.controller.edit("captcha", "9999");
@@ -289,7 +316,6 @@ test("提交结果不明时查原事务有界轮询；状态为 succeeded 但无
   const h = makeHarness({ pollMaxAttempts: 2 });
   await h.enterReady();
   h.controller.setConsented(true);
-  h.controller.edit("name", "赵六");
   h.controller.edit("account", "20240004");
   h.controller.edit("password", "pw");
   h.controller.edit("captcha", "1111");
@@ -333,7 +359,6 @@ test("取消与离页会中止在途请求，迟到响应不得恢复已取消�
   const h = makeHarness();
   await h.enterReady();
   h.controller.setConsented(true);
-  h.controller.edit("name", "孙七");
   h.controller.edit("account", "20240005");
   h.controller.edit("password", "pw");
   h.controller.edit("captcha", "2222");
@@ -367,7 +392,7 @@ test("取消与离页会中止在途请求，迟到响应不得恢复已取消�
         code: "CAMPUS_IDENTITY_MISMATCH",
       }),
     ),
-    /姓名与学号不匹配/,
+    /学号不匹配/,
   );
   assert.match(
     schoolLoginFailureMessage(
@@ -433,7 +458,6 @@ test("仅验证码过期而事务仍有效时，提交立即清空秘密并自�
   await showP;
 
   h.controller.setConsented(true);
-  h.controller.edit("name", "张三");
   h.controller.edit("account", "20240001");
   h.controller.edit("password", "pw-secret");
   h.controller.edit("captcha", "1234");
@@ -454,7 +478,6 @@ test("仅验证码过期而事务仍有效时，提交立即清空秘密并自�
   assert.equal(await submitP, false);
   assert.equal(h.state.transaction?.status, "waiting");
   assert.equal(h.state.transaction?.challenge?.version, "c2");
-  assert.equal(h.state.name, "张三");
   assert.equal(h.state.account, "20240001");
   assert.equal(h.state.consented, true);
   assert.match(h.state.message, /验证码已过期，已自动刷新/);
@@ -472,7 +495,6 @@ test("事务本身过期时，提交直接结束事务且不发起验证码刷�
   await showP;
 
   h.controller.setConsented(true);
-  h.controller.edit("name", "张三");
   h.controller.edit("account", "20240001");
   h.controller.edit("password", "pw-secret");
   h.controller.edit("captcha", "1234");
@@ -490,7 +512,6 @@ test("双端提交分流：原生端走 schoolSubmit 传回 refreshToken，H5 �
   const nativeH = makeHarness({ h5: false });
   await nativeH.enterReady();
   nativeH.controller.setConsented(true);
-  nativeH.controller.edit("name", "张三");
   nativeH.controller.edit("account", "20240001");
   nativeH.controller.edit("password", "pw");
   nativeH.controller.edit("captcha", "1234");
@@ -510,7 +531,6 @@ test("双端提交分流：原生端走 schoolSubmit 传回 refreshToken，H5 �
   const h5H = makeHarness({ h5: true });
   await h5H.enterReady();
   h5H.controller.setConsented(true);
-  h5H.controller.edit("name", "张三");
   h5H.controller.edit("account", "20240001");
   h5H.controller.edit("password", "pw");
   h5H.controller.edit("captcha", "1234");
@@ -532,7 +552,6 @@ test("status 查询返回 404 时标记事务过期并允许重开事务", async
   const h = makeHarness({ pollMaxAttempts: 1 });
   await h.enterReady();
   h.controller.setConsented(true);
-  h.controller.edit("name", "张三");
   h.controller.edit("account", "20240001");
   h.controller.edit("password", "pw");
   h.controller.edit("captcha", "1234");
@@ -547,4 +566,191 @@ test("status 查询返回 404 时标记事务过期并允许重开事务", async
   assert.equal(h.state.transaction?.status, "expired");
   assert.equal(h.state.uncertain, false);
   assert.match(h.state.message, /原登录会话已失效/);
+});
+
+test("切换密码与短信登录时清理敏感输入，并按需补拉图形验证码", async () => {
+  const h = makeHarness();
+  await h.enterReady();
+  h.controller.edit("account", "20240001");
+  h.controller.edit("password", "secret-pw");
+  h.controller.edit("captcha", "1234");
+  await h.controller.switchMethod("sms");
+  assert.equal(h.state.method, "sms");
+  assert.equal(h.state.password, "");
+  assert.equal(h.state.captcha, "");
+  assert.equal(h.state.smsCode, "");
+  assert.equal(h.state.account, "20240001");
+
+  h.controller.setConsented(true);
+  h.controller.edit("phone", "13800000000");
+  h.controller.edit("captcha", "abcd");
+  const sendP = h.controller.sendSms();
+  h.calls.at(-1).req.resolve({
+    id: "tx-1",
+    status: "waiting",
+    expiresAt: "2099-01-01T00:10:00.000Z",
+    reason: null,
+    challengeVersion: "c1",
+    cooldownSeconds: 60,
+    resendAvailableAt: new Date(1_700_000_000_000 + 60_000).toISOString(),
+  });
+  assert.equal(await sendP, true);
+  assert.equal(h.state.smsSent, true);
+  assert.equal(h.state.smsCooldownSeconds, 60);
+  assert.equal(h.state.transaction?.challenge, undefined);
+
+  h.controller.edit("smsCode", "654321");
+  const switchBackP = h.controller.switchMethod("password");
+  assert.equal(h.state.method, "password");
+  assert.equal(h.state.smsCode, "");
+  assert.equal(h.state.captcha, "");
+  assert.equal(h.state.phone, "13800000000");
+  const refreshCall = h.calls.at(-1);
+  assert.equal(refreshCall.label, "refresh");
+  refreshCall.req.resolve(h.challenge("c2"));
+  await switchBackP;
+  assert.equal(h.state.transaction?.challenge?.version, "c2");
+  h.controller.reset();
+});
+
+test("短信发送校验、冷却拦截、图形验证码失败保留事务并刷新图片，以及短信验证码错误重试后登录成功", async () => {
+  const h = makeHarness({ h5: true });
+  await h.enterReady();
+  await h.controller.switchMethod("sms");
+  h.controller.setConsented(true);
+
+  // 非法手机号或未发送短信不得提交
+  h.controller.edit("phone", "12345");
+  h.controller.edit("captcha", "abcd");
+  assert.equal(await h.controller.sendSms(), false);
+  assert.match(h.state.fieldErrors.phone ?? "", /11 位手机号/);
+  assert.equal(h.calls.filter((c) => c.label === "sms-send").length, 0);
+
+  // 未发短信直接提交被阻断
+  h.controller.edit("phone", "13800000000");
+  h.controller.edit("smsCode", "654321");
+  assert.equal(await h.controller.submit(), false);
+  assert.equal(h.calls.filter((c) => c.label === "sms-submit").length, 0);
+
+  // 图形验证码错误：保持 waiting 事务并自动刷新新图
+  const badCaptchaSend = h.controller.sendSms();
+  assert.equal(h.state.captcha, "", "发送短信后立即清空图形验证码输入");
+  h.calls.at(-1).req.reject(
+    new RequestError("http", "captcha failed", {
+      statusCode: 400,
+      code: "CAMPUS_CAPTCHA_FAILED",
+    }),
+  );
+  await tick();
+  h.calls.at(-1).req.resolve(h.challenge("c2"));
+  assert.equal(await badCaptchaSend, false);
+  assert.equal(h.state.transaction?.status, "waiting");
+  assert.equal(h.state.transaction?.challenge?.version, "c2");
+  assert.match(h.state.message, /验证码未通过/);
+
+  // 使用新图成功发送短信
+  h.controller.edit("captcha", "9988");
+  const okSend = h.controller.sendSms();
+  const sendReq = h.calls.at(-1);
+  assert.equal(sendReq.label, "sms-send");
+  assert.deepEqual(sendReq.body, {
+    holderToken: "ht-secret",
+    phone: "13800000000",
+    captcha: "9988",
+    challengeVersion: "c2",
+    consentVersion: 1,
+  });
+  sendReq.req.resolve({
+    id: "tx-1",
+    status: "waiting",
+    expiresAt: "2099-01-01T00:10:00.000Z",
+    reason: null,
+    challengeVersion: "c2",
+    cooldownSeconds: 60,
+    resendAvailableAt: new Date(1_700_000_000_000 + 60_000).toISOString(),
+  });
+  assert.equal(await okSend, true);
+
+  // 冷却期内禁止重复发送
+  assert.equal(await h.controller.sendSms(), false);
+  assert.match(h.state.message, /60 秒/);
+
+  // 短信码错误（CAMPUS_SMS_CODE_FAILED）：保留 waiting 与已发送状态允许重试
+  h.controller.edit("smsCode", "000000");
+  const badSmsSubmit = h.controller.submit();
+  assert.equal(h.state.smsCode, "", "提交短信后立即清空短信验证码");
+  h.calls.at(-1).req.reject(
+    new RequestError("http", "bad sms", {
+      statusCode: 400,
+      code: "CAMPUS_SMS_CODE_FAILED",
+    }),
+  );
+  assert.equal(await badSmsSubmit, false);
+  assert.equal(h.state.transaction?.status, "waiting");
+  assert.equal(h.state.smsSent, true);
+  assert.match(h.state.message, /短信验证码未通过/);
+
+  // 输入正确短信码在 H5 通道登录成功
+  h.controller.edit("smsCode", "654321");
+  const okSmsSubmit = h.controller.submit();
+  const smsSubmitReq = h.calls.at(-1);
+  assert.equal(smsSubmitReq.label, "sms-submit");
+  assert.equal(smsSubmitReq.channel, "h5");
+  assert.deepEqual(smsSubmitReq.body, {
+    holderToken: "ht-secret",
+    phone: "13800000000",
+    smsCode: "654321",
+    consentVersion: 1,
+  });
+  smsSubmitReq.req.resolve({
+    id: "tx-1",
+    status: "succeeded",
+    expiresAt: "2099-01-01T00:10:00.000Z",
+    reason: null,
+    credential: h.h5Cred("at-sms-h5"),
+  });
+  assert.equal(await okSmsSubmit, true);
+  assert.equal(h.authenticated[0].accessToken, "at-sms-h5");
+  h.controller.reset();
+});
+
+test("短信发送失败后重置计时，冷却结束可同步状态", async () => {
+  const h = makeHarness({ h5: false });
+  await h.enterReady();
+  await h.controller.switchMethod("sms");
+  h.controller.setConsented(true);
+  h.controller.edit("phone", "13900000000");
+  h.controller.edit("captcha", "1234");
+  const pSend = h.controller.sendSms();
+  h.calls.at(-1).req.resolve({
+    id: "tx-1",
+    status: "waiting",
+    expiresAt: "2099-01-01T00:10:00.000Z",
+    reason: null,
+    challengeVersion: "c1",
+    cooldownSeconds: 60,
+    resendAvailableAt: new Date(1_700_000_000_000 + 60_000).toISOString(),
+  });
+  await pSend;
+  assert.equal(h.state.smsCooldownSeconds, 60);
+  h.advanceNow(60_000);
+  h.controller.syncSmsCooldown();
+  assert.equal(h.state.smsCooldownSeconds, 0);
+
+  // 原生端走 schoolSmsSubmit
+  h.controller.edit("smsCode", "123456");
+  const pNative = h.controller.submit();
+  const reqNative = h.calls.at(-1);
+  assert.equal(reqNative.label, "sms-submit");
+  assert.equal(reqNative.channel, "native");
+  reqNative.req.resolve({
+    id: "tx-1",
+    status: "succeeded",
+    expiresAt: "2099-01-01T00:10:00.000Z",
+    reason: null,
+    credential: h.nativeCred("at-sms-native"),
+  });
+  assert.equal(await pNative, true);
+  assert.equal(h.authenticated[0].refreshToken, "rt-native-1");
+  h.controller.reset();
 });

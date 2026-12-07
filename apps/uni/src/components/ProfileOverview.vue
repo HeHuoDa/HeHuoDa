@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import {
   campusOptions,
   profileSkills,
@@ -78,6 +85,34 @@ const collegeName = computed(
 );
 const campusChoices = campusOptions.map((value) => ({ value, label: value }));
 const collegeChoices = colleges.map((c) => ({ value: c.id, label: c.name }));
+const studentCollegeChoices = [
+  { value: "", label: "暂不填写（清空）" },
+  ...collegeChoices,
+];
+const studentEditorOpened = ref(false);
+const studentDraft = ref({
+  collegeId: "",
+  major: "",
+  className: "",
+});
+const studentFieldErrors = ref<{ major?: string; className?: string }>({});
+const studentFocusField = ref<"" | "collegeId" | "major" | "className">("");
+
+const campusProfile = computed(
+  () => auth.studentProfile?.campusProfile ?? null,
+);
+const editableStudentProfile = computed(
+  () => auth.studentProfile?.editableProfile ?? null,
+);
+const studentCollegeLabel = computed(() => {
+  const id = editableStudentProfile.value?.collegeId;
+  if (!id) return "未填写";
+  return colleges.find((c) => c.id === id)?.name ?? id;
+});
+const enrollmentYearLabel = computed(() => {
+  const year = campusProfile.value?.enrollmentYear;
+  return typeof year === "number" ? `${year} 级` : "未识别";
+});
 const fields: {
   key: "major" | "grade" | "skills";
   label: string;
@@ -217,9 +252,66 @@ async function save() {
   if (opened.value) focusField.value = firstError.value;
 }
 
+function ensureStudentProfileLoaded() {
+  if (
+    auth.authenticated &&
+    !auth.studentProfile &&
+    !auth.studentProfilePending
+  ) {
+    void auth.loadStudentProfile();
+  }
+}
+
+async function openStudentEditor() {
+  if (!auth.authenticated) return;
+  feedback.value = "";
+  auth.clearStudentProfileSaveError();
+  studentFieldErrors.value = {};
+  studentDraft.value = {
+    collegeId: editableStudentProfile.value?.collegeId ?? "",
+    major: editableStudentProfile.value?.major ?? "",
+    className: editableStudentProfile.value?.className ?? "",
+  };
+  studentEditorOpened.value = true;
+  studentFocusField.value = "";
+  await nextTick();
+  if (studentEditorOpened.value) studentFocusField.value = "collegeId";
+}
+
+function closeStudentEditor() {
+  studentEditorOpened.value = false;
+  studentFieldErrors.value = {};
+  studentFocusField.value = "";
+  auth.clearStudentProfileSaveError();
+}
+
+async function saveStudentProfile() {
+  if (auth.studentProfileSavePending) return;
+  const major = studentDraft.value.major.trim();
+  const className = studentDraft.value.className.trim();
+  const nextErrors: { major?: string; className?: string } = {};
+  if (major.length > 64) nextErrors.major = "专业名称最多 64 个字";
+  if (className.length > 64) nextErrors.className = "班级名称最多 64 个字";
+  studentFieldErrors.value = nextErrors;
+  if (Object.keys(nextErrors).length > 0) {
+    studentFocusField.value = nextErrors.major ? "major" : "className";
+    return;
+  }
+  const ok = await auth.updateStudentProfile({
+    collegeId: studentDraft.value.collegeId || null,
+    major: major || null,
+    className: className || null,
+  });
+  if (ok) {
+    closeStudentEditor();
+    feedback.value = "个人资料已更新。";
+  }
+}
+
 const unregister = session.registerReset("profile-editor", () => {
   cancel();
   closeNicknameEditor();
+  closeStudentEditor();
   feedback.value = "会话已重置，示例资料回到初始状态。";
 });
 
@@ -232,9 +324,17 @@ watch(
 watch(
   () => auth.authenticated,
   (authed) => {
-    if (!authed) closeNicknameEditor();
+    if (!authed) {
+      closeNicknameEditor();
+      closeStudentEditor();
+    } else {
+      ensureStudentProfileLoaded();
+    }
   },
 );
+onMounted(() => {
+  ensureStudentProfileLoaded();
+});
 onBeforeUnmount(unregister);
 </script>
 
@@ -293,24 +393,26 @@ onBeforeUnmount(unregister);
             class="block mt-1 text-xs text-muted"
             >认证有效期至 {{ campusValidUntilText }}</text
           >
-          <text class="block mt-2 text-xs text-muted"
-            >会话示例：四川农业大学 · {{ session.profile.campus }} ·
-            {{ collegeName }} · {{ session.profile.grade }} 级</text
-          >
-          <text class="block mt-1 text-xs text-muted">{{
-            session.profile.major
-          }}</text>
-          <view class="mt-3 flex flex-wrap gap-2">
-            <text
-              v-for="skill in profileSkills(session.profile.skills)"
-              :key="skill"
-              class="rounded-badge bg-brand-soft px-2 py-1 text-xs text-brand"
-              >{{ skill }}</text
+          <template v-if="!auth.authenticated">
+            <text class="block mt-2 text-xs text-muted"
+              >会话示例：四川农业大学 · {{ session.profile.campus }} ·
+              {{ collegeName }} · {{ session.profile.grade }} 级</text
             >
-            <text class="rounded-badge bg-accent-soft px-2 py-1 text-xs"
-              >愿意一起学习</text
-            >
-          </view>
+            <text class="block mt-1 text-xs text-muted">{{
+              session.profile.major
+            }}</text>
+            <view class="mt-3 flex flex-wrap gap-2">
+              <text
+                v-for="skill in profileSkills(session.profile.skills)"
+                :key="skill"
+                class="rounded-badge bg-brand-soft px-2 py-1 text-xs text-brand"
+                >{{ skill }}</text
+              >
+              <text class="rounded-badge bg-accent-soft px-2 py-1 text-xs"
+                >愿意一起学习</text
+              >
+            </view>
+          </template>
         </view>
       </view>
 
@@ -363,9 +465,107 @@ onBeforeUnmount(unregister);
         >示例资料仅保留在本次会话，刷新或重置后恢复初始示例。</text
       >
 
-      <text class="block mt-5 whitespace-pre-wrap text-sm text-muted">{{
-        session.profile.bio || "还没有填写简介，期待和伙伴一起成长。"
-      }}</text>
+      <text
+        v-if="!auth.authenticated"
+        class="block mt-5 whitespace-pre-wrap text-sm text-muted"
+        >{{
+          session.profile.bio || "还没有填写简介，期待和伙伴一起成长。"
+        }}</text
+      >
+    </view>
+
+    <view v-if="auth.authenticated" class="student-sections">
+      <view class="student-card" role="region" aria-label="学校认证资料">
+        <view class="student-card__head">
+          <text class="student-card__title font-serif">学校认证资料</text>
+          <text class="student-card__tag">只读 · 仅本人可见</text>
+        </view>
+
+        <text
+          v-if="auth.studentProfilePending && !auth.studentProfile"
+          role="status"
+          aria-live="polite"
+          class="block mt-3 text-xs text-muted"
+          >正在读取学校认证资料…</text
+        >
+        <view
+          v-else-if="auth.studentProfileError && !auth.studentProfile"
+          class="profile-sub-alert"
+          role="alert"
+        >
+          <text class="text-xs">{{ auth.studentProfileError }}</text>
+          <FormButton variant="soft" @click="auth.loadStudentProfile()"
+            >重新读取学生资料</FormButton
+          >
+        </view>
+        <view v-else class="student-meta-list">
+          <view class="student-meta-row">
+            <text class="student-meta-label">姓名</text>
+            <text class="student-meta-value">{{
+              campusProfile?.name || "暂无（重新认证后同步）"
+            }}</text>
+          </view>
+          <view class="student-meta-row">
+            <text class="student-meta-label">学号</text>
+            <text class="student-meta-value">{{
+              campusProfile?.accountNumber || "暂无"
+            }}</text>
+          </view>
+          <view class="student-meta-row">
+            <text class="student-meta-label">入学年份</text>
+            <text class="student-meta-value">{{ enrollmentYearLabel }}</text>
+          </view>
+        </view>
+
+        <text
+          v-if="auth.studentProfile?.campusProfileUnavailable"
+          class="student-card__hint"
+          >历史登录账号暂未记录学校身份资料，重新完成一次学校认证后将自动同步。</text
+        >
+        <text class="student-card__disclaimer"
+          >以上信息来自四川农业大学统一身份认证，仅本人可见，不作为在读证明。</text
+        >
+      </view>
+
+      <view class="student-card" role="region" aria-label="个人补充资料">
+        <view class="student-card__head">
+          <text class="student-card__title font-serif">个人补充资料</text>
+          <text class="student-card__tag student-card__tag--editable"
+            >自填 · 仅本人可见</text
+          >
+        </view>
+        <text class="student-card__sub"
+          >与学校认证资料独立保存，下次学校认证不会覆盖。</text
+        >
+
+        <view class="student-meta-list">
+          <view class="student-meta-row">
+            <text class="student-meta-label">学院</text>
+            <text class="student-meta-value">{{ studentCollegeLabel }}</text>
+          </view>
+          <view class="student-meta-row">
+            <text class="student-meta-label">专业</text>
+            <text class="student-meta-value">{{
+              editableStudentProfile?.major || "未填写"
+            }}</text>
+          </view>
+          <view class="student-meta-row">
+            <text class="student-meta-label">班级</text>
+            <text class="student-meta-value">{{
+              editableStudentProfile?.className || "未填写"
+            }}</text>
+          </view>
+        </view>
+
+        <view class="student-card__actions">
+          <FormButton
+            variant="secondary"
+            :disabled="auth.studentProfilePending && !auth.studentProfile"
+            @click="openStudentEditor"
+            >编辑个人资料</FormButton
+          >
+        </view>
+      </view>
     </view>
 
     <view class="profile-links" role="group" aria-label="更多个人入口">
@@ -502,6 +702,78 @@ onBeforeUnmount(unregister);
       }}</text>
       <text class="block my-4 text-xs text-muted"
         >保存仅更新当前会话内的示例资料，不表示服务器保存；刷新后恢复初始示例。</text
+      >
+    </FormDialog>
+
+    <FormDialog
+      id="student-profile-editor"
+      :open="studentEditorOpened"
+      title="编辑个人资料"
+      save-label="保存资料"
+      :saving="auth.studentProfileSavePending"
+      :error-target="
+        studentFieldErrors.major
+          ? 'student-major-field'
+          : studentFieldErrors.className
+            ? 'student-className-field'
+            : ''
+      "
+      @save="saveStudentProfile"
+      @cancel="closeStudentEditor"
+    >
+      <text class="block mb-4 text-xs text-muted"
+        >学院、专业、班级均为选填且仅本人可见；留空或选“暂不填写（清空）”保存即可清空。与学校认证资料独立保存，下次学校认证不会覆盖。</text
+      >
+      <view class="student-edit-fields">
+        <FormPicker
+          id="student-collegeId"
+          v-model="studentDraft.collegeId"
+          label="学院（选填）"
+          :options="studentCollegeChoices"
+          :disabled="auth.studentProfileSavePending"
+          :focus="studentFocusField === 'collegeId'"
+        />
+        <FormInput
+          id="student-major"
+          v-model="studentDraft.major"
+          label="专业（选填）"
+          placeholder="请输入专业名称，留空即清空"
+          :maxlength="64"
+          hint="最多 64 个字；留空保存即可清空。"
+          :error="studentFieldErrors.major"
+          :disabled="auth.studentProfileSavePending"
+          :focus="studentFocusField === 'major'"
+          autocomplete="off"
+          confirm-type="next"
+          @input="
+            studentFieldErrors.major = '';
+            auth.clearStudentProfileSaveError();
+          "
+        />
+        <FormInput
+          id="student-className"
+          v-model="studentDraft.className"
+          label="班级（选填）"
+          placeholder="请输入班级，留空即清空"
+          :maxlength="64"
+          hint="最多 64 个字；留空保存即可清空。"
+          :error="studentFieldErrors.className"
+          :disabled="auth.studentProfileSavePending"
+          :focus="studentFocusField === 'className'"
+          autocomplete="off"
+          confirm-type="done"
+          @input="
+            studentFieldErrors.className = '';
+            auth.clearStudentProfileSaveError();
+          "
+          @confirm="saveStudentProfile"
+        />
+      </view>
+      <text
+        v-if="auth.studentProfileSaveError"
+        role="alert"
+        class="block mt-3 text-sm text-danger"
+        >{{ auth.studentProfileSaveError }}</text
       >
     </FormDialog>
   </view>
@@ -688,9 +960,101 @@ onBeforeUnmount(unregister);
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
 }
+.student-sections {
+  display: grid;
+  gap: 14px;
+  margin-top: 16px;
+}
+.student-card {
+  background: var(--hhr-color-surface);
+  border: 1px solid var(--hhr-color-line);
+  border-radius: var(--hhr-radius-panel);
+  padding: 20px 22px;
+  min-width: 0;
+}
+.student-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.student-card__title {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.student-card__tag {
+  padding: 2px 8px;
+  border-radius: var(--hhr-radius-badge);
+  background: var(--hhr-color-brand-soft);
+  color: var(--hhr-color-brand);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.student-card__tag--editable {
+  background: var(--hhr-color-accent-soft);
+  color: var(--hhr-color-accent-ink);
+}
+.student-card__sub {
+  display: block;
+  margin-top: 6px;
+  color: var(--hhr-color-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.student-meta-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+.student-meta-row {
+  display: grid;
+  grid-template-columns: minmax(68px, auto) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px 12px;
+  min-width: 0;
+}
+.student-meta-label {
+  color: var(--hhr-color-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.student-meta-value {
+  color: var(--hhr-color-ink);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.student-card__hint {
+  display: block;
+  margin-top: 12px;
+  padding: 8px 10px;
+  border-radius: var(--hhr-radius-control);
+  background: var(--hhr-color-accent-soft);
+  color: var(--hhr-color-accent-ink);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.student-card__disclaimer {
+  display: block;
+  margin-top: 12px;
+  color: var(--hhr-color-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.student-card__actions {
+  margin-top: 14px;
+}
+.student-edit-fields {
+  display: grid;
+  gap: 14px;
+}
 @media (max-width: 600px) {
-  .profile-panel {
-    padding: 20px;
+  .profile-panel,
+  .student-card {
+    padding: 18px 16px;
   }
   .profile-form {
     grid-template-columns: 1fr;

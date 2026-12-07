@@ -1,6 +1,8 @@
 import type {
   CredentialResponse,
   H5CredentialResponse,
+  StudentProfileResponse,
+  UpdateStudentProfileRequest,
 } from "@hehuoda/api-types";
 import { defineStore } from "pinia";
 import { computed, reactive, ref, watch } from "vue";
@@ -61,6 +63,21 @@ export const useAuthStore = defineStore("platform-auth", () => {
   const logoutRemoteUnconfirmed = ref(false);
   const nicknamePending = ref(false);
   const nicknameError = ref("");
+  const studentProfile = ref<StudentProfileResponse | null>(null);
+  const studentProfilePending = ref(false);
+  const studentProfileError = ref("");
+  const studentProfileSavePending = ref(false);
+  const studentProfileSaveError = ref("");
+  let studentProfileSeq = 0;
+
+  function resetStudentProfileState() {
+    studentProfileSeq += 1;
+    studentProfile.value = null;
+    studentProfilePending.value = false;
+    studentProfileError.value = "";
+    studentProfileSavePending.value = false;
+    studentProfileSaveError.value = "";
+  }
 
   const authenticated = computed(() => state.phase === "authenticated");
   const restoring = computed(() => state.phase === "authenticating");
@@ -76,6 +93,14 @@ export const useAuthStore = defineStore("platform-auth", () => {
     (value) => business.setAccountNickname(value),
     { immediate: true },
   );
+  watch(
+    () => [state.phase, state.generation] as const,
+    ([phase]) => {
+      if (phase !== "authenticated") {
+        resetStudentProfileState();
+      }
+    },
+  );
 
   async function applySchoolLogin(
     credentials: CredentialResponse | H5CredentialResponse,
@@ -83,6 +108,7 @@ export const useAuthStore = defineStore("platform-auth", () => {
     logoutNotice.value = "";
     logoutRemoteUnconfirmed.value = false;
     nicknameError.value = "";
+    resetStudentProfileState();
     await session.applySchoolLogin(credentials);
   }
 
@@ -124,6 +150,7 @@ export const useAuthStore = defineStore("platform-auth", () => {
     logoutNotice.value = "";
     logoutRemoteUnconfirmed.value = false;
     nicknameError.value = "";
+    resetStudentProfileState();
     try {
       const result = await session.logout();
       logoutNotice.value = result.message;
@@ -173,6 +200,87 @@ export const useAuthStore = defineStore("platform-auth", () => {
     nicknameError.value = "";
   }
 
+  async function loadStudentProfile(): Promise<StudentProfileResponse | null> {
+    if (state.phase !== "authenticated") return null;
+    const seq = ++studentProfileSeq;
+    const gen = state.generation;
+    studentProfilePending.value = true;
+    studentProfileError.value = "";
+    try {
+      const data = await authApi.studentProfile().promise;
+      if (
+        seq !== studentProfileSeq ||
+        gen !== state.generation ||
+        state.phase !== "authenticated"
+      ) {
+        return null;
+      }
+      studentProfile.value = data;
+      return data;
+    } catch (error) {
+      if (
+        seq === studentProfileSeq &&
+        gen === state.generation &&
+        state.phase === "authenticated"
+      ) {
+        studentProfileError.value = authFailureMessage(
+          error,
+          "学生资料暂时无法读取，请稍后重试。",
+        );
+      }
+      return null;
+    } finally {
+      if (seq === studentProfileSeq) {
+        studentProfilePending.value = false;
+      }
+    }
+  }
+
+  async function updateStudentProfile(
+    body: UpdateStudentProfileRequest,
+  ): Promise<boolean> {
+    if (state.phase !== "authenticated" || studentProfileSavePending.value) {
+      return false;
+    }
+    const seq = ++studentProfileSeq;
+    const gen = state.generation;
+    studentProfileSavePending.value = true;
+    studentProfileSaveError.value = "";
+    try {
+      const updated = await authApi.updateStudentProfile(body).promise;
+      if (
+        seq !== studentProfileSeq ||
+        gen !== state.generation ||
+        state.phase !== "authenticated"
+      ) {
+        return false;
+      }
+      studentProfile.value = updated;
+      studentProfileError.value = "";
+      return true;
+    } catch (error) {
+      if (
+        seq === studentProfileSeq &&
+        gen === state.generation &&
+        state.phase === "authenticated"
+      ) {
+        studentProfileSaveError.value = authFailureMessage(
+          error,
+          "个人资料保存失败，请稍后重试。",
+        );
+      }
+      return false;
+    } finally {
+      if (seq === studentProfileSeq) {
+        studentProfileSavePending.value = false;
+      }
+    }
+  }
+
+  function clearStudentProfileSaveError(): void {
+    studentProfileSaveError.value = "";
+  }
+
   /** 回到前台或冷启动后检查本地会话绝对到期时间。 */
   function expireIfNeeded(): boolean {
     return session.expireIfNeeded();
@@ -203,10 +311,18 @@ export const useAuthStore = defineStore("platform-auth", () => {
     logoutRemoteUnconfirmed,
     nicknamePending,
     nicknameError,
+    studentProfile,
+    studentProfilePending,
+    studentProfileError,
+    studentProfileSavePending,
+    studentProfileSaveError,
     applySchoolLogin,
     restore,
     resumeRestore,
     reloadProfile: session.reloadProfile,
+    loadStudentProfile,
+    updateStudentProfile,
+    clearStudentProfileSaveError,
     logout,
     retryLogout,
     updateNickname,

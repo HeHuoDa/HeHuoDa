@@ -106,7 +106,10 @@ test("H5 校园认证入口接入统一学校登录流程，读取公开说明�
     assert.ok(closePolicyBtn, "缺少关闭说明按钮");
     closePolicyBtn.props.onClick();
     await nextTick();
-    assert.ok(page.find((n) => n.props.id === "school-name"));
+    assert.ok(
+      !page.find((n) => n.props.id === "school-name"),
+      "不应再渲染手填姓名输入框",
+    );
     assert.ok(page.find((n) => n.props.id === "school-account"));
     assert.ok(page.find((n) => n.props.id === "school-password"));
     assert.ok(page.find((n) => n.props.id === "school-captcha"));
@@ -161,7 +164,6 @@ test("Android App-Plus 校园认证入口接入统一学校登录流程，走原
       .props.onClick();
     await nextTick();
     for (const [id, value] of [
-      ["school-name", "张三"],
       ["school-account", "20240001"],
       ["school-password", "pw-secret"],
       ["school-captcha", "1234"],

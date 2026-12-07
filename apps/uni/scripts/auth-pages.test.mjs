@@ -74,3 +74,22 @@ test("返回目标只接受注册表内的平台页面", async () => {
   ])
     assert.equal(resolveReturnTarget(raw), null, String(raw));
 });
+
+test("AuthBrandLayout 移除品牌下方单独返回首页文字按钮，保留顶栏返回与品牌标识链接", () => {
+  const source = read("layouts/AuthBrandLayout.vue");
+  for (const platform of ["H5", "APP-PLUS"]) {
+    const view = preprocess(source, platform);
+    assert.match(view, /@click="handleTopBack"/, `${platform} back button`);
+    assert.match(view, /class="brand-link"/, `${platform} brand link`);
+    assert.match(
+      view,
+      /aria-label="禾伙搭，返回首页"/,
+      `${platform} brand aria-label`,
+    );
+    assert.doesNotMatch(
+      view,
+      /auth-home-row|auth-home-link|>返回首页</,
+      `${platform} standalone return-home text link removed`,
+    );
+  }
+});

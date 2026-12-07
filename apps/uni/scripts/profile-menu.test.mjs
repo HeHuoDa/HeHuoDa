@@ -135,7 +135,16 @@ async function mountOverview(platform = "H5") {
     else node.props.onInput({ detail: { value } });
     await nextTick();
   };
-  return { app, text, rows, row, clickRow, clickButton, input };
+  const pick = async (id, value, appIndex = 0) => {
+    const node = app.find(
+      (n) => (n.type === "select" || n.type === "picker") && n.props.id === id,
+    );
+    assert.ok(node, `找不到选择器：${id}`);
+    if (platform === "H5") node.props.onChange({ target: { value } });
+    else node.props.onChange({ detail: { value: appIndex } });
+    await nextTick();
+  };
+  return { app, text, rows, row, clickRow, clickButton, input, pick };
 }
 
 function cleanup(view) {
@@ -657,6 +666,261 @@ test("Android APP-PLUS 个人中心走 POST /auth/me 改昵称与 Bearer 退出�
 
     assert.equal(auth.authenticated, false);
     assert.equal(session.favoriteCount, 1);
+  } finally {
+    cleanup(view);
+  }
+});
+
+test("H5 登录态读取只读学校资料与个人补充资料，支持编辑、清空与保存，并明确不作在读证明", async () => {
+  const getReqs = installPlatform("web");
+  setActivePinia(createPinia());
+  const auth = useAuthStore();
+
+  const loginPending = auth.applySchoolLogin({
+    kind: "active",
+    user: { id: "u-stu", nickname: "禾伙搭用户", status: "active" },
+    accessToken: "at-stu",
+    accessExpiresAt: "2099-01-01T00:15:00.000Z",
+    sessionExpiresAt: "2099-02-01T00:00:00.000Z",
+  });
+  await tick();
+  getReqs()
+    .at(-1)
+    .success({
+      statusCode: 200,
+      data: {
+        user: { id: "u-stu", nickname: "禾伙搭用户", status: "active" },
+        campus: {
+          status: "valid",
+          termId: "2026-fall",
+          verifiedAt: null,
+          validUntil: null,
+        },
+        availability: { teaming: false },
+      },
+    });
+  await loginPending;
+
+  const view = await mountOverview("H5");
+  try {
+    await tick();
+    const stuReq = getReqs().find(
+      (r) => r.url === "/api/v1/auth/student-profile",
+    );
+    assert.ok(stuReq, "挂载后应请求学生资料");
+    assert.equal(stuReq.method, "GET");
+    stuReq.success({
+      statusCode: 200,
+      data: {
+        campusProfile: {
+          name: "学生姓名示例",
+          accountNumber: "202400001",
+          enrollmentYear: 2024,
+          source: "sicau_cas",
+          updatedAt: "2026-10-25T10:00:00.000Z",
+        },
+        campusProfileUnavailable: false,
+        editableProfile: {
+          collegeId: null,
+          major: null,
+          className: null,
+          updatedAt: null,
+        },
+      },
+    });
+    await tick();
+    await nextTick();
+
+    const content = view.text();
+    assert.match(content, /学校认证资料/);
+    assert.match(content, /仅本人可见/);
+    assert.match(content, /不作为在读证明/);
+    assert.match(content, /学生姓名示例/);
+    assert.match(content, /202400001/);
+    assert.match(content, /2024 级/);
+    assert.match(content, /个人补充资料/);
+    assert.doesNotMatch(content, /会话示例：/, "登录态不混用游客示例资料");
+
+    // 编辑并保存学院、专业、班级
+    await view.clickButton("编辑个人资料");
+    await view.pick("student-collegeId", "information-engineering");
+    await view.input("student-major", "  计算机科学与技术  ");
+    await view.input("student-className", "  计科2401  ");
+    await view.clickButton("保存资料");
+    await tick();
+
+    const patchReq = getReqs().at(-1);
+    assert.equal(patchReq.method, "PATCH");
+    assert.equal(patchReq.url, "/api/v1/auth/student-profile");
+    assert.deepEqual(patchReq.data, {
+      collegeId: "information-engineering",
+      major: "计算机科学与技术",
+      className: "计科2401",
+    });
+    patchReq.success({
+      statusCode: 200,
+      data: {
+        campusProfile: {
+          name: "学生姓名示例",
+          accountNumber: "202400001",
+          enrollmentYear: 2024,
+          source: "sicau_cas",
+          updatedAt: "2026-10-25T10:00:00.000Z",
+        },
+        campusProfileUnavailable: false,
+        editableProfile: {
+          collegeId: "information-engineering",
+          major: "计算机科学与技术",
+          className: "计科2401",
+          updatedAt: "2026-10-25T10:05:00.000Z",
+        },
+      },
+    });
+    await tick();
+    await nextTick();
+    assert.match(view.text(), /信息工程学院/);
+    assert.match(view.text(), /计算机科学与技术/);
+    assert.match(view.text(), /计科2401/);
+
+    // 清空三项选填字段
+    await view.clickButton("编辑个人资料");
+    await view.pick("student-collegeId", "");
+    await view.input("student-major", "   ");
+    await view.input("student-className", "");
+    await view.clickButton("保存资料");
+    await tick();
+    const clearReq = getReqs().at(-1);
+    assert.deepEqual(clearReq.data, {
+      collegeId: null,
+      major: null,
+      className: null,
+    });
+    clearReq.success({
+      statusCode: 200,
+      data: {
+        campusProfile: {
+          name: "学生姓名示例",
+          accountNumber: "202400001",
+          enrollmentYear: 2024,
+          source: "sicau_cas",
+          updatedAt: "2026-10-25T10:00:00.000Z",
+        },
+        campusProfileUnavailable: false,
+        editableProfile: {
+          collegeId: null,
+          major: null,
+          className: null,
+          updatedAt: "2026-10-25T10:06:00.000Z",
+        },
+      },
+    });
+    await tick();
+    await nextTick();
+    assert.doesNotMatch(view.text(), /计科2401/);
+  } finally {
+    cleanup(view);
+  }
+});
+
+test("Android APP-PLUS 走 POST /auth/student-profile，空年份/历史空资料安全展示且退出后清空", async () => {
+  const getReqs = installPlatform("app");
+  setActivePinia(createPinia());
+  const auth = useAuthStore();
+
+  const loginPending = auth.applySchoolLogin({
+    kind: "active",
+    user: { id: "u-old", nickname: "禾伙搭用户", status: "active" },
+    accessToken: "at-old",
+    refreshToken: "rt-old",
+    accessExpiresAt: "2099-01-01T00:15:00.000Z",
+    sessionExpiresAt: "2099-02-01T00:00:00.000Z",
+  });
+  await tick();
+  getReqs()
+    .at(-1)
+    .success({
+      statusCode: 200,
+      data: {
+        user: { id: "u-old", nickname: "禾伙搭用户", status: "active" },
+        campus: {
+          status: "unverified",
+          termId: null,
+          verifiedAt: null,
+          validUntil: null,
+        },
+        availability: { teaming: false },
+      },
+    });
+  await loginPending;
+
+  const view = await mountOverview("APP-PLUS");
+  try {
+    await tick();
+    const stuReq = getReqs().find(
+      (r) => r.url === "/api/v1/auth/student-profile",
+    );
+    assert.ok(stuReq);
+    stuReq.success({
+      statusCode: 200,
+      data: {
+        campusProfile: null,
+        campusProfileUnavailable: true,
+        editableProfile: {
+          collegeId: null,
+          major: null,
+          className: null,
+          updatedAt: null,
+        },
+      },
+    });
+    await tick();
+    await nextTick();
+    assert.match(
+      view.text(),
+      /历史登录账号暂未记录学校身份资料|暂未同步学校身份资料/,
+    );
+
+    await view.clickButton("编辑个人资料");
+    await view.pick("student-collegeId", "information-engineering", 1);
+    await view.input("student-major", "物联网工程");
+    await view.clickButton("保存资料");
+    await tick();
+
+    const postReq = getReqs().at(-1);
+    assert.equal(postReq.method, "POST");
+    assert.equal(postReq.url, "/api/v1/auth/student-profile");
+    postReq.success({
+      statusCode: 200,
+      data: {
+        campusProfile: {
+          name: "研究生或职工示例",
+          accountNumber: "10001",
+          enrollmentYear: null,
+          source: "sicau_cas",
+          updatedAt: "2026-10-25T10:00:00.000Z",
+        },
+        campusProfileUnavailable: false,
+        editableProfile: {
+          collegeId: "agriculture",
+          major: "物联网工程",
+          className: null,
+          updatedAt: "2026-10-25T10:06:00.000Z",
+        },
+      },
+    });
+    await tick();
+    await nextTick();
+    assert.match(view.text(), /研究生或职工示例/);
+    assert.match(view.text(), /未识别/);
+    assert.match(view.text(), /农学院/);
+    assert.match(view.text(), /物联网工程/);
+
+    // 退出登录立刻清理学生资料
+    await view.clickButton("退出登录");
+    await tick();
+    getReqs().at(-1).success({ statusCode: 204, data: "" });
+    await tick();
+    assert.equal(auth.studentProfile, null);
   } finally {
     cleanup(view);
   }

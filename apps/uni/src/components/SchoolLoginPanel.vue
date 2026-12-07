@@ -15,6 +15,7 @@ import {
   createSchoolLoginController,
   initialSchoolLoginState,
   type SchoolLoginField,
+  type SchoolLoginMethod,
 } from "../auth/school-login";
 import { dialogStack } from "../navigation/dialog-stack";
 import { backOrHome, openTab, replacePage } from "../navigation/navigate";
@@ -118,8 +119,8 @@ const processing = computed(
 const waiting = computed(
   () =>
     state.transaction?.status === "waiting" &&
-    !!challenge.value &&
-    !state.uncertain,
+    !state.uncertain &&
+    (!!challenge.value || (state.method === "sms" && state.smsSent)),
 );
 const ended = computed(() =>
   ["failed", "cancelled", "expired"].includes(state.transaction?.status ?? ""),
@@ -130,22 +131,44 @@ const needRestart = computed(
     !busy.value &&
     (!state.transaction ||
       (state.transaction.status === "waiting" &&
-        !state.transaction.challenge &&
+        !challenge.value &&
+        !(state.method === "sms" && state.smsSent) &&
         !state.uncertain)),
 );
-const canSubmit = computed(
+const canSendSms = computed(
   () =>
-    !!state.name.trim() &&
+    !busy.value &&
+    state.smsCooldownSeconds === 0 &&
+    waiting.value &&
+    !(challenge.value && state.imageFailed),
+);
+const canSubmit = computed(() => {
+  if (
+    !state.policy ||
+    state.policyFailed ||
+    !state.consented ||
+    !waiting.value ||
+    busy.value
+  ) {
+    return false;
+  }
+  if (state.method === "sms") {
+    const phone = state.phone.trim();
+    return (
+      /^1[3-9]\d{9}$/.test(phone) &&
+      !!state.smsCode.trim() &&
+      state.smsSent &&
+      state.smsSentPhone === phone
+    );
+  }
+  return (
+    !!challenge.value &&
+    !state.imageFailed &&
     !!state.account.trim() &&
     !!state.password &&
-    !!state.captcha.trim() &&
-    !!state.policy &&
-    !state.policyFailed &&
-    state.consented &&
-    waiting.value &&
-    !state.imageFailed &&
-    !busy.value,
-);
+    !!state.captcha.trim()
+  );
+});
 
 const campusSummary = computed(() => {
   if (auth.campusStatus === "valid") return "校园身份已验证";
@@ -259,18 +282,68 @@ function refreshCaptcha() {
   void controller.refresh();
 }
 
+function switchMethod(method: SchoolLoginMethod) {
+  if (busy.value) return;
+  focusField.value = "";
+  void controller.switchMethod(method);
+}
+
+function onMethodTabKeydown(
+  method: SchoolLoginMethod,
+  event: { key: string; repeat?: boolean; preventDefault: () => void },
+) {
+  if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+    event.preventDefault();
+    if (!event.repeat) {
+      switchMethod(method === "password" ? "sms" : "password");
+    }
+    return;
+  }
+  if (event.key === "Home") {
+    event.preventDefault();
+    if (!event.repeat) switchMethod("password");
+    return;
+  }
+  if (event.key === "End") {
+    event.preventDefault();
+    if (!event.repeat) switchMethod("sms");
+    return;
+  }
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    if (!event.repeat) switchMethod(method);
+  }
+}
+
 async function moveFocus(field: SchoolLoginField) {
   focusField.value = "";
   await nextTick();
   focusField.value = field;
 }
 
-const FIELD_ORDER: readonly SchoolLoginField[] = [
-  "name",
+const PASSWORD_FIELD_ORDER: readonly SchoolLoginField[] = [
   "account",
   "password",
   "captcha",
 ];
+const SMS_FIELD_ORDER: readonly SchoolLoginField[] = [
+  "phone",
+  "captcha",
+  "smsCode",
+];
+
+async function sendSms() {
+  if (!canSendSms.value) return;
+  const ok = await controller.sendSms();
+  if (ok) {
+    await moveFocus("smsCode");
+    return;
+  }
+  const invalid = (["phone", "captcha"] as const).find(
+    (field) => !!state.fieldErrors[field],
+  );
+  if (invalid) await moveFocus(invalid);
+}
 
 async function submit() {
   if (!canSubmit.value) return;
@@ -287,7 +360,8 @@ async function submitOnEnter() {
     return;
   }
   await controller.submit();
-  const invalid = FIELD_ORDER.find((field) => !!state.fieldErrors[field]);
+  const order = state.method === "sms" ? SMS_FIELD_ORDER : PASSWORD_FIELD_ORDER;
+  const invalid = order.find((field) => !!state.fieldErrors[field]);
   if (invalid) await moveFocus(invalid);
 }
 
@@ -405,90 +479,134 @@ defineExpose({
       </view>
 
       <template v-else>
-        <view v-if="waiting && challenge" class="school-form">
-          <FormInput
-            id="school-name"
-            label="姓名"
-            label-accent
-            placeholder="请输入与学校认证信息一致的姓名"
-            :model-value="state.name"
-            :error="state.fieldErrors.name"
-            :focus="focusField === 'name'"
-            :disabled="identityDisabled"
-            :maxlength="128"
-            autocomplete="off"
-            confirm-type="next"
-            @update:model-value="controller.edit('name', $event)"
-            @confirm="moveFocus('account')"
+        <view
+          v-if="waiting"
+          class="school-method-tabs"
+          role="tablist"
+          aria-label="登录方式"
+        >
+          <view
+            id="school-tab-password"
+            class="school-method-tab"
+            :class="{ 'is-active': state.method === 'password' }"
+            role="tab"
+            :aria-selected="state.method === 'password'"
+            aria-controls="school-login-form-panel"
+            :tabindex="state.method === 'password' ? 0 : -1"
+            @click="switchMethod('password')"
+            @keydown="onMethodTabKeydown('password', $event)"
+            ><text>密码登录</text></view
           >
-            <template #prefix>
-              <view
-                class="school-field-icon school-field-icon--user"
-                aria-hidden="true"
-              />
-            </template>
-          </FormInput>
-
-          <FormInput
-            id="school-account"
-            label="学号"
-            label-accent
-            placeholder="请输入学号"
-            :model-value="state.account"
-            :error="state.fieldErrors.account"
-            :focus="focusField === 'account'"
-            :disabled="identityDisabled"
-            :maxlength="128"
-            autocomplete="off"
-            confirm-type="next"
-            @update:model-value="controller.edit('account', $event)"
-            @confirm="moveFocus('password')"
+          <view
+            id="school-tab-sms"
+            class="school-method-tab"
+            :class="{ 'is-active': state.method === 'sms' }"
+            role="tab"
+            :aria-selected="state.method === 'sms'"
+            aria-controls="school-login-form-panel"
+            :tabindex="state.method === 'sms' ? 0 : -1"
+            @click="switchMethod('sms')"
+            @keydown="onMethodTabKeydown('sms', $event)"
+            ><text>短信登录</text></view
           >
-            <template #prefix>
-              <view
-                class="school-field-icon school-field-icon--cap"
-                aria-hidden="true"
-              />
-            </template>
-          </FormInput>
+        </view>
 
-          <FormInput
-            id="school-password"
-            label="统一身份认证密码"
-            label-accent
-            placeholder="请输入统一身份认证密码"
-            :model-value="state.password"
-            :error="state.fieldErrors.password"
-            :focus="focusField === 'password'"
-            secret
-            reveal-icon
-            :disabled="identityDisabled"
-            :maxlength="512"
-            autocomplete="off"
-            confirm-type="next"
-            @update:model-value="controller.edit('password', $event)"
-            @confirm="moveFocus('captcha')"
-          >
-            <template #prefix>
-              <view
-                class="school-field-icon school-field-icon--lock"
-                aria-hidden="true"
-              />
-            </template>
-          </FormInput>
+        <view
+          v-if="waiting"
+          id="school-login-form-panel"
+          class="school-form"
+          role="tabpanel"
+          :aria-labelledby="
+            state.method === 'sms' ? 'school-tab-sms' : 'school-tab-password'
+          "
+        >
+          <template v-if="state.method === 'password'">
+            <FormInput
+              id="school-account"
+              label="学号"
+              label-accent
+              placeholder="请输入学号"
+              :model-value="state.account"
+              :error="state.fieldErrors.account"
+              :focus="focusField === 'account'"
+              :disabled="identityDisabled"
+              :maxlength="128"
+              autocomplete="username"
+              confirm-type="next"
+              @update:model-value="controller.edit('account', $event)"
+              @confirm="moveFocus('password')"
+            >
+              <template #prefix>
+                <view
+                  class="school-field-icon school-field-icon--cap"
+                  aria-hidden="true"
+                />
+              </template>
+            </FormInput>
 
-          <view class="school-captcha-block">
+            <FormInput
+              id="school-password"
+              label="统一身份认证密码"
+              label-accent
+              placeholder="请输入统一身份认证密码"
+              :model-value="state.password"
+              :error="state.fieldErrors.password"
+              :focus="focusField === 'password'"
+              secret
+              reveal-icon
+              :disabled="identityDisabled"
+              :maxlength="512"
+              autocomplete="current-password"
+              confirm-type="next"
+              @update:model-value="controller.edit('password', $event)"
+              @confirm="moveFocus('captcha')"
+            >
+              <template #prefix>
+                <view
+                  class="school-field-icon school-field-icon--lock"
+                  aria-hidden="true"
+                />
+              </template>
+            </FormInput>
+          </template>
+
+          <template v-else>
+            <FormInput
+              id="school-phone"
+              label="手机号"
+              label-accent
+              tel
+              placeholder="请输入学校已绑定手机号"
+              :model-value="state.phone"
+              :error="state.fieldErrors.phone"
+              :focus="focusField === 'phone'"
+              :disabled="identityDisabled"
+              :maxlength="11"
+              autocomplete="tel"
+              confirm-type="next"
+              @update:model-value="controller.edit('phone', $event)"
+              @confirm="moveFocus(challenge ? 'captcha' : 'smsCode')"
+            >
+              <template #prefix>
+                <view
+                  class="school-field-icon school-field-icon--phone"
+                  aria-hidden="true"
+                />
+              </template>
+            </FormInput>
+          </template>
+
+          <view v-if="challenge" class="school-captcha-block">
             <label for="school-captcha" class="school-captcha-label">
-              <view
-                class="school-captcha-label__bar"
-                aria-hidden="true"
-              />验证码
+              <view class="school-captcha-label__bar" aria-hidden="true" />{{
+                state.method === "sms" ? "图形验证码" : "验证码"
+              }}
             </label>
             <view class="school-captcha-group">
               <view class="school-captcha-input">
                 <FormInput
                   id="school-captcha"
-                  label="验证码"
+                  :label="state.method === 'sms' ? '图形验证码' : '验证码'"
                   hide-label
                   placeholder="请输入图中验证码"
                   :model-value="state.captcha"
@@ -497,9 +615,11 @@ defineExpose({
                   :disabled="busy"
                   :maxlength="32"
                   autocomplete="off"
-                  confirm-type="done"
+                  :confirm-type="state.method === 'sms' ? 'next' : 'done'"
                   @update:model-value="controller.edit('captcha', $event)"
-                  @confirm="submitOnEnter"
+                  @confirm="
+                    state.method === 'sms' ? sendSms() : submitOnEnter()
+                  "
                 >
                   <template #prefix>
                     <view
@@ -541,6 +661,61 @@ defineExpose({
                   aria-hidden="true"
                 />
                 <text>换一张</text>
+              </FormButton>
+            </view>
+          </view>
+
+          <view v-if="state.method === 'sms'" class="school-sms-block">
+            <label for="school-sms-code" class="school-captcha-label">
+              <view
+                class="school-captcha-label__bar"
+                aria-hidden="true"
+              />短信验证码
+            </label>
+            <view class="school-sms-group">
+              <view class="school-sms-input">
+                <FormInput
+                  id="school-sms-code"
+                  label="短信验证码"
+                  hide-label
+                  numeric
+                  placeholder="请输入短信验证码"
+                  :model-value="state.smsCode"
+                  :error="state.fieldErrors.smsCode"
+                  :focus="focusField === 'smsCode'"
+                  :disabled="busy"
+                  :maxlength="32"
+                  autocomplete="one-time-code"
+                  confirm-type="done"
+                  @update:model-value="controller.edit('smsCode', $event)"
+                  @confirm="submitOnEnter"
+                >
+                  <template #prefix>
+                    <view
+                      class="school-field-icon school-field-icon--message"
+                      aria-hidden="true"
+                    />
+                  </template>
+                </FormInput>
+              </view>
+              <FormButton
+                variant="secondary"
+                class="school-sms-btn"
+                :disabled="!canSendSms"
+                :loading="state.pending === 'sendingSms'"
+                @click="sendSms"
+              >
+                <text>{{
+                  state.pending === "sendingSms"
+                    ? "发送中…"
+                    : state.smsCooldownSeconds > 0
+                      ? `${state.smsCooldownSeconds}s 后重发`
+                      : state.smsSent && !challenge
+                        ? "获取图形码"
+                        : state.smsSent
+                          ? "重新发送"
+                          : "获取验证码"
+                }}</text>
               </FormButton>
             </view>
           </view>
@@ -806,6 +981,48 @@ defineExpose({
   overflow-wrap: break-word;
 }
 
+.school-method-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 12px;
+  padding: 4px;
+  border: 1px solid var(--login-info-border);
+  border-radius: 11px;
+  background-color: var(--login-info-bg);
+}
+
+.school-method-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: var(--login-intro);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+  transition:
+    background-color var(--hhr-duration),
+    color var(--hhr-duration),
+    box-shadow var(--hhr-duration);
+}
+
+.school-method-tab.is-active {
+  background-color: var(--hhr-color-surface);
+  color: var(--login-brand);
+  font-weight: 700;
+  box-shadow: 0 1px 4px rgba(36, 61, 50, 0.08);
+}
+
+.school-method-tab:focus-visible {
+  outline: 3px solid var(--hhr-color-focus);
+  outline-offset: 1px;
+}
+
 .school-form {
   display: grid;
   gap: 9px;
@@ -901,10 +1118,6 @@ defineExpose({
   background-size: 17px 17px;
 }
 
-.school-field-icon--user {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236B7870' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='8' r='4'/%3E%3Cpath d='M5 20a7 7 0 0 1 14 0'/%3E%3C/svg%3E");
-}
-
 .school-field-icon--cap {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236B7870' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 10L12 5 2 10l10 5 10-5z'/%3E%3Cpath d='M6 12v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5'/%3E%3Cpath d='M22 10v5'/%3E%3C/svg%3E");
 }
@@ -915,6 +1128,46 @@ defineExpose({
 
 .school-field-icon--shield {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236B7870' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z'/%3E%3Cpath d='M9 12l2 2 4-4'/%3E%3C/svg%3E");
+}
+
+.school-field-icon--phone {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236B7870' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='7' y='2.5' width='10' height='19' rx='2'/%3E%3Cpath d='M11 18h2'/%3E%3C/svg%3E");
+}
+
+.school-field-icon--message {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236B7870' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6h16v10H7l-3 3V6z'/%3E%3Cpath d='M8 10h8'/%3E%3C/svg%3E");
+}
+
+.school-sms-block {
+  min-width: 0;
+}
+
+.school-sms-group {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+}
+
+.school-sms-input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.school-sms-btn.hhr-button {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 102px;
+  height: 42px;
+  min-height: 42px;
+  padding: 0 12px;
+  border: 1px solid var(--login-input-border);
+  border-radius: 9px;
+  background-color: var(--login-input-bg);
+  color: var(--login-brand);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .school-captcha-block {
@@ -1359,6 +1612,16 @@ defineExpose({
     padding: 0 6px;
     gap: 3px;
     font-size: 11.5px;
+  }
+
+  .school-sms-group {
+    gap: 5px;
+  }
+
+  .school-sms-btn.hhr-button {
+    min-width: 84px;
+    padding: 0 8px;
+    font-size: 12px;
   }
 }
 

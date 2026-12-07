@@ -141,6 +141,13 @@ async function openPanel(
     assert.ok(node, `找不到按钮：${label}`);
     return node;
   };
+  const tab = (label) => {
+    const node = app.find(
+      (n) => n.props.role === "tab" && textOf(n).includes(label),
+    );
+    assert.ok(node, `找不到页签：${label}`);
+    return node;
+  };
   const consent = () =>
     app.find((node) => node.props.role === "checkbox") ??
     assert.fail("找不到说明勾选框");
@@ -151,7 +158,7 @@ async function openPanel(
     else node.props.onInput({ detail: { value } });
     await nextTick();
   };
-  return { app, text, button, consent, input, platform };
+  return { app, text, button, tab, consent, input, platform };
 }
 
 test("缺字段或未勾选说明时禁止提交，补齐且勾选后才允许提交", async () => {
@@ -159,8 +166,12 @@ test("缺字段或未勾选说明时禁止提交，补齐且勾选后才允许�
   try {
     const submitBtn = panel.button("学校账号登录");
     assert.equal(submitBtn.props["aria-disabled"], true);
+    assert.equal(
+      panel.app.find((n) => n.props.id === "school-name"),
+      undefined,
+      "取消手填姓名输入框",
+    );
 
-    await panel.input("school-name", " 张三 ");
     await panel.input("school-account", " 20240001 ");
     await panel.input("school-password", "pw-123");
     await panel.input("school-captcha", "abcd");
@@ -181,7 +192,6 @@ test("缺字段或未勾选说明时禁止提交，补齐且勾选后才允许�
 test("H5 学校登录带 withCredentials+CSRF、密码不写入存储并刷新资料后回跳", async () => {
   const panel = await openPanel();
   try {
-    await panel.input("school-name", " 张三 ");
     await panel.input("school-account", " 20240001 ");
     await panel.input("school-password", "  pw-secret  ");
     await panel.input("school-captcha", "1234");
@@ -214,7 +224,6 @@ test("H5 学校登录带 withCredentials+CSRF、密码不写入存储并刷新�
     assert.equal(submitReq.header.Authorization, undefined);
     assert.deepEqual(submitReq.data, {
       holderToken: "ht-1",
-      name: "张三",
       account: "20240001",
       password: "  pw-secret  ",
       captcha: "1234",
@@ -360,18 +369,12 @@ test("Android APP-PLUS 学校登录走 /submit JSON 契约、不写明文存储�
     const field = (id) =>
       panel.app.find((n) => n.type === "input" && n.props.id === id);
 
-    // 软键盘确认键类型与焦点顺移：姓名 → 学号 → 密码 → 验证码
-    assert.equal(field("school-name").props["confirm-type"], "next");
-    assert.equal(field("school-name").props["confirm-hold"], true);
+    // 软键盘确认键类型与焦点顺移：学号 → 密码 → 验证码
     assert.equal(field("school-account").props["confirm-type"], "next");
+    assert.equal(field("school-account").props["confirm-hold"], true);
     assert.equal(field("school-password").props["confirm-type"], "next");
     assert.equal(field("school-captcha").props["confirm-type"], "done");
     assert.equal(field("school-captcha").props["confirm-hold"], false);
-
-    field("school-name").props.onConfirm();
-    await nextTick();
-    await nextTick();
-    assert.equal(field("school-account").props.focus, true);
 
     field("school-account").props.onConfirm();
     await nextTick();
@@ -383,12 +386,11 @@ test("Android APP-PLUS 学校登录走 /submit JSON 契约、不写明文存储�
     await nextTick();
     assert.equal(field("school-captcha").props.focus, true);
 
-    await panel.input("school-name", " 张三 ");
     await panel.input("school-account", " 20240001 ");
     await panel.input("school-password", "pw-secret");
     await panel.input("school-captcha", "old1");
 
-    // 验证码刷新保留姓名学号并清旧验证码
+    // 验证码刷新保留学号并清旧验证码
     panel.button("换一张").props.onClick();
     await tick();
     await nextTick();
@@ -457,7 +459,6 @@ test("Android APP-PLUS 提交超时后经 /status 查询 404 可恢复重新获�
     "APP-PLUS",
   );
   try {
-    await panel.input("school-name", "李四");
     await panel.input("school-account", "20240002");
     await panel.input("school-password", "pw-secret");
     await panel.input("school-captcha", "1234");
@@ -513,6 +514,170 @@ test("完整说明弹层注册页面弹窗栈，关闭后恢复未开启状态",
     assert.equal(dialogStack.closeTop(), "closed");
     await nextTick();
     assert.equal(dialogStack.has(), false);
+  } finally {
+    panel.app.unmount();
+  }
+});
+
+test("H5 切换短信登录、发送短信保持等待态并带 Cookie+CSRF 完成登录，切回密码清空敏感输入", async () => {
+  const panel = await openPanel();
+  try {
+    const pwdTab = panel.tab("密码登录");
+    const smsTab = panel.tab("短信登录");
+    assert.equal(pwdTab.props["aria-selected"], true);
+    assert.equal(smsTab.props["aria-selected"], false);
+
+    await panel.input("school-password", "tmp-pw");
+    await panel.input("school-captcha", "tmp1");
+    smsTab.props.onClick();
+    await nextTick();
+    assert.equal(smsTab.props["aria-selected"], true);
+    assert.equal(
+      panel.app.find((n) => n.props.id === "school-captcha")?.props.value ?? "",
+      "",
+    );
+
+    await panel.input("school-phone", "13800000000");
+    await panel.input("school-captcha", "8899");
+    panel.consent().props.onClick();
+    await nextTick();
+
+    panel.button("获取验证码").props.onClick();
+    await tick();
+    await nextTick();
+
+    const smsSendReq = panel.platform.requests[2];
+    assert.equal(
+      smsSendReq.url,
+      "/api/v1/auth/school/challenges/tx-1/sms/send",
+    );
+    assert.deepEqual(smsSendReq.data, {
+      holderToken: "ht-1",
+      phone: "13800000000",
+      captcha: "8899",
+      challengeVersion: "c1",
+      consentVersion: 2,
+    });
+    smsSendReq.success({
+      statusCode: 200,
+      data: {
+        id: "tx-1",
+        status: "waiting",
+        expiresAt: "2099-01-01T00:10:00.000Z",
+        reason: null,
+        challengeVersion: "c1",
+        cooldownSeconds: 60,
+        resendAvailableAt: new Date(Date.now() + 60_000).toISOString(),
+      },
+    });
+    await tick();
+    await nextTick();
+
+    // 短信发送后图形验证码消费，但短信表单与提交按钮保持可见
+    assert.ok(panel.app.find((n) => n.props.id === "school-sms-code"));
+    assert.match(panel.text(), /后重发/);
+    await panel.input("school-sms-code", "654321");
+
+    const submitBtn = panel.button("学校账号登录");
+    assert.equal(submitBtn.props["aria-disabled"], false);
+    submitBtn.props.onClick();
+    await tick();
+    await nextTick();
+
+    const smsSubmitReq = panel.platform.requests[3];
+    assert.equal(
+      smsSubmitReq.url,
+      "/api/v1/auth/school/challenges/tx-1/sms/submit/h5",
+    );
+    assert.equal(smsSubmitReq.withCredentials, true);
+    assert.equal(smsSubmitReq.header["X-Refresh-CSRF"], "1");
+    assert.deepEqual(smsSubmitReq.data, {
+      holderToken: "ht-1",
+      phone: "13800000000",
+      smsCode: "654321",
+      consentVersion: 2,
+    });
+    smsSubmitReq.success({
+      statusCode: 200,
+      data: {
+        id: "tx-1",
+        status: "succeeded",
+        expiresAt: "2099-01-01T00:10:00.000Z",
+        reason: null,
+        credential: h5Credential,
+      },
+    });
+    await tick();
+    panel.platform.requests[4].success({ statusCode: 200, data: profile });
+    await tick();
+    await nextTick();
+    assert.match(panel.text(), /已登录：禾伙搭用户/);
+  } finally {
+    panel.app.unmount();
+  }
+});
+
+test("Android APP-PLUS 短信登录走原生 /sms/submit JSON Token 契约", async () => {
+  const nativeCredential = {
+    kind: "active",
+    user: { id: "u1", nickname: "禾伙搭用户", status: "active" },
+    accessToken: "at-android-1",
+    refreshToken: "rt-android-1",
+    accessExpiresAt: "2099-01-01T00:15:00.000Z",
+    sessionExpiresAt: "2099-02-01T00:00:00.000Z",
+  };
+  const panel = await openPanel(
+    { entry: "login" },
+    installPlatform({ platform: "app" }),
+    "APP-PLUS",
+  );
+  try {
+    panel.tab("短信登录").props.onClick();
+    await nextTick();
+    await panel.input("school-phone", "13900000000");
+    await panel.input("school-captcha", "1234");
+    panel.consent().props.onClick();
+    await nextTick();
+    panel.button("获取验证码").props.onClick();
+    await tick();
+    panel.platform.requests[2].success({
+      statusCode: 200,
+      data: {
+        id: "tx-1",
+        status: "waiting",
+        expiresAt: "2099-01-01T00:10:00.000Z",
+        reason: null,
+        challengeVersion: "c1",
+        cooldownSeconds: 60,
+        resendAvailableAt: new Date(Date.now() + 60_000).toISOString(),
+      },
+    });
+    await tick();
+    await nextTick();
+    await panel.input("school-sms-code", "112233");
+    panel.button("学校账号登录").props.onClick();
+    await tick();
+    const smsSubmitReq = panel.platform.requests[3];
+    assert.equal(
+      smsSubmitReq.url,
+      "/api/v1/auth/school/challenges/tx-1/sms/submit",
+    );
+    assert.equal(smsSubmitReq.withCredentials, undefined);
+    smsSubmitReq.success({
+      statusCode: 200,
+      data: {
+        id: "tx-1",
+        status: "succeeded",
+        expiresAt: "2099-01-01T00:10:00.000Z",
+        reason: null,
+        credential: nativeCredential,
+      },
+    });
+    await tick();
+    panel.platform.requests[4].success({ statusCode: 200, data: profile });
+    await tick();
+    await nextTick();
+    assert.match(panel.text(), /已登录：禾伙搭用户/);
   } finally {
     panel.app.unmount();
   }
