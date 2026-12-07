@@ -1,10 +1,16 @@
 import { testDatabase } from "./competition-fixture.js";
 import { IngestionRunner } from "../src/ingestion/runner.js";
+import { ChannelRoundRunner } from "../src/ingestion/channel-scheduler.js";
+import { channelFingerprint } from "../src/ingestion/channel-store.js";
 import { initializeSources } from "../src/ingestion/store.js";
 import { BoundedFetcher, sources } from "@hehuoda/sicau-connectors/notices";
 
 const science = sources.find((source) => source.id === "science")!;
 const artsMedia = sources.find((source) => source.id === "arts-media")!;
+const foodScience = sources.find((source) => source.id === "food-science")!;
+const publicAdmin = sources.find(
+  (source) => source.id === "public-administration",
+)!;
 
 const body = (title: string) =>
   `<p>${title}</p><p>参赛对象：全校学生。</p><p>报名截止：2026年10月20日。</p>`;
@@ -405,5 +411,350 @@ describe("四院试点新来源的隔离库扫描", () => {
       "https://lixueyuan.sicau.edu.cn/info/1071/300.htm",
       "https://lixueyuan.sicau.edu.cn/info/1071/303.htm",
     ]);
+  });
+
+  it("食品学院关闭全局附件开关时内嵌PDF入库疑似待审并保留链接，支持旧任务重建", async () => {
+    const previousAttachments = process.env.INGESTION_ATTACHMENTS_ENABLED;
+    process.env.INGESTION_ATTACHMENTS_ENABLED = "false";
+    try {
+      await db.pool.query(
+        "UPDATE ingestion_sources SET enabled=true WHERE id=$1",
+        [foodScience.id],
+      );
+      await db.pool.query(
+        "UPDATE ingestion_channels SET enabled=true,verification_status='verified',activated_on='2026-10-31' WHERE source_id=$1",
+        [foodScience.id],
+      );
+      const pdfNoticeUrl = `https://${foodScience.host}/info/1021/152891.htm`;
+      const competitionUrl = `https://${foodScience.host}/info/1021/152871.htm`;
+      const foodList = (rows: string) =>
+        `<div class="newlist1"><ul class="list">${rows}</ul></div><div class="pb_sys_common"><span class="p_pages"><span class="p_next_d p_fun_d">下页</span></span></div>`;
+      const foodRow = (id: number, title: string, date: string) =>
+        `<li><a href="../info/1021/${id}.htm" class="flex wl"><h3 class="l1 txt1">${title}</h3><span>${date}</span></a></li>`;
+      const foodArticle = (title: string, contentHtml: string, extra = "") =>
+        `<div class="article"><h2 class="tit">${title}</h2><p class="conttime"><span>发布时间：2026-10-29</span></p><div class="cont" id="vsb_content"><div class="v_news_content">${contentHtml}</div>${extra}</div></div>`;
+      const pdfHtml = foodArticle(
+        "食品质量与安全专业工程教育认证工作通知",
+        '<p><script>showVsbpdfIframe("/__local/D/8C/D1/E082D7AD83D29BA3C6B1C18F797_51E5D4F7_178AD.pdf","100%","600");</script></p>',
+        '<ul><li>附件【<a href="/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=2&wbfileid=42B76B57">附件1：工作指南.pdf</a>】</li></ul>',
+      );
+      const compTitle = "2026年食品安全与营养健康知识竞赛通知";
+      const pages = {
+        [foodScience.listUrl]: foodList(
+          foodRow(
+            152891,
+            "食品质量与安全专业工程教育认证工作通知",
+            "2026-10-29",
+          ) + foodRow(152871, compTitle, "2026-10-29"),
+        ),
+        [pdfNoticeUrl]: pdfHtml,
+        [competitionUrl]: foodArticle(compTitle, body(compTitle)),
+      };
+      const requests: string[] = [];
+      const runner = scanner(pages, requests);
+
+      const staleTaskId = "11111111-1111-4111-8111-111111111111";
+      const v1Hash = channelFingerprint(foodScience, {
+        ...foodScience.channels[0]!,
+        version: "1",
+      });
+      await db.pool.query(
+        "INSERT INTO ingestion_scan_tasks(id,source_id,channel_id,phase,from_date,to_date,config_hash,cursor,status) VALUES($1,$2,'default','fresh','2026-10-24','2026-10-31',$3,$4,'partial')",
+        [
+          staleTaskId,
+          foodScience.id,
+          v1Hash,
+          JSON.stringify({
+            pages: [],
+            pending: [
+              {
+                url: competitionUrl,
+                title: compTitle,
+                publishedAt: "2026-10-29",
+              },
+              {
+                url: pdfNoticeUrl,
+                title: "食品质量与安全专业工程教育认证工作通知",
+                publishedAt: "2026-10-29",
+              },
+            ],
+            seen: [foodScience.listUrl],
+          }),
+        ],
+      );
+
+      expect(
+        await runner.scan({ sourceId: foodScience.id, phase: "fresh" }),
+      ).toMatchObject({
+        status: "failed",
+        errors: [expect.objectContaining({ code: "task-config-changed" })],
+      });
+
+      const rebuilt = await runner.scan({
+        sourceId: foodScience.id,
+        phase: "fresh",
+        rebuildTaskId: staleTaskId,
+      });
+      expect(rebuilt).toMatchObject({
+        status: "succeeded",
+        counts: { new: 2, failed: 0 },
+        cursor: { pending: [] },
+      });
+      expect(
+        requests.some((u) => u.includes("download.jsp") || u.endsWith(".pdf")),
+      ).toBe(false);
+      expect(
+        (
+          await db.pool.query<{ status: string }>(
+            "SELECT status FROM ingestion_scan_tasks WHERE id=$1",
+            [staleTaskId],
+          )
+        ).rows[0].status,
+      ).toBe("superseded");
+
+      const candidates = (
+        await db.pool.query<{
+          url: string;
+          classification: string;
+          status: string;
+          attachments: { url: string }[];
+        }>(
+          `SELECT n.url, c.classification, c.status, v.article->'attachments' AS attachments
+             FROM ingestion_notices n
+             JOIN ingestion_versions v ON v.id = n.latest_version
+             JOIN ingestion_candidates c ON c.notice_id = n.id
+            WHERE n.source_id = $1
+            ORDER BY n.url`,
+          [foodScience.id],
+        )
+      ).rows;
+      expect(candidates).toHaveLength(2);
+      expect(candidates[0]).toMatchObject({
+        url: competitionUrl,
+        classification: "definite",
+        status: "pending",
+      });
+      expect(candidates[1]).toMatchObject({
+        url: pdfNoticeUrl,
+        classification: "suspected",
+        status: "pending",
+      });
+      expect(candidates[1].attachments.map((a) => a.url)).toEqual(
+        expect.arrayContaining([
+          "https://spxy.sicau.edu.cn/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=2&wbfileid=42B76B57",
+          "https://spxy.sicau.edu.cn/__local/D/8C/D1/E082D7AD83D29BA3C6B1C18F797_51E5D4F7_178AD.pdf",
+        ]),
+      );
+      expect(
+        (
+          await db.pool.query<{ count: number }>(
+            "SELECT count(*)::int AS count FROM ingestion_attachments",
+          )
+        ).rows[0].count,
+      ).toBe(0);
+    } finally {
+      if (previousAttachments === undefined)
+        delete process.env.INGESTION_ATTACHMENTS_ENABLED;
+      else process.env.INGESTION_ATTACHMENTS_ENABLED = previousAttachments;
+    }
+  });
+
+  it("公共管理学院纯图公管大讲堂海报跳过不建候选，后续竞赛正常且预算截断可续跑", async () => {
+    await db.pool.query(
+      "UPDATE ingestion_sources SET enabled=true WHERE id = ANY($1)",
+      [[foodScience.id, publicAdmin.id]],
+    );
+    await db.pool.query(
+      "UPDATE ingestion_channels SET enabled=true,verification_status='verified',activated_on='2026-10-31' WHERE source_id = ANY($1)",
+      [[foodScience.id, publicAdmin.id]],
+    );
+    const fpaList = (rows: string) =>
+      `<ul>${rows}</ul><table><tr><td nowrap align="left"><div><span class="PrevDisabled">首页</span><a href="xsl/16.htm" class="Next">下页</a></div></td></tr></table>`;
+    const fpaRow = (id: number, title: string, date: string) =>
+      `<li id="line_u9_${id}"><span>${date}</span><a href="../../info/1074/${id}.htm" title="${title}">${title}</a></li>`;
+    const fpaArticle = (title: string, contentHtml: string) =>
+      `<div id="newsconttitle"><h1>${title}</h1><p>2026-10-29</p></div><form name="_newscontent_fromname"><div id="vsb_content"><div class="v_news_content">${contentHtml}</div></div></form>`;
+    const posterUrl = `https://${publicAdmin.host}/info/1074/9440.htm`;
+    const compUrl = `https://${publicAdmin.host}/info/1074/9400.htm`;
+    const posterTitle = "公管大讲堂：新时代的土地经济学";
+    const compTitle = "第二届公共管理案例挑战大赛决赛通知";
+    const posterImg =
+      '<p><img class="img_vsb_content" src="/__local/D/7A/04/1DE077AB97CF96C02406F60B484_64140804_DB707.jpg"></p>';
+
+    const pages: Record<string, string> = {
+      [publicAdmin.listUrl]: fpaList(
+        fpaRow(9440, posterTitle, "2026-10-29") +
+          fpaRow(9400, compTitle, "2026-10-29"),
+      ),
+      [posterUrl]: fpaArticle(posterTitle, posterImg),
+      [compUrl]: fpaArticle(compTitle, body(compTitle)),
+    };
+    const requests: string[] = [];
+    const runner = scanner(pages, requests);
+
+    const first = await runner.scan({
+      sourceId: publicAdmin.id,
+      phase: "fresh",
+    });
+    expect(first).toMatchObject({
+      status: "succeeded",
+      counts: { ignored: 1, new: 1, failed: 0 },
+      errors: [
+        expect.objectContaining({
+          url: posterUrl,
+          kind: "skipped",
+          code: "public-administration-academic-poster",
+        }),
+      ],
+      cursor: { pending: [] },
+    });
+    expect(
+      (
+        await db.pool.query<{ url: string }>(
+          "SELECT url FROM ingestion_notices WHERE source_id=$1 ORDER BY url",
+          [publicAdmin.id],
+        )
+      ).rows.map((r) => r.url),
+    ).toEqual([compUrl]);
+    expect(
+      (
+        await db.pool.query<{
+          failure_count: number;
+          backoff_until: Date | null;
+        }>(
+          "SELECT failure_count, backoff_until FROM ingestion_channels WHERE source_id=$1 AND id='default'",
+          [publicAdmin.id],
+        )
+      ).rows[0],
+    ).toEqual({ failure_count: 0, backoff_until: null });
+
+    // 清空后再测「预算耗尽后在同轮 Phase 2 续跑出后续竞赛（9400 / 152871 场景）」
+    await db.pool.query(
+      "TRUNCATE ingestion_notices, ingestion_runs, ingestion_scan_tasks, ingestion_rounds CASCADE",
+    );
+    const foodList = (rows: string) =>
+      `<div class="newlist1"><ul class="list">${rows}</ul></div><div class="pb_sys_common"><span class="p_pages"><span class="p_next_d p_fun_d">下页</span></span></div>`;
+    const foodRow = (id: number, title: string, date: string) =>
+      `<li><a href="../info/1021/${id}.htm" class="flex wl"><h3 class="l1 txt1">${title}</h3><span>${date}</span></a></li>`;
+    const foodArticle = (title: string, contentHtml: string) =>
+      `<div class="article"><h2 class="tit">${title}</h2><p class="conttime"><span>发布时间：2026-10-29</span></p><div class="cont" id="vsb_content"><div class="v_news_content">${contentHtml}</div></div></div>`;
+
+    const foodPdfUrl = `https://${foodScience.host}/info/1021/152891.htm`;
+    const foodCompUrl = `https://${foodScience.host}/info/1021/152871.htm`;
+    const foodCompTitle = "2026年食品安全与营养健康知识竞赛通知";
+    pages[foodScience.listUrl] = foodList(
+      foodRow(152891, "食品质量与安全专业工程教育认证工作通知", "2026-10-29") +
+        foodRow(152871, foodCompTitle, "2026-10-29"),
+    );
+    pages[foodPdfUrl] = foodArticle(
+      "食品质量与安全专业工程教育认证工作通知",
+      '<p><script>showVsbpdfIframe("/__local/D/8C/D1/E082D7AD83D29BA3C6B1C18F797_51E5D4F7_178AD.pdf","100%","600");</script></p>',
+    );
+    pages[foodCompUrl] = foodArticle(foodCompTitle, body(foodCompTitle));
+
+    const roundRunner = new ChannelRoundRunner(
+      db.pool,
+      runner,
+      () => new Date(clock),
+    );
+    // 每片仅 3 次请求（robots + 列表 + 1 条详情），第二条竞赛（152871 / 9400）先触发 budget，随后在同轮 Phase 2 续跑入库。
+    await roundRunner.run({
+      requests: 30,
+      sliceRequests: 3,
+    });
+    const roundRow = (
+      await db.pool.query<{
+        fresh_check_status: Record<string, { status: string }>;
+      }>(
+        "SELECT fresh_check_status FROM ingestion_rounds ORDER BY started_at DESC LIMIT 1",
+      )
+    ).rows[0];
+    expect(roundRow.fresh_check_status["food-science/default"]?.status).toBe(
+      "checked",
+    );
+    expect(
+      roundRow.fresh_check_status["public-administration/default"]?.status,
+    ).toBe("checked");
+
+    const phase1BudgetRuns = (
+      await db.pool.query<{
+        source_id: string;
+        errors: { kind?: string; url: string }[];
+      }>(
+        `SELECT DISTINCT ON (source_id) source_id, errors
+           FROM ingestion_runs
+          WHERE source_id = ANY($1)
+          ORDER BY source_id, started_at ASC`,
+        [[foodScience.id, publicAdmin.id]],
+      )
+    ).rows;
+    expect(phase1BudgetRuns).toEqual([
+      {
+        source_id: foodScience.id,
+        errors: [expect.objectContaining({ kind: "budget", url: foodCompUrl })],
+      },
+      {
+        source_id: publicAdmin.id,
+        errors: expect.arrayContaining([
+          expect.objectContaining({
+            kind: "skipped",
+            code: "public-administration-academic-poster",
+            url: posterUrl,
+          }),
+          expect.objectContaining({ kind: "budget", url: compUrl }),
+        ]),
+      },
+    ]);
+
+    const ingestedUrls = (
+      await db.pool.query<{ url: string }>(
+        "SELECT url FROM ingestion_notices WHERE source_id = ANY($1) ORDER BY url",
+        [[foodScience.id, publicAdmin.id]],
+      )
+    ).rows.map((r) => r.url);
+    expect(ingestedUrls).toEqual(
+      expect.arrayContaining([compUrl, foodCompUrl, foodPdfUrl]),
+    );
+    expect(ingestedUrls).not.toContain(posterUrl);
+
+    // 负向边界：公管学院纯图竞赛或空容器继续报 empty-article 并计入失败退避。
+    for (const [badTitle, badBody] of [
+      ["公管大讲堂：挑战杯竞赛专题", posterImg],
+      [posterTitle, "<p><br></p>"],
+    ] as const) {
+      await db.pool.query(
+        "UPDATE ingestion_channels SET failure_count=0,backoff_until=NULL WHERE source_id=$1",
+        [publicAdmin.id],
+      );
+      await db.pool.query("TRUNCATE ingestion_scan_tasks CASCADE");
+      const badUrl = `https://${publicAdmin.host}/info/1074/9441.htm`;
+      const badPages = {
+        [publicAdmin.listUrl]: fpaList(fpaRow(9441, badTitle, "2026-10-29")),
+        [badUrl]: fpaArticle(badTitle, badBody),
+      };
+      expect(
+        await scanner(badPages, []).scan({
+          sourceId: publicAdmin.id,
+          phase: "fresh",
+        }),
+      ).toMatchObject({
+        status: "partial",
+        counts: { ignored: 0, new: 0, failed: 1 },
+        errors: [
+          expect.objectContaining({ url: badUrl, code: "empty-article" }),
+        ],
+      });
+      const channelState = (
+        await db.pool.query<{
+          failure_count: number;
+          backoff_until: Date | null;
+        }>(
+          "SELECT failure_count, backoff_until FROM ingestion_channels WHERE source_id=$1 AND id='default'",
+          [publicAdmin.id],
+        )
+      ).rows[0];
+      expect(channelState.failure_count).toBe(1);
+      expect(channelState.backoff_until).not.toBeNull();
+    }
   });
 });
