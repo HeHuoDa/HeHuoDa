@@ -10,6 +10,7 @@ import {
   validateSource,
   publishedDate,
   collegeVerificationCandidates,
+  inspectSinglePage,
 } from "../dist/notices/index.js";
 
 import {
@@ -1180,5 +1181,129 @@ describe("来源适配器的离线页面", () => {
       }
       expect(negativeError).toMatchObject({ code: "empty-article" });
     }
+  });
+  it("单页核验仅允许明确声明 single-page 的两院栏目，且验证分页控件、真实列表样本与日期范围", () => {
+    const horticulture = sources.find((item) => item.id === "horticulture")!;
+    const businessTourism = sources.find(
+      (item) => item.id === "business-tourism",
+    )!;
+    const landscape = sources.find(
+      (item) => item.id === "landscape-architecture",
+    )!;
+    const animalScience = sources.find((item) => item.id === "animal-science")!;
+
+    expect(horticulture.channels[0].pagination).toEqual({
+      mode: "single-page",
+    });
+    expect(businessTourism.channels[0].pagination).toEqual({
+      mode: "single-page",
+    });
+    expect(animalScience.channels[0].pagination).toBeUndefined();
+
+    const horticultureSingleHtml = `<ul>${[
+      ["2026-12", "05", "22693", "2027年寒假社会实践通知"],
+      ["2026-12", "03", "22643", "年度考核通知"],
+      ["2026-10", "21", "9372", "第十四届大学生职业规划大赛校内选拔赛通知"],
+      ["2026-09", "09", "19493", "开题报告与专业实践通知"],
+    ]
+      .map(
+        ([ym, day, id, title], index) =>
+          `<li id="line_u10_${index}"><div class="date"><p class="str">${ym}</p><p>${day}</p></div><div class="xwdd"><h1><a href="../info/1058/${id}.htm">${title}</a></h1></div></li>`,
+      )
+      .join(
+        "",
+      )}</ul><div class="pb_sys_common"><span class="p_pages"><span class="p_first_d p_fun_d">首页</span><span class="p_prev_d p_fun_d">上页</span><span class="p_no_d">1</span><span class="p_next_d p_fun_d">下页</span><span class="p_last_d p_fun_d">尾页</span></span></div>`;
+    expect(
+      inspectSinglePage(
+        horticultureSingleHtml,
+        horticulture.listUrl,
+        horticulture,
+        ["https://yyx.sicau.edu.cn/info/1058/9372.htm"],
+      ),
+    ).toMatchObject({
+      itemCount: 4,
+      minDate: "2026-09-09",
+      maxDate: "2026-12-05",
+      missingDateCount: 0,
+      paginationControl: "首页上页1下页尾页",
+    });
+
+    const businessSingleHtml = `<ul>${[
+      ["2025-04-20", "12993", "致全体校友的一封信"],
+      ["2026-11-20", "20157", "教师教学竞赛评选结果"],
+      ["2026-11-11", "20017", "第十七届全国大学生电子商务挑战赛校级选拔赛通知"],
+      ["2026-09-22", "18337", "研究生奖助项目评选通知"],
+    ]
+      .map(
+        ([date, id, title], index) =>
+          `<li id="line_u7_${index}"><span>${date}</span><a href="../info/1053/${id}.htm" title="${title}">${title}</a></li>`,
+      )
+      .join(
+        "",
+      )}</ul><table><tr><td nowrap align="left"><div><span class="PrevDisabled">首页</span><span class="PrevDisabled">上页</span><span class="NextDisabled">下页</span><span class="NextDisabled">尾页</span></div></td></tr></table>`;
+    expect(
+      inspectSinglePage(
+        businessSingleHtml,
+        businessTourism.listUrl,
+        businessTourism,
+        ["https://slxy.sicau.edu.cn/info/1053/20017.htm"],
+      ),
+    ).toMatchObject({
+      itemCount: 4,
+      minDate: "2025-04-20",
+      maxDate: "2026-11-20",
+      missingDateCount: 0,
+      paginationControl: "首页上页下页尾页",
+    });
+
+    // 历史两页、仅有 next=null 的多页末页、空分页容器、样本不在列表、未声明单页的栏目均拒绝
+    expect(() =>
+      inspectSinglePage(horticultureList, horticulture.listUrl, horticulture, [
+        "https://yyx.sicau.edu.cn/info/1058/100.htm",
+      ]),
+    ).toThrow();
+    expect(() =>
+      inspectSinglePage(
+        horticultureSingleHtml.replace(
+          '<span class="p_first_d p_fun_d">首页</span>',
+          '<a href="xytz.htm">首页</a>',
+        ),
+        horticulture.listUrl,
+        horticulture,
+        ["https://yyx.sicau.edu.cn/info/1058/9372.htm"],
+      ),
+    ).toThrow();
+    expect(() =>
+      inspectSinglePage(
+        horticultureSingleHtml.replace(
+          /<span class="p_pages">[\s\S]*<\/span><\/div>/,
+          '<span class="p_pages"></span></div>',
+        ),
+        horticulture.listUrl,
+        horticulture,
+        ["https://yyx.sicau.edu.cn/info/1058/9372.htm"],
+      ),
+    ).toThrow();
+    expect(() =>
+      inspectSinglePage(
+        horticultureSingleHtml,
+        horticulture.listUrl,
+        horticulture,
+        ["https://yyx.sicau.edu.cn/info/1058/99999.htm"],
+      ),
+    ).toThrow();
+    expect(() =>
+      inspectSinglePage(landscapeList, landscape.listUrl, landscape, [
+        "https://fjylxy.sicau.edu.cn/info/1046/55091.htm",
+      ]),
+    ).toThrow();
+    expect(() =>
+      inspectSinglePage(
+        animalScienceList,
+        animalScience.listUrl,
+        animalScience,
+        ["https://dkxy.sicau.edu.cn/info/1032/100.htm"],
+      ),
+    ).toThrow();
   });
 });

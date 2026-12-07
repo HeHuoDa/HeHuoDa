@@ -9,13 +9,18 @@ export interface Channel {
   datePattern?: string;
   /** 仅列表行使用；列表与正文日期分块顺序不同时覆盖 datePattern。 */
   listDatePattern?: string;
-  pagination?: {
-    mode: "numbered";
-    current: string;
-    total: string;
-    target:
-      { kind: "query"; parameter: string } | { kind: "path"; template: string };
-  };
+  pagination?:
+    | {
+        mode: "numbered";
+        current: string;
+        total: string;
+        target:
+          | { kind: "query"; parameter: string }
+          | { kind: "path"; template: string };
+      }
+    | {
+        mode: "single-page";
+      };
   selectors: {
     rows: string;
     link: string;
@@ -386,6 +391,7 @@ export const sources: Source[] = [
         version: "1",
         noticePath: "^/info/\\d+/\\d+\\.htm$",
         listPath: "^/xyxw/(?:xytz\\.htm|xytz/\\d+\\.htm)$",
+        pagination: { mode: "single-page" },
         listDatePattern:
           "(?<year>20\\d{2})\\s*-\\s*(?<month>\\d{1,2})\\s*(?<day>\\d{1,2})",
         selectors: {
@@ -874,8 +880,9 @@ export const sources: Source[] = [
         version: "1",
         noticePath: "^/info/\\d+/\\d+\\.htm$",
         listPath: "^/index/(?:tzgg\\.htm|tzgg/\\d+\\.htm)$",
+        pagination: { mode: "single-page" },
         selectors: {
-          // 列表与正文沿用 #newsconttitle 模板；栏目仅 9 条、单页无下页，分页仍是旧版表格。
+          // 列表与正文沿用 #newsconttitle 模板；当前单页无下页，分页仍是旧版表格。
           rows: "li[id^='line_u7_']",
           link: "a",
           date: "span",
@@ -1007,25 +1014,26 @@ export function validateSource(source: Source): void {
       }
       if (channel.pagination) {
         const p = channel.pagination;
-        if (p.mode !== "numbered" || !p.current.trim() || !p.total.trim())
-          fail();
-        if (p.target.kind === "query") {
-          if (!/^[a-zA-Z][\w-]{0,63}$/.test(p.target.parameter)) fail();
-        } else if (
-          p.target.kind !== "path" ||
-          !p.target.template.startsWith("/") ||
-          p.target.template.split("{page}").length !== 2 ||
-          !entryAllowed(
-            new URL(
+        if (p.mode === "numbered") {
+          if (!p.current.trim() || !p.total.trim()) fail();
+          if (p.target.kind === "query") {
+            if (!/^[a-zA-Z][\w-]{0,63}$/.test(p.target.parameter)) fail();
+          } else if (
+            p.target.kind !== "path" ||
+            !p.target.template.startsWith("/") ||
+            p.target.template.split("{page}").length !== 2 ||
+            !entryAllowed(
+              new URL(
+                p.target.template.replace("{page}", "1"),
+                channel.listUrl,
+              ).toString(),
+            ) ||
+            !new RegExp(channel.listPath).test(
               p.target.template.replace("{page}", "1"),
-              channel.listUrl,
-            ).toString(),
-          ) ||
-          !new RegExp(channel.listPath).test(
-            p.target.template.replace("{page}", "1"),
+            )
           )
-        )
-          fail();
+            fail();
+        } else if (p.mode !== "single-page") fail();
       }
     }
   } catch {

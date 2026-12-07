@@ -370,7 +370,7 @@ export function extractList(
   let nextUrl = next
     ? safeUrl(new URL(next, url).toString(), source).toString()
     : null;
-  if (channel.pagination) {
+  if (channel.pagination?.mode === "numbered") {
     const config = channel.pagination;
     const currentText = $(config.current).first().text().trim(),
       totalText = $(config.total).first().text().trim();
@@ -411,6 +411,63 @@ export function extractList(
     ...(skipped.length ? { skipped } : {}),
     items: [...new Map(items.map((item) => [item.url, item])).values()],
     next: nextUrl,
+  };
+}
+
+export interface SinglePageInspection {
+  itemCount: number;
+  paginationControl: string;
+  minDate: string | null;
+  maxDate: string | null;
+  missingDateCount: number;
+  items: Page["items"];
+}
+
+export function inspectSinglePage(
+  html: string,
+  url: string,
+  source: Source,
+  sampleUrls: readonly string[],
+  channelId?: string,
+): SinglePageInspection {
+  const channel = channelById(source, channelId);
+  if (channel.pagination?.mode !== "single-page")
+    throw new NoticeParseError("pagination", "当前栏目未声明为合法单页模式");
+  const page = extractList(html, url, source, channelId);
+  if (page.next !== null)
+    throw new NoticeParseError("pagination", "存在下一页链接，不属于单页栏目");
+  const $ = load(html);
+  const pagination = $(channel.selectors.pagination);
+  const paginationControl = clean(pagination.text());
+  if (
+    pagination.find("a[href]").length > 0 ||
+    !/(?:首页|上页|下页|下一页|下一頁|尾页|Next)/i.test(paginationControl) ||
+    /(?<!\d)(?:[2-9]|\d{2,})(?!\d)/.test(paginationControl)
+  )
+    throw new NoticeParseError("pagination", "分页控件无法确认只有一页");
+  if (!sampleUrls.length)
+    throw new NoticeParseError("list-selector", "单页核验必须提供通知样本");
+  const noticePath = new RegExp(channel.noticePath);
+  const listUrls = new Set(page.items.map((item) => item.url));
+  for (const sample of sampleUrls) {
+    const normalized = normalizeUrl(sample, source);
+    if (
+      !noticePath.test(new URL(normalized).pathname) ||
+      !listUrls.has(normalized)
+    )
+      throw new NoticeParseError("list-selector", "核验样本不在真实单页列表中");
+  }
+  const dates = page.items
+    .map((item) => item.publishedAt)
+    .filter((value): value is string => value !== null)
+    .sort();
+  return {
+    itemCount: page.items.length,
+    paginationControl,
+    minDate: dates[0] ?? null,
+    maxDate: dates.at(-1) ?? null,
+    missingDateCount: page.items.length - dates.length,
+    items: page.items,
   };
 }
 
