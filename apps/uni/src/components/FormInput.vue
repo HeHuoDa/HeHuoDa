@@ -209,7 +209,7 @@ function blur(event: unknown) {
         <view
           v-if="revealIcon"
           class="hhr-eye"
-          :class="{ 'is-hidden': visible }"
+          :class="{ 'is-hidden': !visible }"
           aria-hidden="true"
         >
           <view class="hhr-eye__pupil"></view>

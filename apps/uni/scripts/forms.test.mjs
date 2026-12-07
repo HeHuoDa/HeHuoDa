@@ -115,6 +115,57 @@ test("H5 输入组件传递密码原值，显隐不提交，禁用及错误关�
   app.unmount();
 });
 
+test("密码框启用 revealIcon 时，密文态显示斜杠闭眼，明文态显示睁眼", async () => {
+  for (const platform of ["H5", "APP-PLUS"]) {
+    const app = await mount(
+      "../src/components/FormInput.vue",
+      {
+        id: "login-pwd",
+        label: "密码",
+        modelValue: "123456",
+        secret: true,
+        revealIcon: true,
+      },
+      platform,
+    );
+    try {
+      const input = () => app.find((node) => node.type === "input");
+      const btn = () => app.find((node) => node.props.role === "button");
+      const eye = () =>
+        app.find(
+          (node) =>
+            typeof node.props.class === "string" &&
+            node.props.class.split(/\s+/).includes("hhr-eye"),
+        );
+
+      // 默认密文：type=password / password=true，眼睛带斜杠（is-hidden）
+      if (platform === "H5") assert.equal(input().props.type, "password");
+      else assert.equal(input().props.password, true);
+      assert.equal(btn().props["aria-pressed"], false);
+      assert.equal(btn().props["aria-label"], "显示密码");
+      assert.match(eye().props.class, /\bis-hidden\b/);
+
+      // 点击切换为明文：type=text / password=false，眼睛去掉斜杠（睁眼）
+      btn().props.onClick();
+      await nextTick();
+      if (platform === "H5") assert.equal(input().props.type, "text");
+      else assert.equal(input().props.password, false);
+      assert.equal(btn().props["aria-pressed"], true);
+      assert.equal(btn().props["aria-label"], "隐藏密码");
+      assert.doesNotMatch(eye().props.class, /\bis-hidden\b/);
+
+      // 再次点击恢复密文与斜杠闭眼
+      btn().props.onClick();
+      await nextTick();
+      if (platform === "H5") assert.equal(input().props.type, "password");
+      else assert.equal(input().props.password, true);
+      assert.match(eye().props.class, /\bis-hidden\b/);
+    } finally {
+      app.unmount();
+    }
+  }
+});
+
 test("表单组件 WXSS 不依赖属性选择器，禁用与加载态由类名表达", async () => {
   const source = readFileSync(
     new URL("../src/components/FormButton.vue", import.meta.url),
