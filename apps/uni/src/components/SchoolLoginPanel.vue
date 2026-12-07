@@ -288,31 +288,43 @@ function switchMethod(method: SchoolLoginMethod) {
   void controller.switchMethod(method);
 }
 
-function onMethodTabKeydown(
+async function onMethodTabKeydown(
   method: SchoolLoginMethod,
-  event: { key: string; repeat?: boolean; preventDefault: () => void },
+  event: {
+    key: string;
+    repeat?: boolean;
+    preventDefault: () => void;
+  },
 ) {
-  if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-    event.preventDefault();
-    if (!event.repeat) {
-      switchMethod(method === "password" ? "sms" : "password");
-    }
-    return;
+  let target: SchoolLoginMethod;
+  switch (event.key) {
+    case "ArrowLeft":
+    case "ArrowRight":
+      target = method === "password" ? "sms" : "password";
+      break;
+    case "Home":
+      target = "password";
+      break;
+    case "End":
+      target = "sms";
+      break;
+    case "Enter":
+    case " ":
+      target = method;
+      break;
+    default:
+      return;
   }
-  if (event.key === "Home") {
-    event.preventDefault();
-    if (!event.repeat) switchMethod("password");
-    return;
-  }
-  if (event.key === "End") {
-    event.preventDefault();
-    if (!event.repeat) switchMethod("sms");
-    return;
-  }
-  if (event.key === "Enter" || event.key === " ") {
-    event.preventDefault();
-    if (!event.repeat) switchMethod(method);
-  }
+  event.preventDefault();
+  if (event.repeat || busy.value) return;
+  // #ifdef H5
+  const tabList = document.activeElement?.closest('[role="tablist"]');
+  // #endif
+  switchMethod(target);
+  // #ifdef H5
+  await nextTick();
+  tabList?.querySelector<HTMLElement>(`#school-tab-${target}`)?.focus();
+  // #endif
 }
 
 async function moveFocus(field: SchoolLoginField) {
@@ -480,7 +492,7 @@ defineExpose({
 
       <template v-else>
         <view
-          v-if="waiting"
+          v-if="waiting || (state.smsSent && state.pending === 'refreshing')"
           class="school-method-tabs"
           role="tablist"
           aria-label="登录方式"

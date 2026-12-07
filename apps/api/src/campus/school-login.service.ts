@@ -138,6 +138,7 @@ export class SchoolLoginService implements OnApplicationShutdown {
   private readonly logger = new Logger(SchoolLoginService.name);
   private readonly instanceId = randomUUID();
   private readonly live = new Map<string, LiveTransaction>();
+  private readonly pendingSmsPhones = new Set<string>();
   private shuttingDown = false;
 
   constructor(
@@ -575,6 +576,38 @@ export class SchoolLoginService implements OnApplicationShutdown {
       "login-sms-cooldown",
       phone,
     );
+    // 同一号码的发送须等在途请求落库，学校网络仍在数据库锁外。
+    if (this.pendingSmsPhones.has(phoneCooldownSubject))
+      throw createApiError(
+        429,
+        "CAMPUS_SMS_COOLDOWN",
+        "短信请求正在处理，请稍后再试",
+        { retryAfterSeconds: 1 },
+      );
+    this.pendingSmsPhones.add(phoneCooldownSubject);
+    try {
+      return await this.sendSmsWithCooldown(
+        id,
+        holderHash,
+        { ...input, phone },
+        ip,
+        requestId,
+        phoneCooldownSubject,
+      );
+    } finally {
+      this.pendingSmsPhones.delete(phoneCooldownSubject);
+    }
+  }
+
+  private async sendSmsWithCooldown(
+    id: string,
+    holderHash: string,
+    input: SchoolLoginSmsSendInput,
+    ip: string,
+    requestId: string,
+    phoneCooldownSubject: string,
+  ): Promise<SchoolLoginSmsSendView> {
+    const { phone } = input;
     const cooldownSeconds = await this.transaction(async (tx) => {
       const now = this.clock.now();
       const live = this.live.get(id);

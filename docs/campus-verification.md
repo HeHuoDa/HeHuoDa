@@ -6,11 +6,11 @@
 >
 > - **现行基线代码（#134/#135/#167/#168 + #217）**：`/api/v1/auth/school/**` 已是**匿名的学校唯一登录入口**（不需登录、不需微信）；`/api/v1/campus-verification` 除公开告知接口外仍受平台 `AuthGuard` 保护，作为已登录后的个人核验与资料读取路由保留；`apps/uni` 中 `pages/campus/index` 尚保留 `#ifdef MP-WEIXIN` 历史条件分支，客户端接线由 #221/#222 改造。
 > - **M2 目标架构（#128 / #217 / #218 / #221 / #222 / #223 / #224）**：项目已放弃微信小程序与微信登录，**统一身份认证即将升级为 H5 与 Android（签名 APK）的唯一用户登录方式**：
->   - **匿名登录事务（#217，已交付后端）**：客户端无需前置微信登录；匿名创建短期认证事务并取得不可猜测的持有凭证与图形验证码，经 `SchoolAuthClient` 取得可信返回并逐字比对姓名/学号后，原子查找或创建平台账号（并发首登只建一号，默认昵称 **`禾伙搭用户`**）。契约见下文“学校唯一登录”。
+>   - **匿名登录事务**：客户端匿名创建短期认证事务，取得不可猜测的持有凭证与图形验证码。用户可以用学号和密码或学校已绑定的手机号和短信验证码登录。服务端按学校返回的身份原子查找或创建平台账号，密码方式额外核对学号。契约见下文“学校唯一登录”。
 >   - **双端会话边界（#218/#220）**：H5 使用内存 Access Token + `HttpOnly` Refresh Cookie（配 `Origin` 与 `X-Refresh-CSRF`）；Android 使用内存 Access Token + Keystore 加密存储 Refresh Token；绝不长期保存学校密码用于静默重登。
 >   - **组队能力暂缓**：按 ADR 0011，站内组队、招募与联系方式授权等敏感业务已暂缓，`SENSITIVE_BUSINESS_ENABLED` 保持关闭；登录/绑定通过不表示开放组队。
 
-## 现行交互与 M2 迁移契约
+## 历史个人核验交互与 M2 迁移背景
 
 在 M2（#221/#222/#224）完成前，现行基线页面（`pages/campus/index`）仅在旧微信小程序编译目标中提供校园核验入口；改造后将由 **H5 与 Android 共用统一身份认证登录页面**（个人中心及登录入口直达，不再经过微信登录或仅限小程序）。核心交互与安全约束延续以下已确立基线：
 
@@ -30,14 +30,17 @@
 
 M2 唯一用户登录入口，**不使用 `AuthGuard`**，无需前置微信登录。匿名客户端持有事务 ID 与不可猜测的持有凭证（`holderToken`）：仅凭事务 ID 不能查询、刷新验证码或提交。服务端只保存持有凭证的 SHA-256 摘要（`school_login_transactions.holder_hash`），持有凭证只在创建与刷新验证码时下发。
 
-| 方法与路径                                  | 行为                                                                                       |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| POST /auth/school/challenges                | 空请求体；创建 5 分钟事务并返回 `holderToken`、验证码与版本（201）                         |
-| POST /auth/school/challenges/{id}/captcha   | `{holderToken}`；换验证码，不延长总期限、不重建持有凭证                                    |
-| POST /auth/school/challenges/{id}/submit    | 原生通道：`{holderToken,name,account,password,captcha,challengeVersion,consentVersion}`    |
-| POST /auth/school/challenges/{id}/submit/h5 | H5 通道：需精确 `Origin`（缺失时 `Referer` 源）与 `X-Refresh-CSRF: 1`，Cookie 下发刷新令牌 |
-| POST /auth/school/challenges/{id}/status    | `{holderToken}`；查询原事务安全状态，不返回私人原值                                        |
-| DELETE /auth/school/challenges/{id}         | `{holderToken}`；取消，已提交终态不改写                                                    |
+| 方法与路径                                      | 行为                                                                                          |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| POST /auth/school/challenges                    | 空请求体；创建 5 分钟事务并返回 `holderToken`、验证码与版本（201）                            |
+| POST /auth/school/challenges/{id}/captcha       | `{holderToken}`；换验证码，不延长总期限、不重建持有凭证                                       |
+| POST /auth/school/challenges/{id}/submit        | 原生密码通道：`{holderToken,account,password,captcha,challengeVersion,consentVersion}`        |
+| POST /auth/school/challenges/{id}/submit/h5     | H5 通道：需精确 `Origin`（缺失时 `Referer` 源）与 `X-Refresh-CSRF: 1`，Cookie 下发刷新令牌    |
+| POST /auth/school/challenges/{id}/sms/send      | `{holderToken,phone,captcha,challengeVersion,consentVersion}`；验证图形验证码后请求学校发短信 |
+| POST /auth/school/challenges/{id}/sms/submit    | 原生短信通道：`{holderToken,phone,smsCode,consentVersion}`；须在同一事务先获取短信            |
+| POST /auth/school/challenges/{id}/sms/submit/h5 | H5 短信通道：请求体同原生短信通道，Origin、CSRF 与 Cookie 规则同 H5 密码通道                  |
+| POST /auth/school/challenges/{id}/status        | `{holderToken}`；查询原事务安全状态，不返回私人原值                                           |
+| DELETE /auth/school/challenges/{id}             | `{holderToken}`；取消，已提交终态不改写                                                       |
 
 契约边界：
 
@@ -56,7 +59,9 @@ M2 唯一用户登录入口，**不使用 `AuthGuard`**，无需前置微信登�
 
 单实例部署下，匿名登录与已登录校园核验**共用**同一份校方在途预算（最多 5 个并行校方操作）与活动事务上限（最多 128 个），不会因两套路由叠加成 10 / 256。学号盲索引使用 `HMAC(hmacKey, ["login-rate-account", 学号])`，与绑定索引用同一密钥但不同域前缀，二者不可互相推导。
 
-**实网验收状态**：#58 的授权测试账号尚未就绪，本次只完成桩验收与隔离 PostgreSQL 回归；真实学校门户闭环（挑战 → 验证码 → 登录 → 刷新 → 登出）**待 #58 账号就绪后按正常流程填写验证码验收**，不与 #140 的生产安全开关验收混同。
+同一手机号在单实例内仅允许一个发送请求在途，成功后进入 60 秒重发冷却。手机号和验证码用于当前认证事务，学生资料、审计记录和登录凭据响应均不包含这些原值。
+
+`GET /api/v1/auth/student-profile` 读取本人学校资料和个人补充资料。姓名、学号和可识别的入学年份只读。学院、专业、班级可通过 `PATCH`（H5）或 `POST`（原生端）选填，显式传 `null` 清空对应字段。
 
 仅开启学校登录（`CAMPUS_VERIFICATION_ENABLED=true`、`WECHAT_LOGIN_ENABLED=false`）时无需 `WECHAT_APP_ID`/`WECHAT_APP_SECRET`；`/auth/refresh`、`/auth/logout`、`/auth/me` 与校园状态读取继续可用。`/auth/wechat/login` 仍受 `WECHAT_LOGIN_ENABLED` 保护，正式下线由 #223 收口。
 
@@ -83,7 +88,7 @@ M2 唯一用户登录入口，**不使用 `AuthGuard`**，无需前置微信登�
 
 学校返回多个身份时，继续使用 `CAMPUS_UNSUPPORTED_VERIFICATION`，并在 `details.reason` 提供安全枚举 `multiple_identities`。事务状态查询也使用该失败原因。无法识别的验证方式仍返回通用提示。
 
-## 姓名学号匹配与短说明
+## 历史个人核验的姓名学号匹配与短说明
 
 学校认证成功后、身份提交写入前，分别比较填写姓名与学校姓名、填写学号与学校编号，双方只去掉首尾空格。不转换数字、简繁或内部空格，不识别账号别名，前导零必须一致。只有两个字段均一致才继续既有原子提交，保存学校返回原值，填写值不能补齐或替换资料。
 

@@ -8,6 +8,7 @@ import {
   syntheticSuccess,
   challengeResponse,
   loginCredentials,
+  smsSendSuccess,
 } from "./school-login-fixture.js";
 
 describe("学校唯一登录：唯一绑定、原子签发与会话生命周期", () => {
@@ -388,6 +389,48 @@ describe("学校唯一登录：唯一绑定、原子签发与会话生命周期"
     expect(await count("campus_profiles")).toBe(0);
     expect(await count("campus_qualifications")).toBe(0);
     expect(await count("campus_bindings")).toBe(1);
+  });
+
+  it("同一手机号跨事务并发请求短信时只向学校发送一次", async () => {
+    const { promise: firstSent, resolve: signalFirst } =
+      Promise.withResolvers<void>();
+    const { promise: releaseFirst, resolve: finishFirst } =
+      Promise.withResolvers<void>();
+    f.transport(async (request) => {
+      if (request.method === "GET") return challengeResponse();
+      if (f.counts.smsSend === 1) {
+        signalFirst();
+        await releaseFirst;
+      }
+      return smsSendSuccess();
+    });
+    const [first, second] = await Promise.all([
+      f.createChallenge(),
+      f.createChallenge(),
+    ]);
+    const send = (challenge: typeof first) =>
+      f.request("POST", `auth/school/challenges/${challenge.id}/sms/send`, {
+        holderToken: challenge.holderToken,
+        challengeVersion: challenge.challenge.version,
+        phone: "13800000001",
+        captcha: "ABCD",
+        consentVersion: 2,
+      });
+
+    const pending = send(first);
+    await firstSent;
+    let overlapping;
+    try {
+      overlapping = await send(second);
+    } finally {
+      finishFirst();
+    }
+    expect((await pending).statusCode).toBe(200);
+    expect(overlapping.statusCode).toBe(429);
+    expect(overlapping.json().code).toBe("CAMPUS_SMS_COOLDOWN");
+    expect(f.counts.smsSend).toBe(1);
+    expect((await send(second)).statusCode).toBe(429);
+    expect(f.counts.smsSend).toBe(1);
   });
 
   it("同一身份经密码与短信登录进入同一账号，且再次登录/刷新认证不覆盖用户填的资料", async () => {
