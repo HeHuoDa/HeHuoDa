@@ -210,6 +210,7 @@ function onBackKeydown(event: {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
+  gap: 42px;
   width: 100%;
   max-width: 400px;
   margin: 0 auto;
@@ -220,7 +221,6 @@ function onBackKeydown(event: {
 .auth-header {
   display: flex;
   flex-direction: column;
-  margin-bottom: 14px;
   padding-inline: 4px;
 }
 
