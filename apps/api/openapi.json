@@ -777,6 +777,183 @@
         ]
       }
     },
+    "/api/v1/auth/student-profile": {
+      "get": {
+        "operationId": "AuthController_studentProfile",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudentProfileResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "获取本人学校来源只读资料（含可识别入学年份）与本人选填资料",
+        "tags": [
+          "认证"
+        ]
+      },
+      "patch": {
+        "operationId": "AuthController_updateStudentProfile",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateStudentProfileRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudentProfileResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "选填、修改或清空本人学院、专业、班级（仅本人可读）",
+        "tags": [
+          "认证"
+        ]
+      },
+      "post": {
+        "operationId": "AuthController_updateStudentProfilePost",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateStudentProfileRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudentProfileResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "选填、修改或清空本人学院、专业、班级（原生端 POST 别名）",
+        "tags": [
+          "认证"
+        ]
+      }
+    },
     "/api/v1/campus-verification/policy": {
       "get": {
         "operationId": "CampusController_policy",
@@ -1862,7 +2039,7 @@
             }
           }
         },
-        "summary": "提交姓名、学号、密码与验证码；成功时一次性签发原生 Bearer 会话",
+        "summary": "提交学号、密码与验证码；成功时一次性签发原生 Bearer 会话",
         "tags": [
           "统一身份认证登录"
         ]
@@ -1981,7 +2158,328 @@
             }
           }
         },
-        "summary": "H5 提交姓名、学号、密码与验证码；成功时通过 HttpOnly Cookie 下发刷新凭据，JSON 仅返回短期访问凭据",
+        "summary": "H5 提交学号、密码与验证码；成功时通过 HttpOnly Cookie 下发刷新凭据，JSON 仅返回短期访问凭据",
+        "tags": [
+          "统一身份认证登录"
+        ]
+      }
+    },
+    "/api/v1/auth/school/challenges/{id}/sms/send": {
+      "post": {
+        "operationId": "SchoolLoginController_sendSms",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SchoolLoginSmsSendDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolLoginSmsSendResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "校验图形验证码并向川农发送登录短信验证码",
+        "tags": [
+          "统一身份认证登录"
+        ]
+      }
+    },
+    "/api/v1/auth/school/challenges/{id}/sms/submit": {
+      "post": {
+        "operationId": "SchoolLoginController_submitSms",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SchoolLoginSmsSubmitDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolLoginCredentialDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "提交绑定手机号与短信验证码；成功时一次性签发原生 Bearer 会话",
+        "tags": [
+          "统一身份认证登录"
+        ]
+      }
+    },
+    "/api/v1/auth/school/challenges/{id}/sms/submit/h5": {
+      "post": {
+        "operationId": "SchoolLoginController_submitSmsH5",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Refresh-CSRF",
+            "in": "header",
+            "description": "固定 CSRF 防护头，值为 1",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "description": "精确匹配允许的 H5 Origin（缺失时回退检查 Referer 源）",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SchoolLoginSmsSubmitDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolLoginH5CredentialDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "H5 提交绑定手机号与短信验证码；成功时通过 HttpOnly Cookie 下发刷新凭据，JSON 仅返回短期访问凭据",
         "tags": [
           "统一身份认证登录"
         ]
@@ -7953,6 +8451,111 @@
           "nickname"
         ]
       },
+      "CampusIdentityProfileDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "学校登记姓名，仅本人可见，不表示在读证明"
+          },
+          "accountNumber": {
+            "type": "string",
+            "description": "学校账号编号；可能为学号或工号，仅本人可见"
+          },
+          "enrollmentYear": {
+            "type": "number",
+            "nullable": true,
+            "description": "按学校编码表识别的入学年份；工号、异常年份或未验证格式为 null，不作在读证明"
+          },
+          "source": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "name",
+          "accountNumber",
+          "enrollmentYear",
+          "source",
+          "updatedAt"
+        ]
+      },
+      "EditableStudentProfileDto": {
+        "type": "object",
+        "properties": {
+          "collegeId": {
+            "type": "string",
+            "nullable": true
+          },
+          "major": {
+            "type": "string",
+            "nullable": true
+          },
+          "className": {
+            "type": "string",
+            "nullable": true
+          },
+          "updatedAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "collegeId",
+          "major",
+          "className",
+          "updatedAt"
+        ]
+      },
+      "StudentProfileResponseDto": {
+        "type": "object",
+        "properties": {
+          "campusProfile": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CampusIdentityProfileDto"
+              }
+            ]
+          },
+          "campusProfileUnavailable": {
+            "type": "boolean"
+          },
+          "editableProfile": {
+            "$ref": "#/components/schemas/EditableStudentProfileDto"
+          }
+        },
+        "required": [
+          "campusProfile",
+          "campusProfileUnavailable",
+          "editableProfile"
+        ]
+      },
+      "UpdateStudentProfileRequestDto": {
+        "type": "object",
+        "properties": {
+          "collegeId": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 64
+          },
+          "major": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 60
+          },
+          "className": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 60
+          }
+        }
+      },
       "CampusPolicyDto": {
         "type": "object",
         "properties": {
@@ -8308,10 +8911,6 @@
             "maxLength": 512,
             "description": "创建事务时下发的持有凭证；仅服务端保存其摘要"
           },
-          "name": {
-            "type": "string",
-            "maxLength": 128
-          },
           "account": {
             "type": "string",
             "maxLength": 128
@@ -8338,7 +8937,6 @@
         },
         "required": [
           "holderToken",
-          "name",
           "account",
           "password",
           "captcha",
@@ -8410,6 +9008,122 @@
           "status",
           "expiresAt",
           "reason"
+        ]
+      },
+      "SchoolLoginSmsSendDto": {
+        "type": "object",
+        "properties": {
+          "holderToken": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "创建事务时下发的持有凭证；仅服务端保存其摘要"
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 20,
+            "description": "学校已绑定手机号"
+          },
+          "captcha": {
+            "type": "string",
+            "maxLength": 32,
+            "writeOnly": true
+          },
+          "challengeVersion": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "consentVersion": {
+            "type": "number",
+            "minimum": 1,
+            "description": "用户已确认的统一身份认证说明版本"
+          }
+        },
+        "required": [
+          "holderToken",
+          "phone",
+          "captcha",
+          "challengeVersion",
+          "consentVersion"
+        ]
+      },
+      "SchoolLoginSmsSendResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "processing",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "expired"
+            ]
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "challenge": {
+            "$ref": "#/components/schemas/SchoolLoginChallengeDto"
+          },
+          "challengeVersion": {
+            "type": "string"
+          },
+          "cooldownSeconds": {
+            "type": "number"
+          },
+          "resendAvailableAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "expiresAt",
+          "reason",
+          "challengeVersion",
+          "cooldownSeconds",
+          "resendAvailableAt"
+        ]
+      },
+      "SchoolLoginSmsSubmitDto": {
+        "type": "object",
+        "properties": {
+          "holderToken": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "创建事务时下发的持有凭证；仅服务端保存其摘要"
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 20,
+            "description": "接收短信验证码的绑定手机号"
+          },
+          "smsCode": {
+            "type": "string",
+            "maxLength": 32,
+            "writeOnly": true
+          },
+          "consentVersion": {
+            "type": "number",
+            "minimum": 1,
+            "description": "用户已确认的统一身份认证说明版本"
+          }
+        },
+        "required": [
+          "holderToken",
+          "phone",
+          "smsCode",
+          "consentVersion"
         ]
       },
       "SchoolLoginTransactionDto": {

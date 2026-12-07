@@ -33,6 +33,7 @@ import type { WechatProvider } from "./wechat/wechat-provider.js";
 import { createApiError } from "../common/api-error.js";
 import { AccountLifecycle } from "../business-access/lifecycle.service.js";
 import { CampusService } from "../campus/campus.service.js";
+import { normalizeStudentProfileInput } from "../campus/student-profile.js";
 
 export interface RequestContext {
   requestId: string;
@@ -58,6 +59,23 @@ export interface ProfileResult {
     maskedAccountNumber?: string;
   };
   availability: { teaming: false };
+}
+
+export interface StudentProfileResult {
+  campusProfile: {
+    name: string;
+    accountNumber: string;
+    enrollmentYear: number | null;
+    source: string;
+    updatedAt: string;
+  } | null;
+  campusProfileUnavailable: boolean;
+  editableProfile: {
+    collegeId: string | null;
+    major: string | null;
+    className: string | null;
+    updatedAt: string | null;
+  };
 }
 
 @Injectable()
@@ -379,6 +397,75 @@ export class AuthService {
       now,
     });
     return this.profileOf({ ...access, user });
+  }
+
+  async studentProfile(access: AccessContext): Promise<StudentProfileResult> {
+    this.ensureActive(access);
+    return this.repository.withAccessTransaction(async (tx) => {
+      const now = this.clock.now();
+      await this.repository.assertCurrentContext(tx, access, now);
+      const [campus, editableProfile] = await Promise.all([
+        this.campus.studentCampusProfile(tx, access.user.id, now),
+        this.repository.readEditableStudentProfile(tx, access.user.id),
+      ]);
+      return { ...campus, editableProfile };
+    });
+  }
+
+  async updateStudentProfile(
+    access: AccessContext,
+    input: {
+      collegeId?: string | null;
+      major?: string | null;
+      className?: string | null;
+    },
+    requestId: string,
+  ): Promise<StudentProfileResult> {
+    this.ensureActive(access);
+    return this.repository.withAccessTransaction(async (tx) => {
+      const now = this.clock.now();
+      await this.repository.assertCurrentContext(tx, access, now);
+      const [validColleges, existing, campus] = await Promise.all([
+        this.repository.validCollegeIds(tx),
+        this.repository.readEditableStudentProfile(tx, access.user.id),
+        this.campus.studentCampusProfile(tx, access.user.id, now),
+      ]);
+      const normalized = normalizeStudentProfileInput(input, validColleges);
+      const next = {
+        collegeId:
+          normalized.collegeId !== undefined
+            ? normalized.collegeId
+            : existing.collegeId,
+        major:
+          normalized.major !== undefined ? normalized.major : existing.major,
+        className:
+          normalized.className !== undefined
+            ? normalized.className
+            : existing.className,
+      };
+      const editableProfile =
+        await this.repository.upsertEditableStudentProfile(tx, {
+          userId: access.user.id,
+          ...next,
+          now,
+        });
+      await this.repository.recordAudit(
+        {
+          kind: "student_profile_updated",
+          userId: access.user.id,
+          sessionId: access.sessionId,
+          requestId,
+          metadata: {
+            hasCollege: next.collegeId !== null,
+            hasMajor: next.major !== null,
+            hasClassName: next.className !== null,
+          },
+          now,
+        },
+        tx,
+      );
+      return { ...campus, editableProfile };
+    });
   }
 
   private assertLoginEnabled(): void {

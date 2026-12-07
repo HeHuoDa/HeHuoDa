@@ -5,7 +5,7 @@ import { backOrHome } from "../navigation/navigate";
 import { useSafeAreaStyle } from "../styles/safe-area";
 
 /**
- * 认证品牌布局：紧凑顶栏、暖米白波浪背景、品牌标识、返回首页入口与居中白卡容器。
+ * 认证品牌布局：紧凑顶栏（含返回按钮）、暖米白波浪背景、品牌标识与居中白卡容器。
  * 保留 <AuthBrandLayout> 无参调用契约，页面标题由子面板注入或按当前路由兜底。
  */
 const safeAreaStyle = useSafeAreaStyle();
@@ -85,19 +85,6 @@ function onBackKeydown(event: {
             </view>
           </view>
         </navigator>
-        <view class="auth-home-row">
-          <navigator
-            class="auth-home-link"
-            url="/pages/index/index"
-            open-type="switchTab"
-            aria-label="返回首页"
-          >
-            <view class="auth-home-inner">
-              <text class="auth-home-arrow" aria-hidden="true">←</text>
-              <text>返回首页</text>
-            </view>
-          </navigator>
-        </view>
       </view>
 
       <view class="auth-body">
@@ -223,6 +210,7 @@ function onBackKeydown(event: {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
+  gap: 42px;
   width: 100%;
   max-width: 400px;
   margin: 0 auto;
@@ -289,41 +277,6 @@ function onBackKeydown(event: {
   color: var(--auth-subtitle);
   font-size: 11.5px;
   line-height: 1.4;
-}
-
-.auth-home-row {
-  display: flex;
-  margin-top: 6px;
-  margin-bottom: 8px;
-}
-
-.auth-home-link {
-  position: relative;
-  display: inline-block;
-  color: var(--auth-brand);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1.4;
-}
-
-.auth-home-inner {
-  display: inline-flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 5px;
-  min-height: 28px;
-}
-
-/* 扩大返回首页的触控范围至 ≥44px，同时保持视觉间距紧凑。 */
-.auth-home-link::after {
-  content: "";
-  position: absolute;
-  inset: -8px -12px;
-}
-
-.auth-home-arrow {
-  font-size: 14px;
-  line-height: 1;
 }
 
 .auth-body {

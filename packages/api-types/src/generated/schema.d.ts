@@ -172,6 +172,25 @@ export interface paths {
         patch: operations["AuthController_updateProfile"];
         trace?: never;
     };
+    "/api/v1/auth/student-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取本人学校来源只读资料（含可识别入学年份）与本人选填资料 */
+        get: operations["AuthController_studentProfile"];
+        put?: never;
+        /** 选填、修改或清空本人学院、专业、班级（原生端 POST 别名） */
+        post: operations["AuthController_updateStudentProfilePost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 选填、修改或清空本人学院、专业、班级（仅本人可读） */
+        patch: operations["AuthController_updateStudentProfile"];
+        trace?: never;
+    };
     "/api/v1/campus-verification/policy": {
         parameters: {
             query?: never;
@@ -327,7 +346,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 提交姓名、学号、密码与验证码；成功时一次性签发原生 Bearer 会话 */
+        /** 提交学号、密码与验证码；成功时一次性签发原生 Bearer 会话 */
         post: operations["SchoolLoginController_submit"];
         delete?: never;
         options?: never;
@@ -344,8 +363,59 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** H5 提交姓名、学号、密码与验证码；成功时通过 HttpOnly Cookie 下发刷新凭据，JSON 仅返回短期访问凭据 */
+        /** H5 提交学号、密码与验证码；成功时通过 HttpOnly Cookie 下发刷新凭据，JSON 仅返回短期访问凭据 */
         post: operations["SchoolLoginController_submitH5"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/school/challenges/{id}/sms/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 校验图形验证码并向川农发送登录短信验证码 */
+        post: operations["SchoolLoginController_sendSms"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/school/challenges/{id}/sms/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 提交绑定手机号与短信验证码；成功时一次性签发原生 Bearer 会话 */
+        post: operations["SchoolLoginController_submitSms"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/school/challenges/{id}/sms/submit/h5": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** H5 提交绑定手机号与短信验证码；成功时通过 HttpOnly Cookie 下发刷新凭据，JSON 仅返回短期访问凭据 */
+        post: operations["SchoolLoginController_submitSmsH5"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1360,6 +1430,34 @@ export interface components {
             /** @description 新昵称，trim 后 1–20 字 */
             nickname: string;
         };
+        CampusIdentityProfileDto: {
+            /** @description 学校登记姓名，仅本人可见，不表示在读证明 */
+            name: string;
+            /** @description 学校账号编号；可能为学号或工号，仅本人可见 */
+            accountNumber: string;
+            /** @description 按学校编码表识别的入学年份；工号、异常年份或未验证格式为 null，不作在读证明 */
+            enrollmentYear: number | null;
+            source: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        EditableStudentProfileDto: {
+            collegeId: string | null;
+            major: string | null;
+            className: string | null;
+            /** Format: date-time */
+            updatedAt: string | null;
+        };
+        StudentProfileResponseDto: {
+            campusProfile: components["schemas"]["CampusIdentityProfileDto"] | null;
+            campusProfileUnavailable: boolean;
+            editableProfile: components["schemas"]["EditableStudentProfileDto"];
+        };
+        UpdateStudentProfileRequestDto: {
+            collegeId?: string | null;
+            major?: string | null;
+            className?: string | null;
+        };
         CampusPolicyDto: {
             version: number;
             content: string;
@@ -1454,7 +1552,6 @@ export interface components {
         SchoolLoginSubmitDto: {
             /** @description 创建事务时下发的持有凭证；仅服务端保存其摘要 */
             holderToken: string;
-            name: string;
             account: string;
             password: string;
             captcha: string;
@@ -1479,6 +1576,38 @@ export interface components {
             reason: string | null;
             /** @description 仅成功的首次 H5 登录下发一次；刷新凭据通过 HttpOnly Cookie 下发，JSON 不包含 refreshToken */
             credential?: components["schemas"]["H5CredentialResponseDto"];
+        };
+        SchoolLoginSmsSendDto: {
+            /** @description 创建事务时下发的持有凭证；仅服务端保存其摘要 */
+            holderToken: string;
+            /** @description 学校已绑定手机号 */
+            phone: string;
+            captcha: string;
+            challengeVersion: string;
+            /** @description 用户已确认的统一身份认证说明版本 */
+            consentVersion: number;
+        };
+        SchoolLoginSmsSendResponseDto: {
+            id: string;
+            /** @enum {string} */
+            status: "waiting" | "processing" | "succeeded" | "failed" | "cancelled" | "expired";
+            /** Format: date-time */
+            expiresAt: string;
+            reason: string | null;
+            challenge?: components["schemas"]["SchoolLoginChallengeDto"];
+            challengeVersion: string;
+            cooldownSeconds: number;
+            /** Format: date-time */
+            resendAvailableAt: string;
+        };
+        SchoolLoginSmsSubmitDto: {
+            /** @description 创建事务时下发的持有凭证；仅服务端保存其摘要 */
+            holderToken: string;
+            /** @description 接收短信验证码的绑定手机号 */
+            phone: string;
+            smsCode: string;
+            /** @description 用户已确认的统一身份认证说明版本 */
+            consentVersion: number;
         };
         SchoolLoginTransactionDto: {
             id: string;
@@ -3367,6 +3496,135 @@ export interface operations {
             };
         };
     };
+    AuthController_studentProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentProfileResponseDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    AuthController_updateStudentProfilePost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateStudentProfileRequestDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentProfileResponseDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    AuthController_updateStudentProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateStudentProfileRequestDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentProfileResponseDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
     CampusController_policy: {
         parameters: {
             query?: never;
@@ -4209,6 +4467,230 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SchoolLoginSubmitDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchoolLoginH5CredentialDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    SchoolLoginController_sendSms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SchoolLoginSmsSendDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchoolLoginSmsSendResponseDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    SchoolLoginController_submitSms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SchoolLoginSmsSubmitDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchoolLoginCredentialDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    SchoolLoginController_submitSmsH5: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 固定 CSRF 防护头，值为 1 */
+                "X-Refresh-CSRF": string;
+                /** @description 精确匹配允许的 H5 Origin（缺失时回退检查 Referer 源） */
+                Origin?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SchoolLoginSmsSubmitDto"];
             };
         };
         responses: {

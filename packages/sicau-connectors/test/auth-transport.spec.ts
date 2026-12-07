@@ -188,4 +188,49 @@ describe("认证实际 HTTPS 传输", () => {
       jest.useRealTimers();
     }
   });
+
+  it("短信发送与手机号登录走固定 HTTPS 端点且不重试", async () => {
+    replies.push(
+      challengeReply(),
+      {
+        status: 200,
+        headers: { "content-type": "application/json" },
+        chunks: [
+          Buffer.from(JSON.stringify({ code: 200, msg: "ok", data: null })),
+        ],
+      },
+      {
+        status: 302,
+        headers: {
+          "content-type": "text/html",
+          location: "https://evil.test/SECRET",
+        },
+        chunks: [Buffer.from("REDIRECT")],
+      },
+    );
+    const client = new SchoolAuthClient();
+    try {
+      const c = await client.createChallenge();
+      await client.sendSms({
+        handle: c.handle,
+        challengeVersion: c.challengeVersion,
+        phone: "13800000001",
+        captcha: "ABCD",
+      });
+      await expect(
+        client.submitSms({
+          handle: c.handle,
+          phone: "13800000001",
+          smsCode: "123456",
+        }),
+      ).rejects.toMatchObject({ code: "unknown_response" });
+      expect(requestMock.mock.calls.map(([url]) => url)).toEqual([
+        "https://auth.sicau.edu.cn/api/v1/captcha?appid=sicau-cas",
+        "https://auth.sicau.edu.cn/api/v1/sms/send",
+        "https://auth.sicau.edu.cn/api/v1/cas/loginByPhone",
+      ]);
+    } finally {
+      client.dispose();
+    }
+  });
 });

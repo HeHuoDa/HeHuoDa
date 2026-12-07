@@ -5,12 +5,17 @@ import type {
   SchoolLoginChallenge,
   SchoolLoginCredential,
   SchoolLoginH5Credential,
+  SchoolLoginSmsSend,
+  SchoolLoginSmsSendResponse,
+  SchoolLoginSmsSubmit,
   SchoolLoginSubmit,
   SchoolLoginTransaction,
 } from "@hehuoda/api-types";
 import { RequestError, type PendingRequest } from "../api/http.ts";
 
-export type SchoolLoginField = "name" | "account" | "password" | "captcha";
+export type SchoolLoginMethod = "password" | "sms";
+export type SchoolLoginField =
+  "account" | "phone" | "password" | "captcha" | "smsCode";
 
 export interface SchoolLoginApi {
   schoolPolicy(): PendingRequest<CampusPolicy>;
@@ -26,6 +31,18 @@ export interface SchoolLoginApi {
   schoolSubmitH5(
     id: string,
     body: SchoolLoginSubmit,
+  ): PendingRequest<SchoolLoginH5Credential>;
+  schoolSmsSend(
+    id: string,
+    body: SchoolLoginSmsSend,
+  ): PendingRequest<SchoolLoginSmsSendResponse>;
+  schoolSmsSubmit(
+    id: string,
+    body: SchoolLoginSmsSubmit,
+  ): PendingRequest<SchoolLoginCredential>;
+  schoolSmsSubmitH5(
+    id: string,
+    body: SchoolLoginSmsSubmit,
   ): PendingRequest<SchoolLoginH5Credential>;
   schoolQueryStatus(
     id: string,
@@ -51,19 +68,26 @@ export interface SchoolLoginControllerOptions {
 
 export function initialSchoolLoginState() {
   return {
+    method: "password" as SchoolLoginMethod,
     policy: null as CampusPolicy | null,
     transaction: null as SchoolLoginTransaction | null,
     consented: false,
-    name: "",
     account: "",
+    phone: "",
     password: "",
     captcha: "",
+    smsCode: "",
+    smsSent: false,
+    smsSentPhone: "",
+    smsCooldownSeconds: 0,
+    smsResendAt: 0,
     fieldErrors: {} as Partial<Record<SchoolLoginField, string>>,
     pending: "" as
       | ""
       | "loading"
       | "creating"
       | "refreshing"
+      | "sendingSms"
       | "submitting"
       | "querying"
       | "cancelling",
@@ -94,9 +118,15 @@ export function schoolLoginFailureMessage(error: unknown): string {
   if (
     error.statusCode === 429 ||
     error.code === "CAMPUS_RATE_LIMITED" ||
+    error.code === "CAMPUS_SMS_COOLDOWN" ||
     error.code === "TOO_MANY_REQUESTS"
   ) {
     const seconds = detailNumber(error, "retryAfterSeconds");
+    if (error.code === "CAMPUS_SMS_COOLDOWN") {
+      return seconds === null
+        ? "发送过于频繁，请稍后再试。"
+        : `请 ${seconds} 秒后再重新获取短信验证码。`;
+    }
     return seconds === null
       ? "请求过于频繁，请稍后再试。"
       : `请求过于频繁，请 ${seconds} 秒后再试。`;
@@ -119,9 +149,12 @@ export function schoolLoginFailureMessage(error: unknown): string {
       : errorCode;
   const messages: Record<string, string> = {
     consent_mismatch: "认证说明已更新，请重新阅读并勾选同意。",
-    identity_mismatch: "验证失败，姓名与学号不匹配。",
+    identity_mismatch: "验证失败，学号不匹配。",
     credentials_failed: "学校未接受本次账号凭据，请核对后重新获取验证码再试。",
     captcha_failed: "验证码未通过，请重新获取验证码并输入新图片中的字符。",
+    sms_required: "请先获取当前手机号的短信验证码。",
+    sms_send_failed: "短信验证码发送失败，请确认图形验证码后重试。",
+    sms_code_failed: "短信验证码未通过，请核对后重试。",
     stale_challenge: "验证码已更换，请点击“换一张”后再试。",
     unsupported_verification: "学校返回的验证方式暂不支持，请稍后再试。",
     multiple_identities: "学校返回多个身份，暂不支持使用此账号登录。",
@@ -137,7 +170,7 @@ export function schoolLoginFailureMessage(error: unknown): string {
     invalid_session: "学校登录会话已失效，请重新获取验证码。",
     session_expired: "验证码或登录会话已过期，请重新获取验证码。",
     cancelled: "已取消本次登录。",
-    invalid_input: "请检查姓名、学号、密码与验证码是否填写完整。",
+    invalid_input: "请检查填写信息与验证码是否完整有效。",
   };
   if (messages[code]) return messages[code];
   if (error.statusCode !== null && error.statusCode >= 500) {
@@ -193,15 +226,75 @@ export function createSchoolLoginController(
   let active = false;
   let holderToken: string | null = null;
   let autoAttempted = false;
+  let cooldownTimer: ReturnType<typeof setTimeout> | null = null;
   const requests = new Set<PendingRequest<unknown>>();
 
   function clearSecrets() {
     state.password = "";
     state.captcha = "";
+    state.smsCode = "";
+  }
+
+  function clearCooldownTimer() {
+    if (cooldownTimer !== null) {
+      clearTimeout(cooldownTimer);
+      cooldownTimer = null;
+    }
+  }
+
+  function syncSmsCooldown(): number {
+    if (!state.smsResendAt) {
+      state.smsCooldownSeconds = 0;
+      return 0;
+    }
+    const remaining = Math.max(
+      0,
+      Math.ceil((state.smsResendAt - now()) / 1000),
+    );
+    state.smsCooldownSeconds = remaining;
+    if (remaining === 0) {
+      state.smsResendAt = 0;
+      clearCooldownTimer();
+    }
+    return remaining;
+  }
+
+  function scheduleCooldownTick() {
+    clearCooldownTimer();
+    const remaining = syncSmsCooldown();
+    if (!active || remaining <= 0) return;
+    cooldownTimer = setTimeout(() => {
+      cooldownTimer = null;
+      const nextRemaining = syncSmsCooldown();
+      if (nextRemaining > 0 && active) {
+        scheduleCooldownTick();
+      } else if (
+        active &&
+        state.method === "sms" &&
+        state.transaction?.status === "waiting" &&
+        !state.transaction.challenge &&
+        !state.pending &&
+        holderToken
+      ) {
+        void refresh({ preserveMessage: true });
+      }
+    }, 1000);
+    const maybeNodeTimer = cooldownTimer as { unref?: () => void };
+    maybeNodeTimer.unref?.();
+  }
+
+  function startSmsCooldown(resendAvailableAt?: string, seconds = 60) {
+    const parsed = resendAvailableAt ? Date.parse(resendAvailableAt) : NaN;
+    state.smsResendAt = Number.isFinite(parsed)
+      ? parsed
+      : now() + Math.max(1, seconds) * 1000;
+    syncSmsCooldown();
+    scheduleCooldownTick();
   }
 
   function stopInflight() {
     epoch += 1;
+    clearCooldownTimer();
     clearSecrets();
     for (const req of requests) req.cancel();
     requests.clear();
@@ -352,7 +445,9 @@ export function createSchoolLoginController(
     }
   }
 
-  async function refresh() {
+  async function refresh({
+    preserveMessage = false,
+  }: { preserveMessage?: boolean } = {}) {
     const tx = state.transaction;
     if (
       !active ||
@@ -375,8 +470,8 @@ export function createSchoolLoginController(
     const accountGen = generation();
     const token = holderToken;
     state.pending = "refreshing";
-    state.message = "";
-    // 验证码刷新立即清除旧答案
+    if (!preserveMessage) state.message = "";
+    // 验证码刷新立即清除旧图形验证码答案
     state.captcha = "";
     state.fieldErrors = { ...state.fieldErrors, captcha: "" };
     try {
@@ -384,7 +479,7 @@ export function createSchoolLoginController(
       if (!current(at, accountGen)) return;
       holderToken = next.holderToken;
       state.imageFailed = false;
-      applyTransaction(stripTransaction(next));
+      applyTransaction(stripTransaction(next), { preserveMessage });
     } catch (error) {
       if (!current(at, accountGen)) return;
       if (
@@ -483,12 +578,9 @@ export function createSchoolLoginController(
     }
   }
 
-  function validateSubmission(): boolean {
-    const errors: Partial<Record<SchoolLoginField, string>> = {};
-    if (!state.name.trim()) errors.name = "请填写姓名";
-    if (!state.account.trim()) errors.account = "请填写学号";
-    if (!state.password) errors.password = "请填写统一身份认证密码";
-    if (!state.captcha.trim()) errors.captcha = "请填写验证码";
+  function ensureConsentAndPolicy(
+    errors: Partial<Record<SchoolLoginField, string>>,
+  ): boolean {
     state.fieldErrors = errors;
     if (Object.keys(errors).length > 0) return false;
     if (!state.policy) {
@@ -502,6 +594,214 @@ export function createSchoolLoginController(
     return true;
   }
 
+  function expireTransaction(tx: SchoolLoginTransaction) {
+    clearCooldownTimer();
+    clearSecrets();
+    holderToken = null;
+    state.smsSent = false;
+    state.smsSentPhone = "";
+    state.smsCooldownSeconds = 0;
+    state.smsResendAt = 0;
+    state.transaction = { ...tx, status: "expired", challenge: undefined };
+    state.message = "本次登录已过期，请重新获取验证码。";
+  }
+
+  function validatePasswordSubmission(): boolean {
+    const errors: Partial<Record<SchoolLoginField, string>> = {};
+    if (!state.account.trim()) errors.account = "请填写学号";
+    if (!state.password) errors.password = "请填写统一身份认证密码";
+    if (!state.captcha.trim()) errors.captcha = "请填写验证码";
+    return ensureConsentAndPolicy(errors);
+  }
+
+  function validatePhoneField(
+    errors: Partial<Record<SchoolLoginField, string>>,
+  ) {
+    const phone = state.phone.trim();
+    if (!phone) {
+      errors.phone = "请填写学校已绑定手机号";
+    } else if (!/^1[3-9]\d{9}$/.test(phone)) {
+      errors.phone = "请输入有效的 11 位手机号";
+    }
+  }
+
+  function validateSmsSend(): boolean {
+    const errors: Partial<Record<SchoolLoginField, string>> = {};
+    validatePhoneField(errors);
+    if (!state.captcha.trim()) errors.captcha = "请填写图形验证码";
+    return ensureConsentAndPolicy(errors);
+  }
+
+  function validateSmsSubmission(): boolean {
+    const errors: Partial<Record<SchoolLoginField, string>> = {};
+    validatePhoneField(errors);
+    const phone = state.phone.trim();
+    const smsCode = state.smsCode.trim();
+    if (!smsCode) {
+      errors.smsCode = "请填写短信验证码";
+    } else if (smsCode.length > 32) {
+      errors.smsCode = "短信验证码长度超出限制";
+    } else if (!state.smsSent || state.smsSentPhone !== phone) {
+      errors.smsCode = "请先获取当前手机号的短信验证码";
+    }
+    return ensureConsentAndPolicy(errors);
+  }
+
+  function graphicChallengeInvalid(
+    tx: SchoolLoginTransaction,
+  ): "missing" | "expired" | null {
+    if (!tx.challenge) return "missing";
+    if (Date.parse(tx.challenge.expiresAt) <= now()) return "expired";
+    return null;
+  }
+
+  async function refreshInvalidGraphicChallenge(
+    reason: "missing" | "expired",
+    expiredHint: string,
+  ): Promise<false> {
+    const at = epoch;
+    const accountGen = generation();
+    clearSecrets();
+    await refresh();
+    if (
+      current(at, accountGen) &&
+      state.transaction?.status === "waiting" &&
+      state.transaction.challenge &&
+      !state.message
+    ) {
+      state.message =
+        reason === "expired" ? expiredHint : "请先填写图形验证码后再试。";
+    }
+    return false;
+  }
+
+  async function sendSms(): Promise<boolean> {
+    const tx = state.transaction;
+    syncSmsCooldown();
+    if (
+      !active ||
+      state.pending ||
+      state.uncertain ||
+      !tx ||
+      !holderToken ||
+      tx.status !== "waiting"
+    ) {
+      return false;
+    }
+    if (Date.parse(tx.expiresAt) <= now()) {
+      expireTransaction(tx);
+      return false;
+    }
+    if (state.smsCooldownSeconds > 0) {
+      state.message = `请 ${state.smsCooldownSeconds} 秒后再重新获取短信验证码。`;
+      return false;
+    }
+    const invalidReason = graphicChallengeInvalid(tx);
+    if (invalidReason) {
+      return refreshInvalidGraphicChallenge(
+        invalidReason,
+        "图形验证码已过期，已自动刷新，请重新输入新验证码。",
+      );
+    }
+    const challenge = tx.challenge!;
+    if (state.imageFailed) {
+      clearSecrets();
+      state.message = "验证码图片加载失败，请点击“换一张”后再试。";
+      return false;
+    }
+    if (!validateSmsSend()) return false;
+    const policy = state.policy;
+    if (!policy) return false;
+
+    const at = epoch;
+    const accountGen = generation();
+    const phone = state.phone.trim();
+    const body: SchoolLoginSmsSend = {
+      holderToken,
+      phone,
+      captcha: state.captcha.trim(),
+      challengeVersion: challenge.version,
+      consentVersion: policy.version,
+    };
+    state.captcha = "";
+    state.pending = "sendingSms";
+    state.message = "";
+    state.fieldErrors = {};
+
+    let shouldRefreshChallenge = false;
+    try {
+      const res = await tracked(api.schoolSmsSend(tx.id, body));
+      body.captcha = "";
+      if (!current(at, accountGen)) return false;
+
+      state.smsSent = true;
+      state.smsSentPhone = phone;
+      startSmsCooldown(res.resendAvailableAt, res.cooldownSeconds);
+      applyTransaction(stripTransaction(res), { preserveMessage: true });
+      state.message = "短信验证码已发送，请注意查收。";
+      return true;
+    } catch (error) {
+      body.captcha = "";
+      if (!current(at, accountGen)) return false;
+
+      if (
+        error instanceof RequestError &&
+        error.code === "CAMPUS_CONSENT_MISMATCH"
+      ) {
+        state.consented = false;
+        state.message = schoolLoginFailureMessage(error);
+        await loadPolicy(at, accountGen);
+        return false;
+      }
+
+      if (
+        error instanceof RequestError &&
+        error.code === "CAMPUS_SMS_COOLDOWN"
+      ) {
+        startSmsCooldown(
+          undefined,
+          detailNumber(error, "retryAfterSeconds") ?? 60,
+        );
+        state.message = schoolLoginFailureMessage(error);
+        return false;
+      }
+
+      if (
+        error instanceof RequestError &&
+        (error.statusCode === 429 ||
+          error.code === "CAMPUS_RATE_LIMITED" ||
+          error.code === "TOO_MANY_REQUESTS")
+      ) {
+        state.message = schoolLoginFailureMessage(error);
+        return false;
+      }
+
+      if (
+        error instanceof RequestError &&
+        (error.code === "CAMPUS_CAPTCHA_FAILED" ||
+          error.code === "CAMPUS_SMS_SEND_FAILED" ||
+          error.code === "CAMPUS_STALE_CHALLENGE")
+      ) {
+        state.transaction = { ...tx, status: "waiting", challenge: undefined };
+        state.message = schoolLoginFailureMessage(error);
+        shouldRefreshChallenge = true;
+      } else {
+        holderToken = null;
+        state.transaction = { ...tx, status: "failed", challenge: undefined };
+        state.uncertain = false;
+        state.message = schoolLoginFailureMessage(error);
+      }
+    } finally {
+      body.captcha = "";
+      if (epoch === at) state.pending = "";
+    }
+
+    if (shouldRefreshChallenge && current(at, accountGen)) {
+      await refresh({ preserveMessage: true });
+    }
+    return false;
+  }
+
   async function submit(): Promise<boolean> {
     const tx = state.transaction;
     if (
@@ -510,70 +810,92 @@ export function createSchoolLoginController(
       state.uncertain ||
       !tx ||
       !holderToken ||
-      tx.status !== "waiting" ||
-      !tx.challenge
+      tx.status !== "waiting"
     ) {
       return false;
     }
     if (Date.parse(tx.expiresAt) <= now()) {
-      clearSecrets();
-      holderToken = null;
-      state.transaction = { ...tx, status: "expired", challenge: undefined };
-      state.message = "本次登录已过期，请重新获取验证码。";
+      expireTransaction(tx);
       return false;
     }
-    if (Date.parse(tx.challenge.expiresAt) <= now()) {
-      const at = epoch;
-      const accountGen = generation();
-      clearSecrets();
-      await refresh();
-      if (
-        current(at, accountGen) &&
-        state.transaction?.status === "waiting" &&
-        state.transaction.challenge &&
-        !state.message
-      ) {
-        state.message = "验证码已过期，已自动刷新，请重新输入密码与新验证码。";
+
+    const requestMode: SchoolLoginMethod = state.method;
+    let passwordBody: SchoolLoginSubmit | null = null;
+    let smsBody: SchoolLoginSmsSubmit | null = null;
+
+    if (requestMode === "password") {
+      const invalidReason = graphicChallengeInvalid(tx);
+      if (invalidReason) {
+        return refreshInvalidGraphicChallenge(
+          invalidReason,
+          "验证码已过期，已自动刷新，请重新输入密码与新验证码。",
+        );
       }
-      return false;
+      if (state.imageFailed) {
+        clearSecrets();
+        state.message = "验证码图片加载失败，请点击“换一张”后再试。";
+        return false;
+      }
+      const challenge = tx.challenge!;
+      if (!validatePasswordSubmission()) return false;
+      const policy = state.policy;
+      if (!policy) return false;
+      passwordBody = {
+        holderToken,
+        account: state.account.trim(),
+        password: state.password,
+        captcha: state.captcha.trim(),
+        challengeVersion: challenge.version,
+        consentVersion: policy.version,
+      };
+    } else {
+      syncSmsCooldown();
+      if (!validateSmsSubmission()) return false;
+      const policy = state.policy;
+      if (!policy) return false;
+      smsBody = {
+        holderToken,
+        phone: state.phone.trim(),
+        smsCode: state.smsCode.trim(),
+        consentVersion: policy.version,
+      };
     }
-    if (state.imageFailed) {
-      clearSecrets();
-      state.message = "验证码图片加载失败，请点击“换一张”后再试。";
-      return false;
-    }
-    if (!validateSubmission()) return false;
-    const policy = state.policy;
-    if (!policy) return false;
 
     const at = epoch;
     const accountGen = generation();
-    const body: SchoolLoginSubmit = {
-      holderToken,
-      name: state.name.trim(),
-      account: state.account.trim(),
-      password: state.password,
-      captcha: state.captcha.trim(),
-      challengeVersion: tx.challenge.version,
-      consentVersion: policy.version,
-    };
-    // 提交后立即清空页面密码与验证码
+    // 提交后立即清空页面秘密与一次性验证码输入
     clearSecrets();
     state.pending = "submitting";
     state.message = "";
     state.fieldErrors = {};
 
+    const wipeRequestSecrets = () => {
+      if (passwordBody) {
+        passwordBody.password = "";
+        passwordBody.captcha = "";
+      }
+      if (smsBody) {
+        smsBody.smsCode = "";
+      }
+    };
+
     let shouldPoll = false;
+    let shouldRefreshForSmsRequired = false;
     try {
-      const submitReq = isH5()
-        ? api.schoolSubmitH5(tx.id, body)
-        : api.schoolSubmit(tx.id, body);
+      const submitReq =
+        requestMode === "password"
+          ? isH5()
+            ? api.schoolSubmitH5(tx.id, passwordBody!)
+            : api.schoolSubmit(tx.id, passwordBody!)
+          : isH5()
+            ? api.schoolSmsSubmitH5(tx.id, smsBody!)
+            : api.schoolSmsSubmit(tx.id, smsBody!);
       const res = await tracked(submitReq);
-      body.password = "";
-      body.captcha = "";
+      wipeRequestSecrets();
       if (!current(at, accountGen)) return false;
 
       if (res.status === "succeeded" && res.credential) {
+        clearCooldownTimer();
         holderToken = null;
         state.transaction = {
           id: res.id,
@@ -630,15 +952,14 @@ export function createSchoolLoginController(
         });
       }
     } catch (error) {
-      body.password = "";
-      body.captcha = "";
+      wipeRequestSecrets();
       if (!current(at, accountGen)) return false;
 
       if (
         error instanceof RequestError &&
         error.code === "CAMPUS_CONSENT_MISMATCH"
       ) {
-        // 告知版本过期：取消勾选并重读说明，不自动重发密码。
+        // 告知版本过期：取消勾选并重读说明，不自动重发秘密。
         state.consented = false;
         state.message = schoolLoginFailureMessage(error);
         await loadPolicy(at, accountGen);
@@ -656,8 +977,30 @@ export function createSchoolLoginController(
 
       if (
         error instanceof RequestError &&
+        error.code === "CAMPUS_SMS_CODE_FAILED"
+      ) {
+        state.transaction = { ...tx, status: "waiting" };
+        state.message = schoolLoginFailureMessage(error);
+        return false;
+      }
+
+      if (
+        error instanceof RequestError &&
+        error.code === "CAMPUS_SMS_REQUIRED"
+      ) {
+        state.smsSent = false;
+        state.smsSentPhone = "";
+        state.transaction = { ...tx, status: "waiting" };
+        state.message = schoolLoginFailureMessage(error);
+        shouldRefreshForSmsRequired = !tx.challenge;
+        return false;
+      }
+
+      if (
+        error instanceof RequestError &&
         (error.statusCode === 429 ||
           error.code === "CAMPUS_RATE_LIMITED" ||
+          error.code === "CAMPUS_SMS_COOLDOWN" ||
           error.code === "TOO_MANY_REQUESTS")
       ) {
         state.message = schoolLoginFailureMessage(error);
@@ -680,9 +1023,11 @@ export function createSchoolLoginController(
         state.message = schoolLoginFailureMessage(error);
       }
     } finally {
-      body.password = "";
-      body.captcha = "";
+      wipeRequestSecrets();
       if (epoch === at) state.pending = "";
+      if (shouldRefreshForSmsRequired && current(at, accountGen)) {
+        await refresh({ preserveMessage: true });
+      }
     }
 
     if (shouldPoll && current(at, accountGen)) {
@@ -741,6 +1086,11 @@ export function createSchoolLoginController(
     state.creationFailed = false;
     state.imageFailed = false;
     state.succeeded = false;
+    state.smsSent = false;
+    state.smsSentPhone = "";
+    state.smsCooldownSeconds = 0;
+    state.smsResendAt = 0;
+    clearCooldownTimer();
     state.message = "";
     state.fieldErrors = {};
     clearSecrets();
@@ -787,6 +1137,26 @@ export function createSchoolLoginController(
     owner = generation();
   }
 
+  async function switchMethod(nextMethod: SchoolLoginMethod) {
+    if (state.pending || state.method === nextMethod) return;
+    state.method = nextMethod;
+    clearSecrets();
+    state.fieldErrors = {};
+    state.message = "";
+    syncSmsCooldown();
+    if (
+      active &&
+      state.transaction?.status === "waiting" &&
+      !state.transaction.challenge &&
+      holderToken &&
+      (nextMethod === "password" ||
+        !state.smsSent ||
+        state.smsCooldownSeconds === 0)
+    ) {
+      await refresh({ preserveMessage: true });
+    }
+  }
+
   function edit(field: SchoolLoginField, value: string) {
     state[field] = value;
     if (state.fieldErrors[field]) {
@@ -815,6 +1185,9 @@ export function createSchoolLoginController(
     start,
     restart,
     refresh,
+    switchMethod,
+    sendSms,
+    syncSmsCooldown,
     submit,
     query,
     cancel,

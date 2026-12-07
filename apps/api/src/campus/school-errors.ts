@@ -15,6 +15,7 @@ export const schoolErrorStatus: Record<AuthErrorCode, number> = {
   capacity_exceeded: 503,
   disposed: 503,
   captcha_failed: 400,
+  sms_send_failed: 400,
   credentials_failed: 400,
   unsupported_verification: 400,
   upstream_unavailable: 503,

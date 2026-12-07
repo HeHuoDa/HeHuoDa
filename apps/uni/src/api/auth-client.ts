@@ -6,8 +6,13 @@ import type {
   SchoolLoginChallenge,
   SchoolLoginCredential,
   SchoolLoginH5Credential,
+  SchoolLoginSmsSend,
+  SchoolLoginSmsSendResponse,
+  SchoolLoginSmsSubmit,
   SchoolLoginSubmit,
   SchoolLoginTransaction,
+  StudentProfileResponse,
+  UpdateStudentProfileRequest,
 } from "@hehuoda/api-types";
 import { isCampusPolicy } from "./campus-client.ts";
 import { createHttpClient } from "./http.ts";
@@ -115,6 +120,47 @@ export function isSchoolLoginH5Credential(
   return credential === undefined || isH5CredentialResponse(credential);
 }
 
+export function isSchoolLoginSmsSendResponse(
+  v: unknown,
+): v is SchoolLoginSmsSendResponse {
+  if (!isSchoolLoginTransaction(v)) return false;
+  const record = v as Record<string, unknown>;
+  return (
+    text(record.challengeVersion) &&
+    typeof record.cooldownSeconds === "number" &&
+    Number.isFinite(record.cooldownSeconds) &&
+    record.cooldownSeconds >= 0 &&
+    isoDate(record.resendAvailableAt) &&
+    (record.challenge === undefined || isChallengeData(record.challenge))
+  );
+}
+
+export function isStudentProfileResponse(
+  v: unknown,
+): v is StudentProfileResponse {
+  if (!object(v) || typeof v.campusProfileUnavailable !== "boolean") {
+    return false;
+  }
+  const campusValid =
+    v.campusProfile === null ||
+    (object(v.campusProfile) &&
+      text(v.campusProfile.name) &&
+      text(v.campusProfile.accountNumber) &&
+      (v.campusProfile.enrollmentYear === null ||
+        (typeof v.campusProfile.enrollmentYear === "number" &&
+          Number.isInteger(v.campusProfile.enrollmentYear))) &&
+      text(v.campusProfile.source) &&
+      isoDate(v.campusProfile.updatedAt));
+  const editableValid =
+    object(v.editableProfile) &&
+    nullableText(v.editableProfile.collegeId) &&
+    nullableText(v.editableProfile.major) &&
+    nullableText(v.editableProfile.className) &&
+    (v.editableProfile.updatedAt === null ||
+      isoDate(v.editableProfile.updatedAt));
+  return campusValid && editableValid;
+}
+
 export function isProfileResponse(v: unknown): v is ProfileResponse {
   return (
     object(v) &&
@@ -190,6 +236,28 @@ export function createAuthApi(
         H5_COOKIE_OPTIONS,
       );
     },
+    schoolSmsSend(id: string, body: SchoolLoginSmsSend) {
+      return bare.post(
+        `${schoolPath(id)}/sms/send`,
+        { ...body },
+        isSchoolLoginSmsSendResponse,
+      );
+    },
+    schoolSmsSubmit(id: string, body: SchoolLoginSmsSubmit) {
+      return bare.post(
+        `${schoolPath(id)}/sms/submit`,
+        { ...body },
+        isSchoolLoginCredential,
+      );
+    },
+    schoolSmsSubmitH5(id: string, body: SchoolLoginSmsSubmit) {
+      return bare.post(
+        `${schoolPath(id)}/sms/submit/h5`,
+        { ...body },
+        isSchoolLoginH5Credential,
+        H5_COOKIE_OPTIONS,
+      );
+    },
     schoolQueryStatus(id: string, holderToken: string) {
       return bare.post(
         `${schoolPath(id)}/status`,
@@ -235,6 +303,24 @@ export function createAuthApi(
       }
       // 非 H5 传输不支持 PATCH；POST /auth/me 是后端为原生端提供的别名。
       return authed.post("/auth/me", { nickname }, isProfileResponse);
+    },
+    studentProfile() {
+      return authed.get("/auth/student-profile", isStudentProfileResponse);
+    },
+    updateStudentProfile(body: UpdateStudentProfileRequest) {
+      if (isH5()) {
+        return authed.patch(
+          "/auth/student-profile",
+          { ...body },
+          isStudentProfileResponse,
+        );
+      }
+      // 非 H5 传输不支持 PATCH；POST /auth/student-profile 是后端为原生端提供的别名。
+      return authed.post(
+        "/auth/student-profile",
+        { ...body },
+        isStudentProfileResponse,
+      );
     },
   };
 }

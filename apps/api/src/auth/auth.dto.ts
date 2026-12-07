@@ -3,6 +3,7 @@ import { Transform } from "class-transformer";
 import {
   IsInt,
   IsNotEmpty,
+  IsOptional,
   IsString,
   Length,
   MaxLength,
@@ -122,4 +123,58 @@ export class UpdateProfileRequestDto {
     maxLength: 20,
   })
   nickname!: string;
+}
+
+export class CampusIdentityProfileDto {
+  @ApiProperty({ description: "学校登记姓名，仅本人可见，不表示在读证明" })
+  name!: string;
+  @ApiProperty({
+    description: "学校账号编号；可能为学号或工号，仅本人可见",
+  })
+  accountNumber!: string;
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description:
+      "按学校编码表识别的入学年份；工号、异常年份或未验证格式为 null，不作在读证明",
+  })
+  enrollmentYear!: number | null;
+  @ApiProperty() source!: string;
+  @ApiProperty({ format: "date-time" }) updatedAt!: string;
+}
+
+export class EditableStudentProfileDto {
+  @ApiProperty({ type: String, nullable: true }) collegeId!: string | null;
+  @ApiProperty({ type: String, nullable: true }) major!: string | null;
+  @ApiProperty({ type: String, nullable: true }) className!: string | null;
+  @ApiProperty({ type: String, nullable: true, format: "date-time" })
+  updatedAt!: string | null;
+}
+
+export class StudentProfileResponseDto {
+  @ApiProperty({ type: CampusIdentityProfileDto, nullable: true })
+  campusProfile!: CampusIdentityProfileDto | null;
+  @ApiProperty() campusProfileUnavailable!: boolean;
+  @ApiProperty({ type: EditableStudentProfileDto })
+  editableProfile!: EditableStudentProfileDto;
+}
+
+export class UpdateStudentProfileRequestDto {
+  @ApiPropertyOptional({ type: String, nullable: true, maxLength: 64 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  collegeId?: string | null;
+
+  @ApiPropertyOptional({ type: String, nullable: true, maxLength: 60 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  major?: string | null;
+
+  @ApiPropertyOptional({ type: String, nullable: true, maxLength: 60 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  className?: string | null;
 }
