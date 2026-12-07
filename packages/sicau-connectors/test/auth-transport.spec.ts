@@ -195,7 +195,9 @@ describe("认证实际 HTTPS 传输", () => {
       {
         status: 200,
         headers: { "content-type": "application/json" },
-        chunks: [Buffer.from(JSON.stringify({ code: 200, msg: "ok", data: null }))],
+        chunks: [
+          Buffer.from(JSON.stringify({ code: 200, msg: "ok", data: null })),
+        ],
       },
       {
         status: 302,

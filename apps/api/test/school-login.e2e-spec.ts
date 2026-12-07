@@ -529,7 +529,9 @@ describe("学校唯一登录：匿名事务边界与凭据保护", () => {
 
     // 图形验证码失败后，不触发 60s 冷却，刷新验证码可继续发送
     f.transport(async (r) =>
-      r.url.endsWith("/sms/send") ? schoolFailure("验证码错误") : challengeResponse(),
+      r.url.endsWith("/sms/send")
+        ? schoolFailure("验证码错误")
+        : challengeResponse(),
     );
     const badCaptcha = await f.request(
       "POST",
@@ -559,7 +561,9 @@ describe("学校唯一登录：匿名事务边界与凭据保护", () => {
         return {
           status: 200,
           headers: { "content-type": "application/json" },
-          body: Buffer.from(JSON.stringify({ code: 200, msg: "ok", data: null })),
+          body: Buffer.from(
+            JSON.stringify({ code: 200, msg: "ok", data: null }),
+          ),
         };
       return schoolFailure("验证码错误");
     });
@@ -674,7 +678,12 @@ describe("学校唯一登录：匿名事务边界与凭据保护", () => {
     const tokenB = lb.json().credential.accessToken as string;
 
     // 9 位本专科学号识别入学年份；5 位工号留空
-    const profileA = await f.request("GET", "auth/student-profile", undefined, tokenA);
+    const profileA = await f.request(
+      "GET",
+      "auth/student-profile",
+      undefined,
+      tokenA,
+    );
     expect(profileA.statusCode).toBe(200);
     expect(profileA.json()).toEqual({
       campusProfile: {
@@ -692,7 +701,12 @@ describe("学校唯一登录：匿名事务边界与凭据保护", () => {
         updatedAt: null,
       },
     });
-    const profileB = await f.request("GET", "auth/student-profile", undefined, tokenB);
+    const profileB = await f.request(
+      "GET",
+      "auth/student-profile",
+      undefined,
+      tokenB,
+    );
     expect(profileB.statusCode).toBe(200);
     expect(profileB.json().campusProfile.enrollmentYear).toBeNull();
 
@@ -724,7 +738,12 @@ describe("学校唯一登录：匿名事务边界与凭据保护", () => {
     });
 
     // 用户 B 看不到用户 A 的资料
-    const checkB = await f.request("GET", "auth/student-profile", undefined, tokenB);
+    const checkB = await f.request(
+      "GET",
+      "auth/student-profile",
+      undefined,
+      tokenB,
+    );
     expect(checkB.json().editableProfile).toEqual({
       collegeId: null,
       major: null,

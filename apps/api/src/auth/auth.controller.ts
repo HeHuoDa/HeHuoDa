@@ -311,7 +311,9 @@ export class AuthController {
   @Patch("student-profile")
   @UseGuards(AuthGuard)
   @ApiBearerAuth()
-  @ApiOperation({ summary: "选填、修改或清空本人学院、专业、班级（仅本人可读）" })
+  @ApiOperation({
+    summary: "选填、修改或清空本人学院、专业、班级（仅本人可读）",
+  })
   @ApiOkResponse({ type: StudentProfileResponseDto })
   @ApiBadRequestResponse({ type: ApiErrorDto })
   @ApiUnauthorizedResponse({ type: ApiErrorDto })

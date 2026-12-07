@@ -582,7 +582,10 @@ export class SchoolLoginService implements OnApplicationShutdown {
       const live = this.live.get(id);
       const localRemaining =
         live?.smsCooldownUntil && now.getTime() < live.smsCooldownUntil
-          ? Math.max(1, Math.ceil((live.smsCooldownUntil - now.getTime()) / 1000))
+          ? Math.max(
+              1,
+              Math.ceil((live.smsCooldownUntil - now.getTime()) / 1000),
+            )
           : 0;
       const dbRemaining = await peekCooldownSeconds(tx, {
         kind: "login-sms-cooldown",

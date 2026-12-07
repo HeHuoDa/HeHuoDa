@@ -44,8 +44,7 @@ export type CampusSubmit = components["schemas"]["CampusSubmitDto"];
 export type SchoolLoginHolderQuery =
   components["schemas"]["SchoolLoginHolderQueryDto"];
 export type SchoolLoginSubmit = components["schemas"]["SchoolLoginSubmitDto"];
-export type SchoolLoginSmsSend =
-  components["schemas"]["SchoolLoginSmsSendDto"];
+export type SchoolLoginSmsSend = components["schemas"]["SchoolLoginSmsSendDto"];
 export type SchoolLoginSmsSendResponse =
   components["schemas"]["SchoolLoginSmsSendResponseDto"];
 export type SchoolLoginSmsSubmit =

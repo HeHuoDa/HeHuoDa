@@ -397,7 +397,9 @@ describe("学校唯一登录：唯一绑定、原子签发与会话生命周期"
         return {
           status: 200,
           headers: { "content-type": "application/json" },
-          body: Buffer.from(JSON.stringify({ code: 200, msg: "ok", data: null })),
+          body: Buffer.from(
+            JSON.stringify({ code: 200, msg: "ok", data: null }),
+          ),
         };
       return syntheticSuccess("SAME_SUBJECT", "202400001", "学校姓名");
     });
@@ -471,9 +473,10 @@ describe("学校唯一登录：唯一绑定、原子签发与会话生命周期"
 
   it("历史账号无学校加密资料时允许空值读出并正常维护选填资料", async () => {
     const first = await loginOnce();
-    await f.isolated.pool.query("delete from campus_profiles where user_id=$1", [
-      first.credential.user.id,
-    ]);
+    await f.isolated.pool.query(
+      "delete from campus_profiles where user_id=$1",
+      [first.credential.user.id],
+    );
     const res = await f.request(
       "GET",
       "auth/student-profile",
