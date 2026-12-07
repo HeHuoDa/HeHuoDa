@@ -9,6 +9,8 @@ export const origin = "https://auth.sicau.edu.cn";
 export const appid = "sicau-cas";
 export const captchaPath = "/api/v1/captcha?appid=sicau-cas";
 export const loginPath = "/api/v1/cas/login";
+export const smsSendPath = "/api/v1/sms/send";
+export const smsLoginPath = "/api/v1/cas/loginByPhone";
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
@@ -115,6 +117,13 @@ function identitySubject(value: unknown): string | undefined {
   return typeof subject === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(subject)
     ? subject
     : undefined;
+}
+
+export function parseSmsSend(envelope: Record<string, unknown>): void {
+  if (envelope.code === 200) return;
+  if (envelope.msg === "验证码错误")
+    throw new SchoolAuthError("captcha_failed");
+  throw new SchoolAuthError("sms_send_failed");
 }
 
 export function parseIdentity(envelope: Record<string, unknown>): AuthIdentity {

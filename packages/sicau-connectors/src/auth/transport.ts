@@ -1,5 +1,11 @@
 import { request } from "node:https";
-import { origin, captchaPath, loginPath } from "./protocol.js";
+import {
+  origin,
+  captchaPath,
+  loginPath,
+  smsSendPath,
+  smsLoginPath,
+} from "./protocol.js";
 import { SchoolAuthError, type AuthTransport } from "./types.js";
 
 /** 固定来源、无重试、无重定向、无缓存；不沿用 notices 的 HTTP 链。 */
@@ -7,7 +13,10 @@ export const schoolTransport: AuthTransport = (input) =>
   new Promise((resolve, reject) => {
     if (!(
       (input.method === "GET" && input.url === origin + captchaPath) ||
-      (input.method === "POST" && input.url === origin + loginPath)
+      (input.method === "POST" &&
+        (input.url === origin + loginPath ||
+          input.url === origin + smsSendPath ||
+          input.url === origin + smsLoginPath))
     )) {
       reject(new SchoolAuthError("invalid_input"));
       return;

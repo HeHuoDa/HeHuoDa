@@ -707,4 +707,161 @@ describe("学校认证包公开接口", () => {
       normal.dispose();
     }
   });
+
+  it("短信发送校验图形验证码并单次消耗，成功后可用同会话手机号提交短信登录", async () => {
+    const replies = [
+      captcha("sms-uuid-1"),
+      response({ code: 200, msg: "发送成功", data: null }),
+      success("sms-subject", { number: "202400001", name: "合成姓名" }),
+    ];
+    const transport = jest.fn<AuthTransport>(async () => replies.shift()!);
+    const client = new SchoolAuthClient({}, transport);
+    try {
+      const challenge = await client.createChallenge();
+      // 未先发送短信验证码不能直接提交手机号登录（不可绕过图形验证码）
+      await expect(
+        client.submitSms({
+          handle: challenge.handle,
+          phone: "13800000001",
+          smsCode: "123456",
+        }),
+      ).rejects.toMatchObject({ code: "invalid_session" });
+      expect(transport).toHaveBeenCalledTimes(1);
+
+      const sent = await client.sendSms({
+        handle: challenge.handle,
+        challengeVersion: challenge.challengeVersion,
+        phone: "13800000001",
+        captcha: "ABCD",
+      });
+      expect(sent.challengeVersion).toBeTruthy();
+      expect(sent.challengeVersion).not.toBe(challenge.challengeVersion);
+      expect(JSON.parse(transport.mock.calls[1][0].body!)).toEqual({
+        uuid: "sms-uuid-1",
+        code: "ABCD",
+        type: "login",
+        phone: "13800000001",
+      });
+      expect(transport.mock.calls[1][0].url).toBe(
+        "https://auth.sicau.edu.cn/api/v1/sms/send",
+      );
+
+      // 已消耗的图形验证码版本不能重复发送短信
+      await expect(
+        client.sendSms({
+          handle: challenge.handle,
+          challengeVersion: challenge.challengeVersion,
+          phone: "13800000001",
+          captcha: "ABCD",
+        }),
+      ).rejects.toMatchObject({ code: "stale_challenge" });
+
+      // 更换手机号直接提交短信登录必须被拒
+      await expect(
+        client.submitSms({
+          handle: challenge.handle,
+          phone: "13800000002",
+          smsCode: "123456",
+        }),
+      ).rejects.toMatchObject({ code: "invalid_session" });
+
+      const identity = await client.submitSms({
+        handle: challenge.handle,
+        phone: "13800000001",
+        smsCode: "123456",
+      });
+      expect(identity).toEqual({
+        source: "sicau-eauth",
+        subject: "sms-subject",
+        accountNumber: "202400001",
+        name: "合成姓名",
+      });
+      expect(JSON.parse(transport.mock.calls[2][0].body!)).toEqual({
+        code: "123456",
+        phone: "13800000001",
+        appid: "sicau-cas",
+      });
+      expect(transport.mock.calls[2][0].url).toBe(
+        "https://auth.sicau.edu.cn/api/v1/cas/loginByPhone",
+      );
+      // 成功后销毁会话句柄
+      await expect(
+        client.submitSms({
+          handle: challenge.handle,
+          phone: "13800000001",
+          smsCode: "123456",
+        }),
+      ).rejects.toMatchObject({ code: "invalid_session" });
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("短信发送失败安全映射且不泄露上游消息，刷新图形验证码后可重试", async () => {
+    const replies = [
+      captcha("sms-uuid-1"),
+      response({ code: 500, msg: "验证码错误", data: null }),
+      captcha("sms-uuid-2"),
+      response({ code: 500, msg: "SECRET_PHONE_NOT_BOUND", data: null }),
+      captcha("sms-uuid-3"),
+      response({ code: 200, msg: "发送成功", data: null }),
+      response({ code: 500, msg: "验证码错误", data: null }),
+      success("sms-subject-2", { number: "202400002", name: "李四" }),
+    ];
+    const transport = jest.fn<AuthTransport>(async () => replies.shift()!);
+    const client = new SchoolAuthClient({}, transport);
+    try {
+      const c1 = await client.createChallenge();
+      await expect(
+        client.sendSms({
+          handle: c1.handle,
+          challengeVersion: c1.challengeVersion,
+          phone: "13800000001",
+          captcha: "BAD1",
+        }),
+      ).rejects.toMatchObject({ code: "captcha_failed" });
+
+      const c2 = await client.refreshChallenge(c1.handle);
+      const sendErr = await client
+        .sendSms({
+          handle: c2.handle,
+          challengeVersion: c2.challengeVersion,
+          phone: "13800000001",
+          captcha: "OK2",
+        })
+        .catch((e) => e as Error);
+      expect(sendErr).toMatchObject({ code: "sms_send_failed" });
+      expect(JSON.stringify(sendErr)).not.toContain("SECRET_PHONE_NOT_BOUND");
+
+      const c3 = await client.refreshChallenge(c1.handle);
+      await client.sendSms({
+        handle: c3.handle,
+        challengeVersion: c3.challengeVersion,
+        phone: "13800000001",
+        captcha: "OK3",
+      });
+      // 短信验证码填错后会话仍可重试，直到成功
+      await expect(
+        client.submitSms({
+          handle: c3.handle,
+          phone: "13800000001",
+          smsCode: "000000",
+        }),
+      ).rejects.toMatchObject({ code: "captcha_failed" });
+      expect(
+        await client.submitSms({
+          handle: c3.handle,
+          phone: "13800000001",
+          smsCode: "654321",
+        }),
+      ).toEqual({
+        source: "sicau-eauth",
+        subject: "sms-subject-2",
+        accountNumber: "202400002",
+        name: "李四",
+      });
+    } finally {
+      client.dispose();
+    }
+  });
 });
