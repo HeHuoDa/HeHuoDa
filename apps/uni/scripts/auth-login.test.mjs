@@ -494,3 +494,26 @@ test("Android APP-PLUS 提交超时后经 /status 查询 404 可恢复重新获�
     panel.app.unmount();
   }
 });
+
+test("完整说明弹层注册页面弹窗栈，关闭后恢复未开启状态", async () => {
+  const { dialogStack } = await import("../src/navigation/dialog-stack.ts");
+  const p = installPlatform({ platform: "app" });
+  globalThis.uni.getWindowInfo = () => ({ windowHeight: 800 });
+  globalThis.uni.onWindowResize = () => {};
+  globalThis.uni.offWindowResize = () => {};
+  const panel = await openPanel({ entry: "login" }, p, "APP-PLUS");
+  try {
+    assert.equal(dialogStack.has(), false);
+    panel.button("查看完整说明").props.onClick();
+    await nextTick();
+    await nextTick();
+    assert.equal(dialogStack.has(), true);
+    assert.equal(dialogStack.top()?.id, "school-policy-dialog");
+    assert.match(panel.text(), /学校统一身份认证隐私说明/);
+    assert.equal(dialogStack.closeTop(), "closed");
+    await nextTick();
+    assert.equal(dialogStack.has(), false);
+  } finally {
+    panel.app.unmount();
+  }
+});

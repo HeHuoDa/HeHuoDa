@@ -91,7 +91,21 @@ test("H5 校园认证入口接入统一学校登录流程，读取公开说明�
     await nextTick();
     const text = textOf(page.container);
     assert.match(text, /统一身份认证/);
-    assert.match(text, /校园身份核验与登录说明/);
+    assert.match(text, /使用四川农业大学统一身份认证登录/);
+    const openPolicyBtn = page.find(
+      (n) =>
+        n.props.role === "button" && n.props["aria-label"] === "查看完整说明",
+    );
+    assert.ok(openPolicyBtn, "缺少查看完整说明入口");
+    openPolicyBtn.props.onClick();
+    await nextTick();
+    assert.match(textOf(page.container), /校园身份核验与登录说明/);
+    const closePolicyBtn = page.find(
+      (n) => n.props.role === "button" && textOf(n).includes("我知道了"),
+    );
+    assert.ok(closePolicyBtn, "缺少关闭说明按钮");
+    closePolicyBtn.props.onClick();
+    await nextTick();
     assert.ok(page.find((n) => n.props.id === "school-name"));
     assert.ok(page.find((n) => n.props.id === "school-account"));
     assert.ok(page.find((n) => n.props.id === "school-password"));
@@ -133,7 +147,19 @@ test("Android App-Plus 校园认证入口接入统一学校登录流程，走原
     await nextTick();
     const text = textOf(page.container);
     assert.match(text, /统一身份认证/);
-    assert.match(text, /校园身份核验与登录说明/);
+    assert.match(text, /使用四川农业大学统一身份认证登录/);
+    page
+      .find(
+        (n) =>
+          n.props.role === "button" && n.props["aria-label"] === "查看完整说明",
+      )
+      .props.onClick();
+    await nextTick();
+    assert.match(textOf(page.container), /校园身份核验与登录说明/);
+    page
+      .find((n) => n.props.role === "button" && textOf(n).includes("我知道了"))
+      .props.onClick();
+    await nextTick();
     for (const [id, value] of [
       ["school-name", "张三"],
       ["school-account", "20240001"],

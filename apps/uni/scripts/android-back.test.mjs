@@ -18,8 +18,10 @@ import {
   mergeSafeAreaBottom,
   safeAreaBottomOf,
   safeAreaStyle,
+  safeAreaTopOf,
   DIALOG_SAFE_BOTTOM_VAR,
   SAFE_BOTTOM_VAR,
+  SAFE_TOP_VAR,
 } from "../src/styles/safe-area.ts";
 
 /**
@@ -215,7 +217,14 @@ test("安全区样式只在有实际读数时注入变量，否则保留 CSS env
     safeAreaStyle(34),
     `${SAFE_BOTTOM_VAR}: 34px;${DIALOG_SAFE_BOTTOM_VAR}: 34px;`,
   );
+  assert.equal(
+    safeAreaStyle(34, 28),
+    `${SAFE_BOTTOM_VAR}: 34px;${DIALOG_SAFE_BOTTOM_VAR}: 34px;${SAFE_TOP_VAR}: 28px;`,
+  );
   assert.equal(safeAreaStyle(0), "");
+  assert.equal(safeAreaTopOf({ safeAreaInsets: { top: 32 } }), 32);
+  assert.equal(safeAreaTopOf({ statusBarHeight: 24 }), 24);
+  assert.equal(safeAreaTopOf(null), 0);
 });
 
 test("所有页面接入页面级 onBackPress，且不切自定义导航栏", () => {
