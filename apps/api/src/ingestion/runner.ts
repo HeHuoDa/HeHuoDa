@@ -926,7 +926,8 @@ export class IngestionRunner {
         } catch (error) {
           const skippedPoster =
             error instanceof NoticeParseError &&
-            error.code === "science-academic-poster";
+            (error.code === "science-academic-poster" ||
+              error.code === "public-administration-academic-poster");
           if (skippedPoster) counts.ignored++;
           else {
             sourceFailed ||= isSourceFailure(error);
