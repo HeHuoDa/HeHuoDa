@@ -7,6 +7,7 @@ import {
   ref,
   watch,
 } from "vue";
+import { onPageHide, onUnload } from "@dcloudio/uni-app";
 import {
   campusOptions,
   profileSkills,
@@ -25,6 +26,13 @@ import FormInput from "./FormInput.vue";
 import FormPicker from "./FormPicker.vue";
 import FormDialog from "./FormDialog.vue";
 import FormButton from "./FormButton.vue";
+import {
+  countFilledStudentFields,
+  maskStudentNumber,
+  resolveStudentAuthBadge,
+  resolveSupplementaryBadge,
+  type OverviewBadge,
+} from "./profile-overview-model";
 
 /**
  * 个人中心资料卡与入口列表。
@@ -66,12 +74,7 @@ const displayNickname = computed(() =>
 const headingDisplayName = computed(() =>
   auth.restoring ? "正在恢复登录…" : displayNickname.value,
 );
-type StatusTone = "brand" | "warning" | "danger" | "muted";
-const accountStatusBadge = computed<{
-  label: string;
-  tone: StatusTone;
-  icon: "check" | "alert" | "clock" | "loading";
-}>(() => {
+const accountStatusBadge = computed<OverviewBadge>(() => {
   if (auth.restoring) {
     return { label: "正在恢复学校登录…", tone: "muted", icon: "loading" };
   }
@@ -144,11 +147,21 @@ const studentDraft = ref({
 const studentFieldErrors = ref<{ major?: string; className?: string }>({});
 const studentFocusField = ref<"" | "collegeId" | "major" | "className">("");
 
+const accountNumberVisible = ref(false);
 const campusProfile = computed(
   () => auth.studentProfile?.campusProfile ?? null,
 );
 const editableStudentProfile = computed(
   () => auth.studentProfile?.editableProfile ?? null,
+);
+const maskedStudentNumber = computed(() =>
+  maskStudentNumber(campusProfile.value?.accountNumber),
+);
+const canRevealStudentNumber = computed(
+  () =>
+    auth.authenticated &&
+    typeof campusProfile.value?.accountNumber === "string" &&
+    campusProfile.value.accountNumber.trim().length > 0,
 );
 const studentCollegeLabel = computed(() => {
   const id = editableStudentProfile.value?.collegeId;
@@ -158,6 +171,64 @@ const studentCollegeLabel = computed(() => {
 const enrollmentYearLabel = computed(() => {
   const year = campusProfile.value?.enrollmentYear;
   return typeof year === "number" ? `${year} 级` : "未识别";
+});
+const filledFieldCount = computed(() =>
+  countFilledStudentFields(editableStudentProfile.value),
+);
+const supplementaryCompleted = computed(
+  () => Boolean(auth.studentProfile) && filledFieldCount.value >= 3,
+);
+const supplementaryProgressPercent = computed(
+  () => `${Math.round((filledFieldCount.value / 3) * 100)}%`,
+);
+const studentAuthBadge = computed(() =>
+  resolveStudentAuthBadge({
+    pending: auth.studentProfilePending,
+    hasData: Boolean(auth.studentProfile),
+    hasError: Boolean(auth.studentProfileError),
+    campusStatus: auth.campusStatus,
+    campusUnavailable: Boolean(auth.studentProfile?.campusProfileUnavailable),
+  }),
+);
+const supplementaryBadge = computed(() =>
+  resolveSupplementaryBadge({
+    pending: auth.studentProfilePending,
+    hasData: Boolean(auth.studentProfile),
+    hasError: Boolean(auth.studentProfileError),
+    filledCount: filledFieldCount.value,
+  }),
+);
+const supplementaryRows = computed<
+  {
+    key: "collegeId" | "major" | "className";
+    label: string;
+    value: string;
+    filled: boolean;
+  }[]
+>(() => {
+  const collegeId = editableStudentProfile.value?.collegeId?.trim() ?? "";
+  const major = editableStudentProfile.value?.major?.trim() ?? "";
+  const className = editableStudentProfile.value?.className?.trim() ?? "";
+  return [
+    {
+      key: "collegeId",
+      label: "学院",
+      value: collegeId ? studentCollegeLabel.value : "未填写",
+      filled: Boolean(collegeId),
+    },
+    {
+      key: "major",
+      label: "专业",
+      value: major || "未填写",
+      filled: Boolean(major),
+    },
+    {
+      key: "className",
+      label: "班级",
+      value: className || "未填写",
+      filled: Boolean(className),
+    },
+  ];
 });
 const fields: {
   key: "major" | "grade" | "skills";
@@ -308,7 +379,21 @@ function ensureStudentProfileLoaded() {
   }
 }
 
-async function openStudentEditor() {
+function toggleAccountNumber() {
+  if (!canRevealStudentNumber.value) {
+    accountNumberVisible.value = false;
+    return;
+  }
+  accountNumberVisible.value = !accountNumberVisible.value;
+}
+
+function resetAccountNumberVisible() {
+  accountNumberVisible.value = false;
+}
+
+async function openStudentEditor(
+  focusTarget: "collegeId" | "major" | "className" = "collegeId",
+) {
   if (!auth.authenticated || !auth.studentProfile) return;
   feedback.value = "";
   auth.clearStudentProfileSaveError();
@@ -321,7 +406,7 @@ async function openStudentEditor() {
   studentEditorOpened.value = true;
   studentFocusField.value = "";
   await nextTick();
-  if (studentEditorOpened.value) studentFocusField.value = "collegeId";
+  if (studentEditorOpened.value) studentFocusField.value = focusTarget;
 }
 
 function closeStudentEditor() {
@@ -391,6 +476,7 @@ const unregister = session.registerReset("profile-editor", () => {
   closeNicknameEditor();
   closeSettings();
   closeStudentEditor();
+  resetAccountNumberVisible();
   feedback.value = "会话已重置，示例资料回到初始状态。";
 });
 
@@ -401,8 +487,9 @@ watch(
   },
 );
 watch(
-  () => auth.authenticated,
-  (authed) => {
+  () => [auth.authenticated, auth.generation, auth.user?.id] as const,
+  ([authed]) => {
+    resetAccountNumberVisible();
     if (!authed) {
       closeNicknameEditor();
       settingsOpened.value = false;
@@ -413,10 +500,21 @@ watch(
     }
   },
 );
+watch(
+  () => campusProfile.value?.accountNumber,
+  () => {
+    resetAccountNumberVisible();
+  },
+);
 onMounted(() => {
   ensureStudentProfileLoaded();
 });
-onBeforeUnmount(unregister);
+onPageHide(resetAccountNumberVisible);
+onUnload(resetAccountNumberVisible);
+onBeforeUnmount(() => {
+  resetAccountNumberVisible();
+  unregister();
+});
 </script>
 
 <template>
@@ -574,17 +672,32 @@ onBeforeUnmount(unregister);
     </view>
 
     <view v-if="auth.authenticated" class="student-sections">
-      <view class="student-card" role="region" aria-label="学校认证资料">
+      <view class="student-card" role="region" aria-label="校园认证信息">
         <view class="student-card__head">
-          <text class="student-card__title font-serif">学校认证资料</text>
-          <text class="student-card__tag">只读 · 仅本人可见</text>
+          <text class="student-card__title">校园认证信息</text>
+          <view
+            class="profile-account-badge"
+            :class="`profile-account-badge--${studentAuthBadge.tone}`"
+          >
+            <view
+              v-if="studentAuthBadge.icon === 'loading'"
+              class="profile-mini-spinner"
+              aria-hidden="true"
+            />
+            <view
+              v-else
+              :class="`profile-status-icon profile-status-icon--${studentAuthBadge.icon}`"
+              aria-hidden="true"
+            />
+            <text>{{ studentAuthBadge.label }}</text>
+          </view>
         </view>
 
         <text
           v-if="auth.studentProfilePending && !auth.studentProfile"
           role="status"
           aria-live="polite"
-          class="block mt-3 text-xs text-muted"
+          class="student-state-copy"
           >正在读取学校认证资料…</text
         >
         <view
@@ -599,20 +712,62 @@ onBeforeUnmount(unregister);
         </view>
         <view v-else class="student-meta-list">
           <view class="student-meta-row">
-            <text class="student-meta-label">姓名</text>
+            <view class="student-meta-key">
+              <view class="student-row-icon" aria-hidden="true">
+                <AppIcon name="user" :size="15" />
+              </view>
+              <text class="student-meta-label">姓名</text>
+            </view>
             <text class="student-meta-value">{{
               campusProfile?.name || "暂无（重新认证后同步）"
             }}</text>
           </view>
-          <view class="student-meta-row">
-            <text class="student-meta-label">学号</text>
-            <text class="student-meta-value">{{
-              campusProfile?.accountNumber || "暂无"
-            }}</text>
+          <view class="student-meta-row student-meta-row--id">
+            <view class="student-meta-key">
+              <view class="student-row-icon" aria-hidden="true">
+                <view class="profile-icon-idcard" />
+              </view>
+              <text class="student-meta-label">学号</text>
+            </view>
+            <view class="student-id-value-group">
+              <text class="student-meta-value student-meta-value--num">{{
+                accountNumberVisible && canRevealStudentNumber
+                  ? campusProfile?.accountNumber
+                  : maskedStudentNumber
+              }}</text>
+              <view
+                v-if="canRevealStudentNumber"
+                class="student-id-toggle"
+                role="button"
+                tabindex="0"
+                :aria-label="
+                  accountNumberVisible ? '隐藏完整学号' : '查看完整学号'
+                "
+                :aria-pressed="accountNumberVisible"
+                @click="toggleAccountNumber"
+                @keydown="entryKeydown($event, toggleAccountNumber)"
+              >
+                <view
+                  class="profile-eye"
+                  :class="{ 'is-visible': accountNumberVisible }"
+                  aria-hidden="true"
+                >
+                  <view class="profile-eye__pupil" />
+                  <view class="profile-eye__slash" />
+                </view>
+              </view>
+            </view>
           </view>
           <view class="student-meta-row">
-            <text class="student-meta-label">入学年份</text>
-            <text class="student-meta-value">{{ enrollmentYearLabel }}</text>
+            <view class="student-meta-key">
+              <view class="student-row-icon" aria-hidden="true">
+                <view class="profile-icon-cap" />
+              </view>
+              <text class="student-meta-label">入学年份</text>
+            </view>
+            <text class="student-meta-value student-meta-value--num">{{
+              enrollmentYearLabel
+            }}</text>
           </view>
         </view>
 
@@ -621,51 +776,151 @@ onBeforeUnmount(unregister);
           class="student-card__hint"
           >历史登录账号暂未记录学校身份资料，重新完成一次学校认证后将自动同步。</text
         >
-        <text class="student-card__disclaimer"
-          >以上信息来自四川农业大学统一身份认证，仅本人可见，不作为在读证明。</text
-        >
+        <view class="student-disclaimer-box">
+          <view class="profile-icon-info" aria-hidden="true" />
+          <text class="student-card__disclaimer"
+            >以上信息来自四川农业大学统一身份认证，仅本人可见，不作为在读证明。</text
+          >
+        </view>
       </view>
 
       <view class="student-card" role="region" aria-label="个人补充资料">
         <view class="student-card__head">
-          <text class="student-card__title font-serif">个人补充资料</text>
-          <text class="student-card__tag student-card__tag--editable"
-            >自填 · 仅本人可见</text
+          <text class="student-card__title">个人补充资料</text>
+          <view
+            class="profile-account-badge"
+            :class="`profile-account-badge--${supplementaryBadge.tone}`"
           >
-        </view>
-        <text class="student-card__sub"
-          >与学校认证资料独立保存，下次学校认证不会覆盖。</text
-        >
-
-        <view class="student-meta-list">
-          <view class="student-meta-row">
-            <text class="student-meta-label">学院</text>
-            <text class="student-meta-value">{{ studentCollegeLabel }}</text>
-          </view>
-          <view class="student-meta-row">
-            <text class="student-meta-label">专业</text>
-            <text class="student-meta-value">{{
-              editableStudentProfile?.major || "未填写"
-            }}</text>
-          </view>
-          <view class="student-meta-row">
-            <text class="student-meta-label">班级</text>
-            <text class="student-meta-value">{{
-              editableStudentProfile?.className || "未填写"
-            }}</text>
+            <view
+              v-if="supplementaryBadge.icon === 'loading'"
+              class="profile-mini-spinner"
+              aria-hidden="true"
+            />
+            <view
+              v-else
+              :class="`profile-status-icon profile-status-icon--${supplementaryBadge.icon}`"
+              aria-hidden="true"
+            />
+            <text>{{ supplementaryBadge.label }}</text>
           </view>
         </view>
 
-        <view class="student-card__actions">
-          <FormButton
-            variant="secondary"
-            :disabled="!auth.studentProfile"
-            @click="openStudentEditor"
-            >{{
-              auth.studentProfile ? "编辑个人资料" : "待资料读取完成后可编辑"
-            }}</FormButton
+        <template v-if="auth.studentProfilePending && !auth.studentProfile">
+          <text
+            role="status"
+            aria-live="polite"
+            class="student-state-copy"
+            >正在读取个人补充资料…</text
           >
-        </view>
+          <view class="student-card__actions">
+            <FormButton variant="secondary" disabled
+              >待资料读取完成后可编辑</FormButton
+            >
+          </view>
+        </template>
+
+        <template v-else-if="auth.studentProfileError && !auth.studentProfile">
+          <view class="profile-sub-alert" role="alert">
+            <text class="text-xs">{{ auth.studentProfileError }}</text>
+            <FormButton variant="soft" @click="auth.loadStudentProfile()"
+              >重新读取学生资料</FormButton
+            >
+          </view>
+          <view class="student-card__actions">
+            <FormButton variant="secondary" disabled
+              >待资料读取完成后可编辑</FormButton
+            >
+          </view>
+        </template>
+
+        <template v-else>
+          <template v-if="!supplementaryCompleted">
+            <text class="student-card__sub"
+              >补充学院、专业与班级信息；与学校认证资料独立保存，下次学校认证不会覆盖。</text
+            >
+            <view class="student-progress">
+              <view class="student-progress__head">
+                <text class="student-progress__label">资料完善度</text>
+                <text class="student-progress__count"
+                  >{{ filledFieldCount }} / 3</text
+                >
+              </view>
+              <view
+                class="student-progress__track"
+                role="progressbar"
+                :aria-valuenow="filledFieldCount"
+                aria-valuemin="0"
+                aria-valuemax="3"
+                aria-label="个人补充资料完善度"
+              >
+                <view
+                  class="student-progress__fill"
+                  :style="{ width: supplementaryProgressPercent }"
+                />
+              </view>
+            </view>
+          </template>
+
+          <view class="student-meta-list">
+            <view
+              v-for="row in supplementaryRows"
+              :key="row.key"
+              class="student-meta-row student-meta-row--editable"
+              role="button"
+              tabindex="0"
+              :aria-label="`编辑${row.label}，当前为${row.value}`"
+              @click="openStudentEditor(row.key)"
+              @keydown="entryKeydown($event, () => openStudentEditor(row.key))"
+            >
+              <view class="student-meta-key">
+                <view class="student-row-icon" aria-hidden="true">
+                  <view
+                    v-if="row.key === 'collegeId'"
+                    class="profile-icon-college"
+                  />
+                  <AppIcon
+                    v-else-if="row.key === 'major'"
+                    name="book"
+                    :size="15"
+                  />
+                  <AppIcon v-else name="users" :size="15" />
+                </view>
+                <text class="student-meta-label">{{ row.label }}</text>
+              </view>
+              <view class="student-meta-editable-right">
+                <text
+                  class="student-meta-value"
+                  :class="{ 'is-empty': !row.filled }"
+                  >{{ row.value }}</text
+                >
+                <view class="profile-chevron" aria-hidden="true" />
+              </view>
+            </view>
+          </view>
+
+          <template v-if="!supplementaryCompleted">
+            <view class="student-card__actions">
+              <FormButton
+                class="student-cta-btn"
+                @click="openStudentEditor('collegeId')"
+              >
+                <AppIcon name="pencil" :size="15" />
+                <text>完善个人资料</text>
+              </FormButton>
+            </view>
+            <view class="student-lock-hint">
+              <view class="profile-icon-lock" aria-hidden="true" />
+              <text>自主填写 · 仅本人可见</text>
+            </view>
+          </template>
+          <view v-else class="student-card__actions">
+            <FormButton
+              variant="secondary"
+              @click="openStudentEditor('collegeId')"
+              >编辑个人资料</FormButton
+            >
+          </view>
+        </template>
       </view>
     </view>
 
@@ -1371,13 +1626,14 @@ onBeforeUnmount(unregister);
 .student-sections {
   display: grid;
   gap: 14px;
-  margin-top: 16px;
+  margin-top: 14px;
 }
 .student-card {
   background: var(--hhr-color-surface);
   border: 1px solid var(--hhr-color-line);
-  border-radius: var(--hhr-radius-panel);
-  padding: 20px 22px;
+  border-radius: 18px;
+  box-shadow: 0 2px 10px rgb(36 61 50 / 4%);
+  padding: 16px;
   min-width: 0;
 }
 .student-card__head {
@@ -1388,76 +1644,386 @@ onBeforeUnmount(unregister);
   gap: 8px;
 }
 .student-card__title {
-  font-size: 18px;
+  color: var(--hhr-color-ink);
+  font-size: 17px;
   font-weight: 600;
   line-height: 1.35;
 }
-.student-card__tag {
-  padding: 2px 8px;
-  border-radius: var(--hhr-radius-badge);
-  background: var(--hhr-color-brand-soft);
-  color: var(--hhr-color-brand);
-  font-size: 12px;
-  line-height: 1.5;
-}
-.student-card__tag--editable {
-  background: var(--hhr-color-accent-soft);
-  color: var(--hhr-color-accent-ink);
-}
 .student-card__sub {
   display: block;
-  margin-top: 6px;
+  margin-top: 8px;
   color: var(--hhr-color-muted);
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.55;
+}
+.student-state-copy {
+  display: block;
+  margin-top: 12px;
+  color: var(--hhr-color-muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.student-progress {
+  margin-top: 12px;
+}
+.student-progress__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.student-progress__label {
+  color: var(--hhr-color-muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.student-progress__count {
+  color: var(--hhr-color-ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+.student-progress__track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--hhr-color-line);
+  overflow: hidden;
+}
+.student-progress__fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--hhr-color-brand);
+  transition: width var(--hhr-duration);
 }
 .student-meta-list {
   display: grid;
-  gap: 10px;
-  margin-top: 14px;
+  gap: 6px;
+  margin-top: 10px;
 }
 .student-meta-row {
-  display: grid;
-  grid-template-columns: minmax(68px, auto) minmax(0, 1fr);
-  align-items: baseline;
-  gap: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   min-width: 0;
+  min-height: 36px;
+}
+.student-meta-row--id {
+  min-height: 44px;
+}
+.student-meta-row--editable {
+  min-height: 44px;
+  margin-inline: -6px;
+  padding: 4px 6px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.student-meta-row--editable:focus-visible {
+  outline: 3px solid var(--hhr-color-focus);
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .student-meta-row--editable:hover {
+    background: var(--hhr-color-page);
+  }
+}
+.student-meta-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.student-row-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: var(--hhr-color-muted);
 }
 .student-meta-label {
   color: var(--hhr-color-muted);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.5;
 }
 .student-meta-value {
+  min-width: 0;
   color: var(--hhr-color-ink);
   font-size: 14px;
   font-weight: 500;
   line-height: 1.5;
+  text-align: right;
   overflow-wrap: anywhere;
+}
+.student-meta-value.is-empty {
+  color: var(--hhr-color-muted);
+  font-weight: 400;
+}
+.student-meta-value--num {
+  font-variant-numeric: tabular-nums;
+}
+.student-id-value-group {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  min-width: 0;
+}
+.student-id-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
+  margin-right: -10px;
+  border-radius: 10px;
+  color: var(--hhr-color-muted);
+  cursor: pointer;
+}
+.student-id-toggle:focus-visible {
+  outline: 3px solid var(--hhr-color-focus);
+  outline-offset: -3px;
+}
+.student-meta-editable-right {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
 }
 .student-card__hint {
   display: block;
-  margin-top: 12px;
+  margin-top: 10px;
   padding: 8px 10px;
   border-radius: var(--hhr-radius-control);
   background: var(--hhr-color-accent-soft);
-  color: var(--hhr-color-accent-ink);
+  color: var(--hhr-color-status-amber);
   font-size: 12px;
   line-height: 1.55;
 }
-.student-card__disclaimer {
-  display: block;
+.student-disclaimer-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
   margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--hhr-color-page);
+}
+.student-card__disclaimer {
+  min-width: 0;
   color: var(--hhr-color-muted);
   font-size: 12px;
   line-height: 1.55;
 }
 .student-card__actions {
-  margin-top: 14px;
+  margin-top: 12px;
+}
+.student-card__actions :deep(.hhr-button) {
+  border-radius: 11px;
+}
+.student-lock-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 10px;
+  color: var(--hhr-color-muted);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .student-edit-fields {
   display: grid;
   gap: 14px;
+}
+/* 统一 1.5px 线性图标：H5 与 Android WebView 一致渲染，不依赖网络字体或新增图标资源 */
+.profile-icon-idcard {
+  position: relative;
+  box-sizing: border-box;
+  width: 15px;
+  height: 11px;
+  border: 1.5px solid currentColor;
+  border-radius: 2.5px;
+}
+.profile-icon-idcard::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 3px;
+  height: 4px;
+  border: 1.2px solid currentColor;
+  border-radius: 1px;
+  box-sizing: border-box;
+}
+.profile-icon-idcard::after {
+  content: "";
+  position: absolute;
+  top: 2.5px;
+  right: 2px;
+  width: 5px;
+  height: 1.3px;
+  background: currentColor;
+  box-shadow: 0 2.8px 0 currentColor;
+}
+.profile-icon-cap {
+  position: relative;
+  box-sizing: border-box;
+  width: 14px;
+  height: 10px;
+}
+.profile-icon-cap::before {
+  content: "";
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 11px;
+  height: 5px;
+  border: 1.4px solid currentColor;
+  border-radius: 1.5px;
+  transform: skewX(-24deg);
+  box-sizing: border-box;
+}
+.profile-icon-cap::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 3.5px;
+  width: 7px;
+  height: 3.5px;
+  border-left: 1.4px solid currentColor;
+  border-right: 1.4px solid currentColor;
+  border-bottom: 1.4px solid currentColor;
+  border-bottom-left-radius: 3px;
+  border-bottom-right-radius: 3px;
+  box-sizing: border-box;
+}
+.profile-icon-college {
+  position: relative;
+  box-sizing: border-box;
+  width: 14px;
+  height: 13px;
+  border-bottom: 1.5px solid currentColor;
+}
+.profile-icon-college::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 1px;
+  width: 12px;
+  height: 4px;
+  border: 1.4px solid currentColor;
+  border-radius: 1px;
+  box-sizing: border-box;
+}
+.profile-icon-college::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: 2.5px;
+  width: 1.5px;
+  height: 6px;
+  background: currentColor;
+  box-shadow:
+    3.8px 0 0 currentColor,
+    7.6px 0 0 currentColor;
+}
+.profile-icon-lock {
+  position: relative;
+  box-sizing: border-box;
+  width: 11px;
+  height: 9px;
+  margin-top: 3px;
+  border: 1.4px solid currentColor;
+  border-radius: 2px;
+}
+.profile-icon-lock::before {
+  content: "";
+  position: absolute;
+  top: -5px;
+  left: 1.5px;
+  width: 5px;
+  height: 4.5px;
+  border: 1.4px solid currentColor;
+  border-bottom: 0;
+  border-radius: 3px 3px 0 0;
+  box-sizing: border-box;
+}
+.profile-icon-info {
+  position: relative;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  border: 1.4px solid var(--hhr-color-muted);
+  border-radius: 50%;
+}
+.profile-icon-info::before {
+  content: "";
+  position: absolute;
+  top: 2.6px;
+  left: 50%;
+  width: 1.6px;
+  height: 1.6px;
+  margin-left: -0.8px;
+  border-radius: 50%;
+  background: var(--hhr-color-muted);
+}
+.profile-icon-info::after {
+  content: "";
+  position: absolute;
+  top: 5.5px;
+  left: 50%;
+  width: 1.5px;
+  height: 4.2px;
+  margin-left: -0.75px;
+  background: var(--hhr-color-muted);
+}
+.profile-eye {
+  position: relative;
+  display: block;
+  box-sizing: border-box;
+  width: 18px;
+  height: 12px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+}
+.profile-eye__pupil {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4.5px;
+  height: 4.5px;
+  margin: -2.25px 0 0 -2.25px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.profile-eye__slash {
+  position: absolute;
+  top: 50%;
+  left: -2px;
+  width: 20px;
+  height: 1.5px;
+  margin-top: -0.75px;
+  background: currentColor;
+  transform: rotate(-45deg);
+}
+.profile-eye.is-visible .profile-eye__slash {
+  display: none;
+}
+.profile-chevron {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-top: 1.5px solid var(--hhr-color-muted);
+  border-right: 1.5px solid var(--hhr-color-muted);
+  transform: rotate(45deg);
 }
 @media (max-width: 600px) {
   .profile-form {
