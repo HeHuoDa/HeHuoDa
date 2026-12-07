@@ -63,7 +63,7 @@ watch(
 </script>
 
 <template>
-  <view class="hhr-page hhr-page--tab" :style="safeAreaStyle">
+  <view class="hhr-page hhr-page--tab profile-shell" :style="safeAreaStyle">
     <view class="hhr-page__inner">
       <view v-if="pending" class="hhr-notice mb-4" role="status">
         <text class="block"
@@ -81,3 +81,16 @@ watch(
     </view>
   </view>
 </template>
+
+<style scoped>
+/* 自定义顶栏移除重复居中「个人中心」标题后，保留顶部安全区与 16px 横向留白。 */
+.profile-shell {
+  padding-top: calc(14px + var(--hhr-safe-top, env(safe-area-inset-top, 0px)));
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-bottom: calc(
+    16px + var(--window-bottom, 0px) +
+      var(--hhr-safe-bottom, env(safe-area-inset-bottom, 0px))
+  );
+}
+</style>
