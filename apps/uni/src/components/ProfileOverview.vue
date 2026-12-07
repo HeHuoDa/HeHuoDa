@@ -251,30 +251,39 @@ const fields: {
   },
 ];
 
-/** 三个整行入口：图标取本地图标字体，右侧展示状态或箭头。 */
-const links = [
+/** 常用功能列表：通知当前仅展示「即将开放」占位，不可点击或键盘跳转。 */
+const links: {
+  key: "favorites" | "notifications" | "about";
+  label: string;
+  icon: "star" | "bell" | "leaf";
+  enabled: boolean;
+  value: () => string;
+  action?: () => void;
+}[] = [
   {
     key: "favorites",
     label: "我的收藏",
-    icon: "star" as const,
+    icon: "star",
+    enabled: true,
     value: () => `${session.favoriteCount} 项`,
     action: () => openEntry("favorites", "暂时无法打开收藏页，请重试。"),
   },
   {
     key: "notifications",
     label: "站内通知",
-    icon: "bell" as const,
-    value: () => "暂未开放",
-    action: () => openEntry("notifications", "暂时无法打开通知页，请重试。"),
+    icon: "bell",
+    enabled: false,
+    value: () => "即将开放",
   },
   {
     key: "about",
     label: "关于我们",
-    icon: "leaf" as const,
+    icon: "leaf",
+    enabled: true,
     value: () => "",
     action: () => openEntry("about", "暂时无法打开关于页面，请重试。"),
   },
-] as const;
+];
 
 /**
  * 整行入口跳转。失败时把可重试提示写进同一块反馈区，
@@ -924,36 +933,52 @@ onBeforeUnmount(() => {
       </view>
     </view>
 
-    <view class="profile-links" role="group" aria-label="更多个人入口">
+    <view class="profile-links" role="region" aria-label="常用功能">
+      <view class="profile-links__head">
+        <text class="profile-links__title">常用功能</text>
+      </view>
       <view
         v-for="link in links"
         :key="link.key"
         class="profile-link"
-        role="button"
-        tabindex="0"
+        :class="{ 'is-static': !link.enabled }"
+        :role="link.enabled ? 'button' : undefined"
+        :tabindex="link.enabled ? 0 : undefined"
         :aria-label="
-          link.value() ? `${link.label}，${link.value()}` : link.label
+          link.enabled
+            ? link.value()
+              ? `${link.label}，${link.value()}`
+              : link.label
+            : undefined
         "
-        @click="link.action()"
-        @keydown="entryKeydown($event, link.action)"
+        @click="link.enabled && link.action?.()"
+        @keydown="link.enabled && link.action && entryKeydown($event, link.action)"
       >
         <view class="profile-link-icon" aria-hidden="true"
-          ><AppIcon :name="link.icon" :size="20"
+          ><AppIcon :name="link.icon" :size="18"
         /></view>
         <text class="profile-link-label">{{ link.label }}</text>
-        <text v-if="link.value()" class="profile-link-value">{{
-          link.value()
-        }}</text>
-        <text class="profile-link-arrow" aria-hidden="true">›</text>
+        <text
+          v-if="link.value()"
+          class="profile-link-value"
+          :class="{ 'profile-link-badge': !link.enabled }"
+          >{{ link.value() }}</text
+        >
+        <text
+          v-if="link.enabled"
+          class="profile-link-arrow"
+          aria-hidden="true"
+          >›</text
+        >
       </view>
     </view>
 
-    <view class="mt-6 text-xs text-muted">
+    <view class="profile-privacy-note">
       <text v-if="auth.authenticated"
-        >账号昵称、学校认证资料与个人补充资料均保存于服务端且仅本人可见；本地临时收藏不会因退出或重新登录而清空。</text
+        >账号昵称、学校认证资料与个人补充资料保存于服务端且仅本人可见；临时收藏仅保存在当前运行内存中，退出或重新登录不会清除，刷新、冷启动或进程结束后清空。</text
       >
       <text v-else
-        >当前游客浏览，专业、年级、技能与简介为会话示例，编辑仅影响本次会话。</text
+        >当前为游客浏览，示例资料与临时收藏仅保存在当前运行内存中，退出或登录后不会清除临时收藏，刷新、冷启动或进程结束后清空。</text
       >
     </view>
 
@@ -1557,11 +1582,21 @@ onBeforeUnmount(() => {
  * 触控高度写 px 保底 44px；焦点环用 inset，随 overflow 裁切后仍完整可见。
  */
 .profile-links {
-  margin-top: 24px;
+  margin-top: 14px;
   border: 1px solid var(--hhr-color-line);
   border-radius: var(--hhr-radius-panel);
   background: var(--hhr-color-surface);
+  box-shadow: 0 2px 10px rgb(36 61 50 / 4%);
   overflow: hidden;
+}
+.profile-links__head {
+  padding: 16px 16px 6px;
+}
+.profile-links__title {
+  color: var(--hhr-color-ink);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
 }
 .profile-link {
   box-sizing: border-box;
@@ -1569,9 +1604,12 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 12px;
   min-height: 44px;
-  padding: 14px 20px;
+  padding: 12px 16px;
   color: var(--hhr-color-ink);
   cursor: pointer;
+}
+.profile-link.is-static {
+  cursor: default;
 }
 .profile-link + .profile-link {
   border-top: 1px solid var(--hhr-color-line);
@@ -1585,9 +1623,9 @@ onBeforeUnmount(() => {
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  width: 36px;
-  height: 36px;
-  border-radius: 12px;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
   background: var(--hhr-color-brand-soft);
   color: var(--hhr-color-brand);
 }
@@ -1602,10 +1640,17 @@ onBeforeUnmount(() => {
 .profile-link-value {
   flex-shrink: 0;
   color: var(--hhr-color-muted);
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: 12.5px;
+  line-height: 1.45;
   text-align: right;
   overflow-wrap: anywhere;
+}
+.profile-link-badge {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--hhr-color-page);
+  color: var(--hhr-color-muted);
+  font-size: 12px;
 }
 .profile-link-arrow {
   flex-shrink: 0;
@@ -1614,9 +1659,16 @@ onBeforeUnmount(() => {
   line-height: 1;
 }
 @media (hover: hover) {
-  .profile-link:hover {
+  .profile-link:not(.is-static):hover {
     background: var(--hhr-color-brand-soft);
   }
+}
+.profile-privacy-note {
+  margin-top: 14px;
+  padding: 0 2px;
+  color: var(--hhr-color-muted);
+  font-size: 12px;
+  line-height: 1.55;
 }
 .profile-form {
   display: grid;
