@@ -53,12 +53,19 @@ const channelBaseline = (
     verificationStatus: state.verificationStatus,
     definitionFingerprint: channelFingerprint(source, channel),
   });
-const verificationHistory = (value: unknown): unknown[] =>
+const verificationHistory = (value: unknown): Record<string, unknown>[] =>
   Array.isArray(value)
     ? value
     : value == null || (typeof value === "object" && !Object.keys(value).length)
       ? []
-      : [value];
+      : [value as Record<string, unknown>];
+const isValidCalendarDate = (value: string) => {
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return (
+    Number.isFinite(parsed.getTime()) &&
+    parsed.toISOString().slice(0, 10) === value
+  );
+};
 
 @Injectable()
 export class AdminIngestionService
@@ -179,6 +186,7 @@ export class AdminIngestionService
           string,
           { total: number; statuses: Record<string, number>; ranges: unknown[] }
         > = {};
+        const isSinglePageChannel = channel.pagination?.mode === "single-page";
         for (const task of taskRows) {
           const phase =
             coverage[task.phase] ??
@@ -197,7 +205,9 @@ export class AdminIngestionService
               task.phase === "fresh"
                 ? "first-page"
                 : task.phase === "backfill"
-                  ? "list-traversal"
+                  ? isSinglePageChannel
+                    ? "single-page-only"
+                    : "list-traversal"
                   : "known-notice-snapshot",
           });
         }
@@ -540,21 +550,53 @@ export class AdminIngestionService
   ) {
     const source = this.source(sourceId);
     const channel = this.channel(source, channelId);
-    const date = new Date(`${body.checkedAt}T00:00:00.000Z`);
     const today = new Date(Date.now() + 8 * 60 * 60 * 1000)
       .toISOString()
       .slice(0, 10);
-    if (
-      !Number.isFinite(date.getTime()) ||
-      date.toISOString().slice(0, 10) !== body.checkedAt ||
-      body.checkedAt > today
-    )
+    if (!isValidCalendarDate(body.checkedAt) || body.checkedAt > today)
       throw new BadRequestException("核验日期必须是有效且不晚于今天的日期");
-    if (
-      body.status === "verified" &&
-      (body.paginationResult !== "success" || body.sampleUrls.length === 0)
-    )
-      throw new BadRequestException("通过核验须提供通知样本并确认分页成功");
+    const isSinglePageChannel = channel.pagination?.mode === "single-page";
+    if (body.paginationResult === "single-page" && !isSinglePageChannel)
+      throw new BadRequestException(
+        "仅明确适用的单页栏目允许使用 single-page 核验结论",
+      );
+    if (body.singlePageEvidence && body.paginationResult !== "single-page")
+      throw new BadRequestException("仅 single-page 核验结论可附带单页证据");
+    if (body.singlePageEvidence) {
+      const ev = body.singlePageEvidence;
+      const control = ev.paginationControl.trim();
+      if (!control || /^next\s*=\s*null$/i.test(control))
+        throw new BadRequestException(
+          "单页核验不能仅以 next=null 作为依据，须记录真实分页控件实况",
+        );
+      if (ev.itemCount < body.sampleUrls.length)
+        throw new BadRequestException("单页列表条目数不能少于核验样本数");
+      if (
+        !isValidCalendarDate(ev.minDate) ||
+        !isValidCalendarDate(ev.maxDate) ||
+        ev.minDate > ev.maxDate ||
+        ev.maxDate > body.checkedAt
+      )
+        throw new BadRequestException("单页核验可见日期范围无效或晚于核验日期");
+      if (
+        ev.pinnedMinDate !== undefined &&
+        (!isValidCalendarDate(ev.pinnedMinDate) ||
+          ev.pinnedMinDate > ev.minDate)
+      )
+        throw new BadRequestException("单页置顶日期无效或晚于常规通知最早日期");
+    }
+    if (body.status === "verified") {
+      if (body.sampleUrls.length === 0)
+        throw new BadRequestException("通过核验须提供通知样本并确认分页结论");
+      if (isSinglePageChannel) {
+        if (body.paginationResult !== "single-page" || !body.singlePageEvidence)
+          throw new BadRequestException(
+            "单页栏目核验通过须选择 single-page 结论并提供单页分页与日期范围证据",
+          );
+      } else if (body.paginationResult !== "success") {
+        throw new BadRequestException("通过核验须提供通知样本并确认分页成功");
+      }
+    }
     const noticePath = new RegExp(channel.noticePath);
     for (const value of body.sampleUrls) {
       let url: URL;
@@ -609,6 +651,27 @@ export class AdminIngestionService
           checkedAt: body.checkedAt,
           sampleUrls: body.sampleUrls,
           paginationResult: body.paginationResult,
+          ...(body.singlePageEvidence
+            ? {
+                singlePageEvidence: {
+                  paginationControl:
+                    body.singlePageEvidence.paginationControl.trim(),
+                  itemCount: body.singlePageEvidence.itemCount,
+                  minDate: body.singlePageEvidence.minDate,
+                  maxDate: body.singlePageEvidence.maxDate,
+                  ...(body.singlePageEvidence.pinnedMinDate
+                    ? { pinnedMinDate: body.singlePageEvidence.pinnedMinDate }
+                    : {}),
+                },
+              }
+            : {}),
+          ...(body.paginationResult === "single-page"
+            ? {
+                coverageScope: "single-page-only",
+                coverageLimitation:
+                  "仅证实单页可见通知列表（无多页翻页）；不代表首年366天完整历史覆盖",
+              }
+            : {}),
           reason: body.reason,
           checkedBy: context.id,
           recordedAt: new Date().toISOString(),
