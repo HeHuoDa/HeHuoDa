@@ -44,7 +44,7 @@ import {
   campusQualifications,
   schoolLoginTransactions,
 } from "../database/schema.js";
-import { consumeBudget } from "./budget.js";
+import { consumeBudget, peekCooldownSeconds } from "./budget.js";
 import {
   CAMPUS_SETTING_KEYS,
   campusSettings,
@@ -63,12 +63,17 @@ import {
 const SOURCE = "sicau-eauth";
 const ACTIVE = ["waiting", "processing"];
 const TRANSACTION_TTL_MS = 300_000;
+const SMS_COOLDOWN_MS = 60_000;
+const SMS_MAX_ATTEMPTS = 3;
 
 type Transaction = typeof schoolLoginTransactions.$inferSelect;
 interface LiveTransaction {
   holderHash: string;
   handle?: string;
   controller: AbortController;
+  smsPhone?: string;
+  smsCooldownUntil?: number;
+  smsAttempts: number;
 }
 
 export interface SchoolLoginTransactionView {
@@ -96,11 +101,26 @@ export interface SchoolLoginCredentialView {
   };
 }
 export interface SchoolLoginSubmitInput {
-  name: string;
   account: string;
   password: string;
   captcha: string;
   challengeVersion: string;
+  consentVersion: number;
+}
+export interface SchoolLoginSmsSendInput {
+  phone: string;
+  captcha: string;
+  challengeVersion: string;
+  consentVersion: number;
+}
+export interface SchoolLoginSmsSendView extends SchoolLoginTransactionView {
+  challengeVersion: string;
+  cooldownSeconds: number;
+  resendAvailableAt: string;
+}
+export interface SchoolLoginSmsSubmitInput {
+  phone: string;
+  smsCode: string;
   consentVersion: number;
 }
 
@@ -169,14 +189,14 @@ export class SchoolLoginService implements OnApplicationShutdown {
       );
   }
 
-  // 拒绝的请求不转发校方；来源按可信客户端 IP 的 HMAC 索引，提交额外按学号盲索引。
+  // 拒绝的请求不转发校方；来源按可信客户端 IP 的 HMAC 索引，提交与短信按学号/手机号盲索引。
   private async budget(
-    kind: "challenge" | "submit",
+    kind: "challenge" | "submit" | "sms-send",
     ip: string,
     account?: string,
   ) {
     const settings = this.settings();
-    const windowMs = kind === "submit" ? 900_000 : 60_000;
+    const windowMs = kind === "challenge" ? 60_000 : 900_000;
     const limit = (name: string, fallback: number) =>
       this.config.get<number>(name, fallback);
     const scopes: Array<[string, string, number]> = [
@@ -400,7 +420,11 @@ export class SchoolLoginService implements OnApplicationShutdown {
           expiresAt: new Date(now.getTime() + TRANSACTION_TTL_MS),
         })
         .returning();
-      this.live.set(id, { holderHash, controller: new AbortController() });
+      this.live.set(id, {
+        holderHash,
+        controller: new AbortController(),
+        smsAttempts: 0,
+      });
       return created!;
     });
     try {
@@ -502,8 +526,186 @@ export class SchoolLoginService implements OnApplicationShutdown {
     );
   }
 
+  private async restoreWaiting(id: string, clearChallenge: boolean) {
+    await this.transaction(async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(schoolLoginTransactions)
+        .where(eq(schoolLoginTransactions.id, id));
+      if (!row || row.status !== "processing") return;
+      await tx
+        .update(schoolLoginTransactions)
+        .set({
+          status: "waiting",
+          operation: null,
+          ...(clearChallenge ? { challengeVersion: null } : {}),
+        })
+        .where(eq(schoolLoginTransactions.id, id));
+    });
+  }
+
   /**
-   * 提交姓名、学号、密码与验证码。校方返回后先逐字比对，再进入短事务建号并签发会话；
+   * 校验图形验证码并请求校方发送登录短信；不泄露手机号是否绑定，且成功发送后记录 60 秒冷却。
+   */
+  async sendSms(
+    id: string,
+    holderToken: string,
+    input: SchoolLoginSmsSendInput,
+    ip: string,
+    requestId: string,
+  ): Promise<SchoolLoginSmsSendView> {
+    await this.maintain();
+    const holderHash = hashToken(holderToken);
+    const phone = input.phone.trim();
+    const existing = await this.transaction(async (tx) => {
+      const row = await this.owned(tx, id, holderHash);
+      if (row.status !== "waiting")
+        throw createApiError(
+          409,
+          "CAMPUS_TRANSACTION_BUSY",
+          "认证事务当前不可发送短信",
+        );
+      if (row.challengeVersion !== input.challengeVersion)
+        throw createApiError(409, "CAMPUS_STALE_CHALLENGE", "验证码版本已变化");
+      return row;
+    });
+    void existing;
+    const settings = this.requireEnabled(this.clock.now()).settings;
+    this.assertConsent(input.consentVersion);
+    const phoneCooldownSubject = subjectIndex(
+      settings,
+      "login-sms-cooldown",
+      phone,
+    );
+    const cooldownSeconds = await this.transaction(async (tx) => {
+      const now = this.clock.now();
+      const live = this.live.get(id);
+      const localRemaining =
+        live?.smsCooldownUntil && now.getTime() < live.smsCooldownUntil
+          ? Math.max(1, Math.ceil((live.smsCooldownUntil - now.getTime()) / 1000))
+          : 0;
+      const dbRemaining = await peekCooldownSeconds(tx, {
+        kind: "login-sms-cooldown",
+        scope: "PHONE",
+        subject: phoneCooldownSubject,
+        windowMs: SMS_COOLDOWN_MS,
+        now,
+      });
+      return Math.max(localRemaining, dbRemaining);
+    });
+    if (cooldownSeconds > 0) {
+      throw createApiError(
+        429,
+        "CAMPUS_SMS_COOLDOWN",
+        "短信发送过于频繁，请稍后再试",
+        { retryAfterSeconds: cooldownSeconds },
+      );
+    }
+    await this.budget("sms-send", ip, phone);
+    const expiredView = await this.transaction(async (tx) => {
+      const row = await this.owned(tx, id, holderHash),
+        now = this.clock.now();
+      if (row.status !== "waiting")
+        throw createApiError(
+          409,
+          "CAMPUS_TRANSACTION_BUSY",
+          "认证事务当前不可发送短信",
+        );
+      this.requireEnabled(now);
+      this.assertConsent(input.consentVersion);
+      if (now >= row.expiresAt)
+        return this.view(
+          await this.terminate(tx, row, "expired", "expired", now),
+        );
+      if (row.challengeVersion !== input.challengeVersion)
+        throw createApiError(409, "CAMPUS_STALE_CHALLENGE", "验证码版本已变化");
+      await tx
+        .update(schoolLoginTransactions)
+        .set({ status: "processing", operation: "sms_send" })
+        .where(eq(schoolLoginTransactions.id, id));
+      return null;
+    });
+    if (expiredView) {
+      this.drop(id);
+      throw createApiError(
+        409,
+        "CAMPUS_TRANSACTION_ENDED",
+        "认证事务已结束，请重新发起",
+      );
+    }
+    try {
+      const live = this.live.get(id);
+      if (!live?.handle) throw new SchoolAuthError("invalid_session");
+      const sent = await this.upstream(() =>
+        this.school.sendSms({
+          handle: live.handle!,
+          challengeVersion: input.challengeVersion,
+          phone,
+          captcha: input.captcha,
+          signal: live.controller.signal,
+        }),
+      );
+      return await this.transaction(async (tx) => {
+        const row = await this.owned(tx, id, holderHash),
+          now = this.clock.now();
+        this.requireEnabled(now);
+        if (
+          row.status !== "processing" ||
+          row.operation !== "sms_send" ||
+          now >= row.expiresAt ||
+          !this.live.has(id)
+        )
+          throw createApiError(
+            409,
+            "CAMPUS_TRANSACTION_ENDED",
+            "认证事务已结束，请重新发起",
+          );
+        await consumeBudget(tx, {
+          kind: "login-sms-cooldown",
+          scope: "PHONE",
+          subject: phoneCooldownSubject,
+          limit: 1,
+          windowMs: SMS_COOLDOWN_MS,
+          now,
+        });
+        const [updated] = await tx
+          .update(schoolLoginTransactions)
+          .set({
+            status: "waiting",
+            operation: null,
+            challengeVersion: sent.challengeVersion,
+          })
+          .where(eq(schoolLoginTransactions.id, id))
+          .returning();
+        live.smsPhone = phone;
+        live.smsCooldownUntil = now.getTime() + SMS_COOLDOWN_MS;
+        live.smsAttempts = 0;
+        return {
+          ...this.view(updated!),
+          challengeVersion: sent.challengeVersion,
+          cooldownSeconds: Math.round(SMS_COOLDOWN_MS / 1000),
+          resendAvailableAt: new Date(live.smsCooldownUntil).toISOString(),
+        };
+      });
+    } catch (error) {
+      const live = this.live.get(id);
+      if (
+        live &&
+        !live.controller.signal.aborted &&
+        error instanceof SchoolAuthError &&
+        (error.code === "captcha_failed" || error.code === "sms_send_failed")
+      ) {
+        await this.restoreWaiting(id, true);
+      } else {
+        await this.fail(id, safeSchoolReason(error), requestId);
+        this.drop(id);
+      }
+      throw schoolApiError(error);
+    }
+  }
+
+  /**
+   * 提交学号、密码与验证码。校方返回后先核对学号，再进入短事务建号并签发会话；
    * 已终结的事务只回放安全状态，不重放密码，也不二次下发凭据。
    */
   async submit(
@@ -563,14 +765,11 @@ export class SchoolLoginService implements OnApplicationShutdown {
           signal: live.controller.signal,
         }),
       );
-      if (
-        input.name.trim() !== identity.name.trim() ||
-        input.account.trim() !== identity.accountNumber.trim()
-      )
+      if (input.account.trim() !== identity.accountNumber.trim())
         throw createApiError(
           400,
           "CAMPUS_IDENTITY_MISMATCH",
-          "验证失败，姓名与学号不匹配",
+          "验证失败，学号不匹配",
         );
       return await this.commitLogin(
         id,
@@ -579,6 +778,7 @@ export class SchoolLoginService implements OnApplicationShutdown {
         identity,
         requestId,
         channel,
+        "submit",
       );
     } catch (error) {
       await this.fail(id, safeSchoolReason(error), requestId);
@@ -588,14 +788,113 @@ export class SchoolLoginService implements OnApplicationShutdown {
     }
   }
 
+  /**
+   * 提交已绑定手机号与短信验证码；必须先在同一事务完成图形验证码短信发送，禁止绕过图形验证码。
+   */
+  async submitSms(
+    id: string,
+    holderToken: string,
+    input: SchoolLoginSmsSubmitInput,
+    ip: string,
+    requestId: string,
+    channel: "native" | "h5" = "native",
+  ): Promise<SchoolLoginCredentialView> {
+    await this.maintain();
+    const holderHash = hashToken(holderToken);
+    const phone = input.phone.trim();
+    const existing = await this.transaction(async (tx) => {
+      const row = await this.owned(tx, id, holderHash);
+      if (row.status !== "waiting") return this.view(row);
+      return null;
+    });
+    if (existing) return existing;
+    this.requireEnabled(this.clock.now());
+    this.assertConsent(input.consentVersion);
+    await this.budget("submit", ip, phone);
+    const admitted = await this.transaction(async (tx) => {
+      const row = await this.owned(tx, id, holderHash),
+        now = this.clock.now();
+      if (row.status !== "waiting") return this.view(row);
+      this.requireEnabled(now);
+      this.assertConsent(input.consentVersion);
+      if (now >= row.expiresAt)
+        return this.view(
+          await this.terminate(tx, row, "expired", "expired", now),
+        );
+      const live = this.live.get(id);
+      if (!live?.handle || live.smsPhone !== phone) {
+        throw createApiError(
+          409,
+          "CAMPUS_SMS_REQUIRED",
+          "请先完成图形验证码并获取短信验证码",
+        );
+      }
+      await tx
+        .update(schoolLoginTransactions)
+        .set({ status: "processing", operation: "sms_submit" })
+        .where(eq(schoolLoginTransactions.id, id));
+      return null;
+    });
+    if (admitted) {
+      if (admitted.status !== "processing") this.drop(id);
+      return admitted;
+    }
+    let keepAlive = false;
+    try {
+      const live = this.live.get(id);
+      if (!live?.handle || live.smsPhone !== phone)
+        throw new SchoolAuthError("invalid_session");
+      const identity = await this.upstream(() =>
+        this.school.submitSms({
+          phone,
+          smsCode: input.smsCode.trim(),
+          handle: live.handle!,
+          signal: live.controller.signal,
+        }),
+      );
+      return await this.commitLogin(
+        id,
+        holderHash,
+        null,
+        identity,
+        requestId,
+        channel,
+        "sms_submit",
+      );
+    } catch (error) {
+      const live = this.live.get(id);
+      if (
+        live &&
+        !live.controller.signal.aborted &&
+        error instanceof SchoolAuthError &&
+        error.code === "captcha_failed" &&
+        live.smsAttempts + 1 < SMS_MAX_ATTEMPTS
+      ) {
+        live.smsAttempts += 1;
+        keepAlive = true;
+        await this.restoreWaiting(id, false);
+        throw createApiError(
+          400,
+          "CAMPUS_SMS_CODE_FAILED",
+          "短信验证码未通过，请核对后重试",
+        );
+      }
+      await this.fail(id, safeSchoolReason(error), requestId);
+      throw schoolApiError(error);
+    } finally {
+      if (!keepAlive) this.drop(id);
+    }
+  }
+
   // 唯一一次「建号 + 绑定 + 资料 + 资格 + 会话 + 令牌」短事务；学校请求早已结束。
   private async commitLogin(
     id: string,
     holderHash: string,
-    version: string,
+    version: string | null,
     identity: AuthIdentity,
     requestId: string,
     channel: "native" | "h5",
+    operation: "submit" | "sms_submit" = "submit",
   ): Promise<SchoolLoginCredentialView> {
     const tokens =
       channel === "h5" ? generateH5TokenPair() : generateTokenPair();
@@ -605,8 +904,8 @@ export class SchoolLoginService implements OnApplicationShutdown {
       const { settings, term } = this.requireEnabled(now);
       if (
         row.status !== "processing" ||
-        row.operation !== "submit" ||
-        row.challengeVersion !== version ||
+        row.operation !== operation ||
+        (operation === "submit" && row.challengeVersion !== version) ||
         now >= row.expiresAt ||
         !this.live.has(id)
       )

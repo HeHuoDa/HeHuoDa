@@ -549,6 +549,17 @@ export const campusProfiles = pgTable("campus_profiles", {
   version: integer().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
 });
+export const userStudentProfiles = pgTable("user_student_profiles", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id),
+  collegeId: text("college_id"),
+  major: text(),
+  className: text("class_name"),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
 export const campusTransactions = pgTable("campus_transactions", {
   id: text().primaryKey(),
   userId: text("user_id")

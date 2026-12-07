@@ -1,5 +1,9 @@
 import { eq, inArray } from "drizzle-orm";
-import { authSessions, authTokens } from "../database/schema.js";
+import {
+  authSessions,
+  authTokens,
+  userStudentProfiles,
+} from "../database/schema.js";
 import type { DataModule } from "./ports.js";
 
 export function authDataModule(): DataModule {
@@ -25,6 +29,9 @@ export function authDataModule(): DataModule {
           .delete(authTokens)
           .where(inArray(authTokens.sessionId, sessions));
         await tx.delete(authSessions).where(eq(authSessions.userId, userId));
+        await tx
+          .delete(userStudentProfiles)
+          .where(eq(userStudentProfiles.userId, userId));
         // 账号/微信绑定最终释放与审计留存归 #138；不提前删除。
       },
     },

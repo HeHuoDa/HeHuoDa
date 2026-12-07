@@ -12,9 +12,12 @@ import {
   authSessions,
   authTokens,
   campusBindings,
+  colleges,
   users,
+  userStudentProfiles,
   wechatIdentities,
 } from "../database/schema.js";
+import { CANONICAL_COLLEGE_IDS } from "../campus/student-profile.js";
 import {
   ACCESS_TOKEN_MINUTES,
   REFRESH_SESSION_DAYS,
@@ -56,6 +59,7 @@ export type AuditKind =
   | "refresh_rejected"
   | "session_revoked"
   | "nickname_changed"
+  | "student_profile_updated"
   // 学校唯一登录永远只有安全枚举，不带账号或学号引用。
   | "campus_login_succeeded"
   | "campus_login_failed"
@@ -488,6 +492,83 @@ export class AuthRepository {
         status: users.status,
       });
     return { ...user!, status: asUserStatus(user!.status) };
+  }
+
+  async readEditableStudentProfile(
+    tx: AccessTransaction,
+    userId: string,
+  ): Promise<{
+    collegeId: string | null;
+    major: string | null;
+    className: string | null;
+    updatedAt: string | null;
+  }> {
+    const [row] = await tx
+      .select()
+      .from(userStudentProfiles)
+      .where(eq(userStudentProfiles.userId, userId));
+    return row
+      ? {
+          collegeId: row.collegeId,
+          major: row.major,
+          className: row.className,
+          updatedAt: row.updatedAt.toISOString(),
+        }
+      : {
+          collegeId: null,
+          major: null,
+          className: null,
+          updatedAt: null,
+        };
+  }
+
+  async validCollegeIds(tx: AccessTransaction): Promise<Set<string>> {
+    const rows = await tx.select({ id: colleges.id }).from(colleges);
+    return rows.length
+      ? new Set(rows.map((r) => r.id))
+      : new Set(CANONICAL_COLLEGE_IDS);
+  }
+
+  async upsertEditableStudentProfile(
+    tx: AccessTransaction,
+    input: {
+      userId: string;
+      collegeId: string | null;
+      major: string | null;
+      className: string | null;
+      now: Date;
+    },
+  ): Promise<{
+    collegeId: string | null;
+    major: string | null;
+    className: string | null;
+    updatedAt: string;
+  }> {
+    const [row] = await tx
+      .insert(userStudentProfiles)
+      .values({
+        userId: input.userId,
+        collegeId: input.collegeId,
+        major: input.major,
+        className: input.className,
+        updatedAt: input.now,
+      })
+      .onConflictDoUpdate({
+        target: userStudentProfiles.userId,
+        set: {
+          collegeId: input.collegeId,
+          major: input.major,
+          className: input.className,
+          updatedAt: input.now,
+        },
+      })
+      .returning();
+    return {
+      collegeId: row!.collegeId,
+      major: row!.major,
+      className: row!.className,
+      updatedAt: row!.updatedAt.toISOString(),
+    };
   }
 
   // 审计只存内部引用与安全元数据，不保存原始凭据、code 或上游原报文。

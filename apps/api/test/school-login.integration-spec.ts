@@ -390,6 +390,109 @@ describe("学校唯一登录：唯一绑定、原子签发与会话生命周期"
     expect(await count("campus_bindings")).toBe(1);
   });
 
+  it("同一身份经密码与短信登录进入同一账号，且再次登录/刷新认证不覆盖用户填的资料", async () => {
+    f.transport(async (r) => {
+      if (r.method === "GET") return challengeResponse();
+      if (r.url.endsWith("/sms/send"))
+        return {
+          status: 200,
+          headers: { "content-type": "application/json" },
+          body: Buffer.from(JSON.stringify({ code: 200, msg: "ok", data: null })),
+        };
+      return syntheticSuccess("SAME_SUBJECT", "202400001", "学校姓名");
+    });
+    const first = await loginOnce({ account: "202400001" });
+    const userId = first.credential.user.id;
+    const token1 = first.credential.accessToken;
+
+    await f.request("PATCH", "auth/me", { nickname: "自设昵称" }, token1);
+    const updatedProfile = await f.request(
+      "PATCH",
+      "auth/student-profile",
+      {
+        collegeId: "information-engineering",
+        major: "计算机科学与技术",
+        className: "计科202401",
+      },
+      token1,
+    );
+    expect(updatedProfile.statusCode).toBe(200);
+
+    // 通过短信登录同一学校身份：进同一账号、保留昵称且不覆盖自填学院/专业/班级
+    const smsChallenge = await f.createChallenge();
+    const sent = await f.request(
+      "POST",
+      `auth/school/challenges/${smsChallenge.id}/sms/send`,
+      {
+        holderToken: smsChallenge.holderToken,
+        phone: "13800000001",
+        captcha: "ABCD",
+        challengeVersion: smsChallenge.challenge.version,
+        consentVersion: 2,
+      },
+    );
+    expect(sent.statusCode).toBe(200);
+    const second = await f.request(
+      "POST",
+      `auth/school/challenges/${smsChallenge.id}/sms/submit`,
+      {
+        holderToken: smsChallenge.holderToken,
+        phone: "13800000001",
+        smsCode: "123456",
+        consentVersion: 2,
+      },
+    );
+    expect(second.statusCode).toBe(200);
+    expect(second.json().credential.user.id).toBe(userId);
+    expect(second.json().credential.user.nickname).toBe("自设昵称");
+    expect(await count("users")).toBe(1);
+    expect(await count("campus_bindings")).toBe(1);
+
+    const profileAfter = await f.request(
+      "GET",
+      "auth/student-profile",
+      undefined,
+      second.json().credential.accessToken as string,
+    );
+    expect(profileAfter.statusCode).toBe(200);
+    expect(profileAfter.json()).toMatchObject({
+      campusProfile: {
+        name: "学校姓名",
+        accountNumber: "202400001",
+        enrollmentYear: 2024,
+      },
+      editableProfile: {
+        collegeId: "information-engineering",
+        major: "计算机科学与技术",
+        className: "计科202401",
+      },
+    });
+  });
+
+  it("历史账号无学校加密资料时允许空值读出并正常维护选填资料", async () => {
+    const first = await loginOnce();
+    await f.isolated.pool.query("delete from campus_profiles where user_id=$1", [
+      first.credential.user.id,
+    ]);
+    const res = await f.request(
+      "GET",
+      "auth/student-profile",
+      undefined,
+      first.credential.accessToken,
+    );
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      campusProfile: null,
+      campusProfileUnavailable: false,
+      editableProfile: {
+        collegeId: null,
+        major: null,
+        className: null,
+        updatedAt: null,
+      },
+    });
+  });
+
   it("增量迁移：已有用户与会话可升级，重复执行安全，新表就绪", async () => {
     const directory = await mkdtemp(join(tmpdir(), "hh-school-login-"));
     let db: Awaited<ReturnType<typeof testDatabase>> | undefined;
@@ -422,17 +525,17 @@ describe("学校唯一登录：唯一绑定、原子签发与会话生命周期"
       expect(
         (
           await db.pool.query(
-            "SELECT count(*)::int c FROM schema_migrations WHERE name='0014_school_login.sql'",
+            "SELECT count(*)::int c FROM schema_migrations WHERE name IN ('0014_school_login.sql','0015_student_profile.sql')",
           )
         ).rows[0].c,
-      ).toBe(1);
+      ).toBe(2);
       expect(
         (
           await db.pool.query(
-            "SELECT count(*)::int c FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='school_login_transactions'",
+            "SELECT count(*)::int c FROM information_schema.tables WHERE table_schema=current_schema() AND table_name IN ('school_login_transactions','user_student_profiles')",
           )
         ).rows[0].c,
-      ).toBe(1);
+      ).toBe(2);
       // 回退条件：只回退服务不改表；旧服务不查询新表仍可运行。
       await db.pool.query("SELECT count(*) FROM school_login_transactions");
     } finally {

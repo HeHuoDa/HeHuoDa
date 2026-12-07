@@ -26,6 +26,14 @@ export type Availability = components["schemas"]["AvailabilityDto"];
 export type ProfileResponse = components["schemas"]["ProfileResponseDto"];
 export type UpdateProfileRequest =
   components["schemas"]["UpdateProfileRequestDto"];
+export type CampusIdentityProfile =
+  components["schemas"]["CampusIdentityProfileDto"];
+export type EditableStudentProfile =
+  components["schemas"]["EditableStudentProfileDto"];
+export type StudentProfileResponse =
+  components["schemas"]["StudentProfileResponseDto"];
+export type UpdateStudentProfileRequest =
+  components["schemas"]["UpdateStudentProfileRequestDto"];
 export type CampusPolicy = components["schemas"]["CampusPolicyDto"];
 export type CampusQualification =
   components["schemas"]["CampusStatusResponseDto"];
@@ -36,6 +44,12 @@ export type CampusSubmit = components["schemas"]["CampusSubmitDto"];
 export type SchoolLoginHolderQuery =
   components["schemas"]["SchoolLoginHolderQueryDto"];
 export type SchoolLoginSubmit = components["schemas"]["SchoolLoginSubmitDto"];
+export type SchoolLoginSmsSend =
+  components["schemas"]["SchoolLoginSmsSendDto"];
+export type SchoolLoginSmsSendResponse =
+  components["schemas"]["SchoolLoginSmsSendResponseDto"];
+export type SchoolLoginSmsSubmit =
+  components["schemas"]["SchoolLoginSmsSubmitDto"];
 export type SchoolLoginChallenge =
   components["schemas"]["SchoolLoginChallengeResponseDto"];
 export type SchoolLoginTransaction =
