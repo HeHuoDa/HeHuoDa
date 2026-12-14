@@ -147,10 +147,7 @@ export function normalizeStaticEmbeddedPdfUrl(
 ): string {
   const canonical = normalizeAttachmentUrl(value, source);
   const url = new URL(canonical);
-  if (
-    !STATIC_EMBEDDED_PDF_PATH_PATTERN.test(url.pathname) ||
-    url.search !== ""
-  )
+  if (!STATIC_EMBEDDED_PDF_PATH_PATTERN.test(url.pathname) || url.search !== "")
     throw new Error("请求 URL 不在同源静态内嵌 PDF 白名单");
   return canonical;
 }

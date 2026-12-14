@@ -77,10 +77,7 @@ export function attachmentEligibility(
       ? "eligible"
       : "manual";
   }
-  if (
-    defaultCompetitionWords.test(combined) &&
-    defaultRuleWords.test(combined)
-  )
+  if (defaultCompetitionWords.test(combined) && defaultRuleWords.test(combined))
     return "eligible";
   return "manual";
 }

@@ -8,6 +8,7 @@ import { BoundedFetcher, sources } from "@hehuoda/sicau-connectors/notices";
 const science = sources.find((source) => source.id === "science")!;
 const artsMedia = sources.find((source) => source.id === "arts-media")!;
 const foodScience = sources.find((source) => source.id === "food-science")!;
+const economics = sources.find((source) => source.id === "economics")!;
 const publicAdmin = sources.find(
   (source) => source.id === "public-administration",
 )!;
@@ -755,6 +756,232 @@ describe("四院试点新来源的隔离库扫描", () => {
       ).rows[0];
       expect(channelState.failure_count).toBe(1);
       expect(channelState.backoff_until).not.toBeNull();
+    }
+  });
+
+  it("默认态仅对economics静态内嵌赛事PDF自动提取且download.jsp零命中，四开关组合与food-science零影响", async () => {
+    const prevFull = process.env.INGESTION_ATTACHMENTS_ENABLED;
+    const prevStatic = process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED;
+    delete process.env.INGESTION_ATTACHMENTS_ENABLED;
+    delete process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED;
+    const samplePdf = (() => {
+      const stream = "BT /F1 12 Tf 10 100 Td (Debate rules) Tj ET";
+      const objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+      ];
+      let pdf = "%PDF-1.4\n";
+      const offsets = [0];
+      objs.forEach((o, i) => {
+        offsets.push(Buffer.byteLength(pdf));
+        pdf += `${i + 1} 0 obj\n${o}\nendobj\n`;
+      });
+      const xref = Buffer.byteLength(pdf);
+      pdf += `xref\n0 6\n0000000000 65535 f \n${offsets
+        .slice(1)
+        .map((off) => String(off).padStart(10, "0") + " 00000 n \n")
+        .join(
+          "",
+        )}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+      return Buffer.from(pdf);
+    })();
+    try {
+      await db.pool.query(
+        "UPDATE ingestion_sources SET enabled=true WHERE id=ANY($1)",
+        [[economics.id, foodScience.id]],
+      );
+      await db.pool.query(
+        "UPDATE ingestion_channels SET enabled=true,verification_status='verified',activated_on='2026-10-31' WHERE source_id=ANY($1)",
+        [[economics.id, foodScience.id]],
+      );
+      const econList = (rows: string) =>
+        `<ul>${rows}</ul><span class="p_pages"></span>`;
+      const econRow = (id: number, title: string) =>
+        `<li id="line_u9_${id}"><span>2026-10-29</span><a href="../../info/1074/${id}.htm" title="${title}">${title}</a></li>`;
+      const econArticle = (title: string, pdfPath: string, extra = "") =>
+        `<form name="_newscontent_fromname"><div><h1>${title}</h1><p>2026-10-29 作者：学院</p></div><div id="vsb_content"><div class="v_news_content"><script>showVsbpdfIframe("${pdfPath}","800","1000");</script></div></div>${extra}</form>`;
+      const foodList = `<div class="newlist1"><ul class="list"><li><a href="../info/1021/152891.htm" class="flex wl"><h3 class="l1 txt1">食品质量与安全专业工程教育认证工作通知</h3><span>2026-10-29</span></a></li></ul></div><div class="pb_sys_common"><span class="p_pages"><span class="p_next_d p_fun_d">下页</span></span></div>`;
+      const food152891Html = `<div class="article"><h2 class="tit">食品质量与安全专业工程教育认证工作通知</h2><p class="conttime"><span>发布时间：2026-10-29</span></p><div class="cont" id="vsb_content"><div class="v_news_content"><p><script>showVsbpdfIframe("/__local/D/8C/D1/E082D7AD83D29BA3C6B1C18F797_51E5D4F7_178AD.pdf","100%","600");</script></p></div></div></div>`;
+
+      const pages: Record<string, string | Buffer> = {
+        [economics.listUrl]: econList(
+          econRow(25512, "关于举办经济学院2026年“经世致用”小班辩论赛的通知") +
+            econRow(25012, "商业银行模拟经营对抗赛通知") +
+            econRow(23832, "第二十届挑战杯预选赛通知") +
+            econRow(24662, "关于2026年本科生奖学金评选的通知") +
+            econRow(24882, "新生班团委选举通知"),
+        ),
+        [`https://${economics.host}/info/1074/25512.htm`]: econArticle(
+          "关于举办经济学院2026年“经世致用”小班辩论赛的通知",
+          "/__local/A/BB/CC/debate_25512.pdf",
+          '<ul><li><a href="/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=1&wbfileid=1">报名附件.docx</a></li></ul>',
+        ),
+        [`https://${economics.host}/info/1074/25012.htm`]: econArticle(
+          "商业银行模拟经营对抗赛通知",
+          "/__local/A/BB/CC/bank_25012.pdf",
+        ),
+        [`https://${economics.host}/info/1074/23832.htm`]: econArticle(
+          "第二十届挑战杯预选赛通知",
+          "/__local/A/BB/CC/cup_23832.pdf",
+        ),
+        [`https://${economics.host}/info/1074/24662.htm`]: econArticle(
+          "关于2026年本科生奖学金评选的通知",
+          "/__local/A/BB/CC/scholarship_24662.pdf",
+        ),
+        [`https://${economics.host}/info/1074/24882.htm`]: econArticle(
+          "新生班团委选举通知",
+          "/__local/A/BB/CC/election_24882.pdf",
+        ),
+        [`https://${economics.host}/__local/A/BB/CC/debate_25512.pdf`]:
+          samplePdf,
+        [`https://${economics.host}/__local/A/BB/CC/bank_25012.pdf`]: samplePdf,
+        [`https://${economics.host}/__local/A/BB/CC/cup_23832.pdf`]: samplePdf,
+        [foodScience.listUrl]: foodList,
+        [`https://${foodScience.host}/info/1021/152891.htm`]: food152891Html,
+      };
+      const requests: string[] = [];
+      const econRunner = new IngestionRunner(
+        db.pool,
+        (s, l) =>
+          new BoundedFetcher(
+            s,
+            l,
+            async (target) => {
+              requests.push(target.toString());
+              if (target.pathname === "/robots.txt")
+                return { status: 404, headers: {}, body: new Uint8Array() };
+              const payload = pages[target.toString()];
+              if (!payload)
+                return { status: 404, headers: {}, body: new Uint8Array() };
+              return {
+                status: 200,
+                headers: {
+                  "content-type": Buffer.isBuffer(payload)
+                    ? "application/pdf"
+                    : "text/html; charset=utf-8",
+                },
+                body: Buffer.isBuffer(payload) ? payload : Buffer.from(payload),
+              };
+            },
+            () => clock,
+            async (ms) => {
+              clock += ms;
+            },
+          ),
+        () => new Date(clock),
+        async (_bytes, mediaType) => ({
+          mediaType,
+          extractorVersion: "test/1",
+          status: "extracted",
+          segments: [{ kind: "page", index: 1, text: "辩论赛规则" }],
+        }),
+      );
+
+      const econRes = await econRunner.scan({
+        sourceId: economics.id,
+        phase: "fresh",
+      });
+      expect(econRes).toMatchObject({
+        status: "succeeded",
+        counts: { new: 5, failed: 0 },
+      });
+      expect(requests.some((u) => u.includes("download.jsp"))).toBe(false);
+      expect(requests).not.toContain(
+        `https://${economics.host}/__local/A/BB/CC/scholarship_24662.pdf`,
+      );
+      expect(requests).not.toContain(
+        `https://${economics.host}/__local/A/BB/CC/election_24882.pdf`,
+      );
+      const econAttachments = (
+        await db.pool.query<{ canonical_url: string; state: string }>(
+          "SELECT a.canonical_url, a.state FROM ingestion_attachments a JOIN ingestion_notices n ON n.id=a.notice_id WHERE n.source_id=$1 ORDER BY a.canonical_url",
+          [economics.id],
+        )
+      ).rows;
+      expect(econAttachments).toEqual([
+        {
+          canonical_url: `https://${economics.host}/__local/A/BB/CC/bank_25012.pdf`,
+          state: "extracted",
+        },
+        {
+          canonical_url: `https://${economics.host}/__local/A/BB/CC/cup_23832.pdf`,
+          state: "extracted",
+        },
+        {
+          canonical_url: `https://${economics.host}/__local/A/BB/CC/debate_25512.pdf`,
+          state: "extracted",
+        },
+      ]);
+      expect(
+        (
+          await db.pool.query<{ count: number }>(
+            "SELECT count(*)::int AS count FROM ingestion_network_windows",
+          )
+        ).rows[0].count,
+      ).toBe(0);
+
+      requests.length = 0;
+      await econRunner.scan({ sourceId: foodScience.id, phase: "fresh" });
+      expect(
+        requests.some((u) => u.endsWith(".pdf") || u.includes("download.jsp")),
+      ).toBe(false);
+      expect(
+        (
+          await db.pool.query<{ count: number }>(
+            "SELECT count(*)::int AS count FROM ingestion_attachments a JOIN ingestion_notices n ON n.id=a.notice_id WHERE n.source_id=$1",
+            [foodScience.id],
+          )
+        ).rows[0].count,
+      ).toBe(0);
+
+      // 显式关闭静态开关时，新增单条静态内嵌PDF通知不再注册或下载
+      process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED = "false";
+      const offUrl = `https://${economics.host}/info/1074/25513.htm`;
+      pages[offUrl] = econArticle(
+        "关于举办经济学院2026年辩论赛补充通知",
+        "/__local/A/BB/CC/off_25513.pdf",
+      );
+      requests.length = 0;
+      await econRunner.scan({ sourceId: economics.id, url: offUrl });
+      expect(requests.some((u) => u.endsWith(".pdf"))).toBe(false);
+      expect(
+        (
+          await db.pool.query<{ count: number }>(
+            "SELECT count(*)::int AS count FROM ingestion_attachments a JOIN ingestion_notices n ON n.id=a.notice_id WHERE n.url=$1",
+            [offUrl],
+          )
+        ).rows[0].count,
+      ).toBe(0);
+
+      // 双关闭同样零下载；全量开启最高优先时恢复抓取（包括 download.jsp）
+      process.env.INGESTION_ATTACHMENTS_ENABLED = "false";
+      const bothOffUrl = `https://${economics.host}/info/1074/25514.htm`;
+      pages[bothOffUrl] = econArticle(
+        "关于举办经济学院2026年辩论赛再补充通知",
+        "/__local/A/BB/CC/both_off_25514.pdf",
+      );
+      requests.length = 0;
+      await econRunner.scan({ sourceId: economics.id, url: bothOffUrl });
+      expect(requests.some((u) => u.endsWith(".pdf"))).toBe(false);
+
+      process.env.INGESTION_ATTACHMENTS_ENABLED = "true";
+      pages[`https://${economics.host}/__local/A/BB/CC/both_off_25514.pdf`] =
+        samplePdf;
+      requests.length = 0;
+      await econRunner.scan({ sourceId: economics.id, url: bothOffUrl });
+      expect(requests).toContain(
+        `https://${economics.host}/__local/A/BB/CC/both_off_25514.pdf`,
+      );
+    } finally {
+      if (prevFull === undefined)
+        delete process.env.INGESTION_ATTACHMENTS_ENABLED;
+      else process.env.INGESTION_ATTACHMENTS_ENABLED = prevFull;
+      if (prevStatic === undefined)
+        delete process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED;
+      else process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED = prevStatic;
     }
   });
 });

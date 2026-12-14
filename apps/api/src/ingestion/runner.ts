@@ -150,7 +150,10 @@ async function hasPendingAttachmentObligation(
       [noticeId],
     )
   ).rows;
-  if (mode === "full" && rows.some((r) => r.state === "pending" || r.state === "stale"))
+  if (
+    mode === "full" &&
+    rows.some((r) => r.state === "pending" || r.state === "stale")
+  )
     return true;
   if (!article?.attachments?.length) return false;
   let plan: ReturnType<typeof resolveArticleAttachmentPlan>;
@@ -164,15 +167,19 @@ async function hasPendingAttachmentObligation(
   }
   const byUrl = new Map(rows.map((r) => [r.canonical_url, r]));
   for (const item of plan) {
-    if (!isAttachmentAutoFetchItem(source, item) || item.eligibility !== "eligible")
+    if (
+      !isAttachmentAutoFetchItem(source, item) ||
+      item.eligibility !== "eligible"
+    )
       continue;
     const row = byUrl.get(item.url);
     if (!row) return true;
     if (row.state === "pending" || row.state === "stale") return true;
     if (row.state === "blocked") {
       if (
-        row.latest_notice_version !== latestVersion &&
-        row.discovered_version !== latestVersion
+        row.latest_version
+          ? row.latest_notice_version !== latestVersion
+          : row.discovered_version !== latestVersion
       )
         return true;
       continue;
@@ -877,7 +884,11 @@ export class IngestionRunner {
               adapter_version: string | null;
               article: {
                 paragraphs?: string[];
-                attachments?: { url: string; title: string; embedded?: boolean }[];
+                attachments?: {
+                  url: string;
+                  title: string;
+                  embedded?: boolean;
+                }[];
               } | null;
             }
           | undefined,
@@ -948,7 +959,11 @@ export class IngestionRunner {
             adapter_version: string | null;
             article: {
               paragraphs?: string[];
-              attachments?: { url: string; title: string; embedded?: boolean }[];
+              attachments?: {
+                url: string;
+                title: string;
+                embedded?: boolean;
+              }[];
             } | null;
           }>(
             "SELECT n.id,n.url,n.health,n.latest_version,v.adapter_version,v.article FROM ingestion_notices n LEFT JOIN ingestion_versions v ON v.id=n.latest_version WHERE n.source_id=$1 AND n.url=ANY($2::text[])",

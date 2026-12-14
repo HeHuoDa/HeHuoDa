@@ -1309,7 +1309,11 @@ describe("来源适配器的离线页面", () => {
   it("首期仅经济学院开启静态内嵌PDF自动提取，同规范URL锚点与内嵌合并保留全部标题和embedded标记", () => {
     const economics = sources.find((s) => s.id === "economics")!;
     expect(economics.embeddedStaticPdfAutoFetch).toBe(true);
-    for (const otherId of ["food-science", "information-engineering", "sports"]) {
+    for (const otherId of [
+      "food-science",
+      "information-engineering",
+      "sports",
+    ]) {
       const other = sources.find((s) => s.id === otherId)!;
       expect(other.embeddedStaticPdfAutoFetch).not.toBe(true);
     }

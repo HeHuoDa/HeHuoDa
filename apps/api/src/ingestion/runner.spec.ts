@@ -31,7 +31,8 @@ describe("附件自动抓取模式单一真源策略", () => {
   const prevStatic = process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED;
 
   afterEach(() => {
-    if (prevFull === undefined) delete process.env.INGESTION_ATTACHMENTS_ENABLED;
+    if (prevFull === undefined)
+      delete process.env.INGESTION_ATTACHMENTS_ENABLED;
     else process.env.INGESTION_ATTACHMENTS_ENABLED = prevFull;
     if (prevStatic === undefined)
       delete process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED;
@@ -73,29 +74,49 @@ describe("附件自动抓取模式单一真源策略", () => {
           { title: "小班辩论赛通知", url: staticPdf, embedded: true },
           { title: "小班辩论赛通知", url: anchorPdf },
           { title: "小班辩论赛通知", url: jspUrl },
-          { title: "奖学金评选通知", url: `https://${economics.host}/__local/A/BB/CC/manual.pdf`, embedded: true },
+          {
+            title: "奖学金评选通知",
+            url: `https://${economics.host}/__local/A/BB/CC/manual.pdf`,
+            embedded: true,
+          },
         ],
       },
       [removedUrl],
     );
     expect(plan).toEqual([
-      { url: staticPdf, title: "小班辩论赛通知", embedded: true, eligibility: "eligible" },
-      { url: anchorPdf, title: "小班辩论赛通知", embedded: false, eligibility: "manual" },
-      { url: jspUrl, title: "小班辩论赛通知", embedded: false, eligibility: "manual" },
+      {
+        url: staticPdf,
+        title: "小班辩论赛通知",
+        embedded: true,
+        eligibility: "eligible",
+      },
+      {
+        url: anchorPdf,
+        title: "小班辩论赛通知",
+        embedded: false,
+        eligibility: "manual",
+      },
+      {
+        url: jspUrl,
+        title: "小班辩论赛通知",
+        embedded: false,
+        eligibility: "manual",
+      },
       {
         url: `https://${economics.host}/__local/A/BB/CC/manual.pdf`,
         title: "奖学金评选通知",
         embedded: true,
         eligibility: "manual",
       },
-      { url: removedUrl, title: "赛事规则附件", embedded: false, eligibility: "manual" },
+      {
+        url: removedUrl,
+        title: "赛事规则附件",
+        embedded: false,
+        eligibility: "manual",
+      },
     ]);
-    expect(plan.map((item) => isAttachmentAutoFetchItem(economics, item))).toEqual([
-      true,
-      false,
-      false,
-      false,
-      false,
-    ]);
+    expect(
+      plan.map((item) => isAttachmentAutoFetchItem(economics, item)),
+    ).toEqual([true, false, false, false, false]);
   });
 });

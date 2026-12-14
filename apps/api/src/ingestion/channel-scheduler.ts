@@ -432,7 +432,11 @@ export class ChannelRoundRunner {
         await save();
       }
       // 附件积压按栏目轮转；不让历史补抓占满预算，也不因 HTML 304 跳过附件。
-      if (channels.some((c) => attachmentFetchMode(sourceById(c.source_id)) !== "off")) {
+      if (
+        channels.some(
+          (c) => attachmentFetchMode(sourceById(c.source_id)) !== "off",
+        )
+      ) {
         const attemptedAttachments = new Set<string>();
         let progressed = true;
         while (room(minAttachmentSlice) && progressed) {

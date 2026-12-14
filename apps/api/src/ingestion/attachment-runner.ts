@@ -43,10 +43,9 @@ function isAttachmentItemUnfinished(
   if (!existing) return true;
   if (existing.status === "pending" || existing.status === "stale") return true;
   if (existing.status === "blocked")
-    return (
-      existing.latestNoticeVersion !== latestVersion &&
-      existing.discoveredVersion !== latestVersion
-    );
+    return existing.latestAttachmentVersionId
+      ? existing.latestNoticeVersion !== latestVersion
+      : existing.discoveredVersion !== latestVersion;
   if (existing.status === "needs-review")
     return (
       existing.errorCode === "attachment-verification-required" ||
@@ -94,7 +93,10 @@ export async function checkNoticeAttachments(
     );
   const ordered = hasUnfinished
     ? candidates.filter((item) =>
-        isAttachmentItemUnfinished(knownByUrl.get(item.url), row.latest_version),
+        isAttachmentItemUnfinished(
+          knownByUrl.get(item.url),
+          row.latest_version,
+        ),
       )
     : candidates;
   for (const { url, eligibility } of ordered) {
@@ -256,7 +258,8 @@ export class AttachmentRunner {
     private readonly fetcherFactory: (
       source: ReturnType<typeof sourceById>,
       limits: HttpLimits,
-    ) => BoundedFetcher = (source, limits) => new BoundedFetcher(source, limits),
+    ) => BoundedFetcher = (source, limits) =>
+      new BoundedFetcher(source, limits),
   ) {}
   private async locked<T>(
     id: string,

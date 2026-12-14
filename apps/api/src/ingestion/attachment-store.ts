@@ -636,7 +636,10 @@ export async function registerAttachments(
           [randomUUID(), noticeId, url, noticeVersion],
         );
         added++;
-      } else if (existing.rows[0]!.discovered_version !== noticeVersion) {
+      } else if (
+        existing.rows[0]!.state !== "blocked" &&
+        existing.rows[0]!.discovered_version !== noticeVersion
+      ) {
         const current = existing.rows[0]!;
         await client.query(
           `UPDATE ingestion_attachments
