@@ -101,6 +101,31 @@ export class ChannelRoundRunner {
       };
       let used = 0,
         downloaded = 0;
+      let roundBudgetExhausted = false;
+      const localDurationExhausted = new Set<string>();
+      let sharedRemaining = Number.POSITIVE_INFINITY;
+      const minRegularSlice = Math.min(2, slice, requestLimit);
+      const minAttachmentSlice = Math.min(3, slice, requestLimit);
+      const refreshSharedBudget = async () => {
+        if (process.env.INGESTION_ATTACHMENTS_ENABLED !== "true") {
+          sharedRemaining = Number.POSITIVE_INFINITY;
+          return;
+        }
+        const shared = (
+          await lock.query<{ requests: number }>(
+            "SELECT requests FROM ingestion_network_windows WHERE due_at=$1",
+            [window.dueAt],
+          )
+        ).rows[0];
+        sharedRemaining = Math.max(0, 200 - Number(shared?.requests ?? 0));
+        if (sharedRemaining === 0) roundBudgetExhausted = true;
+      };
+      await refreshSharedBudget();
+      const availableRequests = () =>
+        Math.min(
+          requestLimit - used - (round!.budget_usage.requests ?? 0),
+          sharedRemaining,
+        );
       const required = new Set(round.budget_usage.taskIds ?? []);
       const fresh = round.fresh_check_status;
       const save = async () =>
@@ -120,9 +145,10 @@ export class ChannelRoundRunner {
             }),
           ],
         );
-      const room = () =>
+      const room = (minRequests = minRegularSlice) =>
         !signal?.aborted &&
-        used + (round!.budget_usage.requests ?? 0) < requestLimit &&
+        !roundBudgetExhausted &&
+        availableRequests() >= minRequests &&
         this.now().getTime() - started + (round!.budget_usage.elapsedMs ?? 0) <
           duration - 1000;
       const work = async (
@@ -141,9 +167,9 @@ export class ChannelRoundRunner {
             taskId,
             roundId: round!.id,
             trigger: attachmentUrl ? "manual" : "scheduled",
-            workSliceRequests: Math.min(
-              slice,
-              requestLimit - used - (round!.budget_usage.requests ?? 0),
+            workSliceRequests: Math.max(
+              1,
+              Math.min(slice, availableRequests()),
             ),
             workSliceDurationMs: Math.max(
               1000,
@@ -169,15 +195,57 @@ export class ChannelRoundRunner {
           used += row.budget_usage.requests ?? 0;
           downloaded += row.budget_usage.downloadedBytes ?? 0;
         }
-        // 持久轮转顺序；一个工作片后让出来源，无论成功、积压还是故障。
-        await lock.query(
-          "UPDATE ingestion_channels SET rotation_seq=(SELECT COALESCE(max(rotation_seq),0)+1 FROM ingestion_channels) WHERE source_id=$1 AND id=$2",
-          [sourceId, channelId],
-        );
-        await lock.query(
-          "UPDATE ingestion_rounds SET rotation_cursor=$2 WHERE id=$1",
-          [round!.id, `${sourceId}/${channelId}`],
-        );
+        const runErrors =
+          "errors" in result && Array.isArray(result.errors)
+            ? result.errors
+            : [];
+        if (
+          runErrors.some(
+            (e) =>
+              "kind" in e &&
+              e.kind === "budget" &&
+              /共享请求预算耗尽/.test(e.message),
+          )
+        )
+          roundBudgetExhausted = true;
+        await refreshSharedBudget();
+        const pages = Number(row?.budget_usage?.pages ?? 0);
+        const counts = row?.counts ?? {};
+        const zeroBudgetOnlyProgress =
+          pages === 0 &&
+          Number(counts.new ?? 0) === 0 &&
+          Number(counts.changed ?? 0) === 0 &&
+          Number(counts.unchanged ?? 0) === 0 &&
+          Number(counts.ignored ?? 0) === 0 &&
+          Number(counts.failed ?? 0) === 0;
+        const shouldRotate =
+          result.status !== "locked" &&
+          result.status !== "skipped" &&
+          !!row &&
+          !zeroBudgetOnlyProgress;
+        if (
+          !roundBudgetExhausted &&
+          zeroBudgetOnlyProgress &&
+          this.now().getTime() -
+            started +
+            (round!.budget_usage.elapsedMs ?? 0) <
+            duration - 1000 &&
+          runErrors.some(
+            (e) => "kind" in e && e.kind === "budget" && /时长/.test(e.message),
+          )
+        )
+          localDurationExhausted.add(`${sourceId}/${channelId}`);
+        if (shouldRotate) {
+          // 持久轮转顺序；仅在真实有进展或产生源错误时让出队首，纯预算零进展/锁冲突/空跳过不误推队尾。
+          await lock.query(
+            "UPDATE ingestion_channels SET rotation_seq=(SELECT COALESCE(max(rotation_seq),0)+1 FROM ingestion_channels) WHERE source_id=$1 AND id=$2",
+            [sourceId, channelId],
+          );
+          await lock.query(
+            "UPDATE ingestion_rounds SET rotation_cursor=$2 WHERE id=$1",
+            [round!.id, `${sourceId}/${channelId}`],
+          );
+        }
         await save();
         return { result, row, runId };
       };
@@ -195,7 +263,10 @@ export class ChannelRoundRunner {
         const key = `${c.source_id}/${c.id}`;
         if (fresh[key]?.status === "checked") continue;
         if (c.backoff_until && new Date(c.backoff_until) > this.now()) {
-          fresh[key] = { status: "backoff" };
+          fresh[key] = {
+            ...(fresh[key]?.taskId ? { taskId: fresh[key].taskId } : {}),
+            status: "backoff",
+          };
           await save();
           continue;
         }
@@ -222,6 +293,7 @@ export class ChannelRoundRunner {
           "fresh",
           previous?.id,
         );
+        const resolvedTaskId = row?.task_id ?? previous?.id;
         fresh[key] = {
           status:
             row?.budget_usage.pages > 0 && !row.counts.failed
@@ -231,7 +303,7 @@ export class ChannelRoundRunner {
                 : row?.counts.failed
                   ? "failed"
                   : "pending",
-          ...(row?.task_id ? { taskId: row.task_id } : {}),
+          ...(resolvedTaskId ? { taskId: resolvedTaskId } : {}),
           ...(runId ? { runId } : {}),
         };
         await save();
@@ -240,20 +312,23 @@ export class ChannelRoundRunner {
       if (process.env.INGESTION_ATTACHMENTS_ENABLED === "true") {
         const attemptedAttachments = new Set<string>();
         let progressed = true;
-        while (room() && progressed) {
+        while (room(minAttachmentSlice) && progressed) {
           progressed = false;
           for (const c of channels) {
-            if (!room()) break;
-            if (c.backoff_until && new Date(c.backoff_until) > this.now())
-              continue;
+            if (!room(minAttachmentSlice)) break;
+            if (localDurationExhausted.has(`${c.source_id}/${c.id}`)) continue;
             const next = (
               await lock.query(
                 `SELECT DISTINCT n.id,n.url FROM ingestion_attachments a
                JOIN ingestion_notices n ON n.id=a.notice_id
                JOIN ingestion_notice_channels nc ON nc.notice_id=n.id
+               JOIN ingestion_channels c ON c.source_id=nc.source_id AND c.id=nc.channel_id
+               JOIN ingestion_sources s ON s.id=c.source_id
                WHERE n.source_id=$1 AND nc.channel_id=$2 AND a.state='stale'
+                 AND c.enabled AND s.enabled
+                 AND (c.backoff_until IS NULL OR c.backoff_until<=$4)
                  AND NOT (n.id=ANY($3::text[])) ORDER BY n.id LIMIT 1`,
-                [c.source_id, c.id, [...attemptedAttachments]],
+                [c.source_id, c.id, [...attemptedAttachments], this.now()],
               )
             ).rows[0];
             if (!next) continue;
@@ -266,7 +341,7 @@ export class ChannelRoundRunner {
               undefined,
               next.url,
             );
-            if (result.status === "locked") {
+            if (result.status === "locked" || roundBudgetExhausted) {
               progressed = false;
               break;
             }
@@ -274,12 +349,15 @@ export class ChannelRoundRunner {
         }
       }
       // 新通知机会全部分配后，再建立/接续各自独立范围的历史、复查和重试任务。
+      // 单栏目局部时长预算耗尽只跳过该栏目本身，不永久阻断其他正常栏目的 Phase 2。
       if (
-        channels.every(
-          (c) =>
-            fresh[`${c.source_id}/${c.id}`]?.status &&
-            fresh[`${c.source_id}/${c.id}`].status !== "pending",
-        )
+        channels.every((c) => {
+          const key = `${c.source_id}/${c.id}`;
+          return (
+            (fresh[key]?.status && fresh[key].status !== "pending") ||
+            localDurationExhausted.has(key)
+          );
+        })
       ) {
         const attempted = new Set<string>();
         while (room()) {
@@ -298,6 +376,7 @@ export class ChannelRoundRunner {
               }
             | undefined;
           for (const c of due) {
+            if (localDurationExhausted.has(`${c.source_id}/${c.id}`)) continue;
             const tasks = (
               await lock.query(
                 "SELECT id,phase,status,to_date::text AS to_date FROM ingestion_scan_tasks WHERE source_id=$1 AND channel_id=$2 ORDER BY CASE WHEN status NOT IN ('succeeded','superseded') THEN 0 ELSE 1 END,updated_at,id",
@@ -307,9 +386,12 @@ export class ChannelRoundRunner {
             const pending = tasks.find(
               (t) =>
                 !["succeeded", "superseded"].includes(t.status) &&
-                !attempted.has(t.id),
+                !attempted.has(t.id) &&
+                !attempted.has(`${c.source_id}/${c.id}/${t.phase}`),
             );
             if (pending) {
+              attempted.add(pending.id);
+              attempted.add(`${c.source_id}/${c.id}/${pending.phase}`);
               next = {
                 sourceId: c.source_id,
                 channelId: c.id,
@@ -338,7 +420,6 @@ export class ChannelRoundRunner {
             if (next) break;
           }
           if (!next) break;
-          if (next.taskId) attempted.add(next.taskId);
           const { result, row } = await work(
             next.sourceId,
             next.channelId,
@@ -346,22 +427,37 @@ export class ChannelRoundRunner {
             next.taskId,
           );
           if (row?.task_id) attempted.add(row.task_id);
-          if (result.status === "locked") break;
+          if (result.status === "locked" || roundBudgetExhausted) break;
         }
       }
       // 核对明确任务范围；失败/积压保留partial，不用“调度函数结束”冒充本轮完成。
-      for (const value of Object.values(fresh)) {
-        if (
-          value.taskId &&
-          !["checked", "backoff"].includes(value.status) &&
-          (
-            await lock.query(
-              "SELECT status FROM ingestion_scan_tasks WHERE id=$1",
-              [value.taskId],
-            )
-          ).rows[0]?.status === "succeeded"
+      const pendingFreshTaskIds = Object.values(fresh)
+        .filter(
+          (value): value is FreshCheck & { taskId: string } =>
+            typeof value.taskId === "string" &&
+            value.taskId.length > 0 &&
+            !["checked", "backoff"].includes(value.status),
         )
-          value.status = "checked";
+        .map((value) => value.taskId);
+      if (pendingFreshTaskIds.length) {
+        const completedFresh = new Set(
+          (
+            await lock.query<{ id: string }>(
+              `SELECT t.id FROM ingestion_scan_tasks t
+                WHERE t.id=ANY($1::text[]) AND t.status='succeeded'
+                  AND EXISTS(SELECT 1 FROM ingestion_runs r WHERE r.task_id=t.id AND COALESCE((r.budget_usage->>'pages')::int,0)>0)`,
+              [pendingFreshTaskIds],
+            )
+          ).rows.map((r) => r.id),
+        );
+        for (const value of Object.values(fresh)) {
+          if (
+            value.taskId &&
+            !["checked", "backoff"].includes(value.status) &&
+            completedFresh.has(value.taskId)
+          )
+            value.status = "checked";
+        }
       }
       const incomplete = required.size
         ? (
@@ -393,7 +489,46 @@ export class ChannelRoundRunner {
       // 后续轮完成旧任务时补记旧轮真实完成时刻，保留是否逾期的证据。
       if (!pendingAttachments)
         await lock.query(
-          `UPDATE ingestion_rounds r SET status='succeeded',finished_at=$1,fresh_check_status=COALESCE((SELECT jsonb_object_agg(f.key,CASE WHEN EXISTS(SELECT 1 FROM ingestion_scan_tasks t WHERE t.id=f.value->>'taskId' AND t.status='succeeded') THEN f.value || '{"status":"checked"}'::jsonb ELSE f.value END) FROM jsonb_each(r.fresh_check_status) f),'{}'::jsonb) WHERE r.id<>$2 AND r.finished_at IS NULL AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(COALESCE(r.budget_usage->'taskIds','[]')) j JOIN ingestion_scan_tasks t ON t.id=j#>>'{}' WHERE t.status NOT IN ('succeeded','superseded')) AND NOT EXISTS(SELECT 1 FROM jsonb_each(r.fresh_check_status) f WHERE f.value->>'status' NOT IN ('checked','backoff') AND NOT EXISTS(SELECT 1 FROM ingestion_scan_tasks t WHERE t.id=f.value->>'taskId' AND t.status='succeeded'))`,
+          `WITH qualified_tasks AS (
+             SELECT t.id
+               FROM ingestion_scan_tasks t
+              WHERE t.status='succeeded'
+                AND EXISTS(
+                  SELECT 1 FROM ingestion_runs r2
+                   WHERE r2.task_id=t.id
+                     AND COALESCE((r2.budget_usage->>'pages')::int,0)>0
+                )
+           )
+           UPDATE ingestion_rounds r
+              SET status='succeeded',
+                  finished_at=$1,
+                  fresh_check_status=COALESCE((
+                    SELECT jsonb_object_agg(
+                      f.key,
+                      CASE
+                        WHEN f.value->>'status' NOT IN ('checked','backoff')
+                         AND EXISTS(SELECT 1 FROM qualified_tasks qt WHERE qt.id=NULLIF(f.value->>'taskId',''))
+                        THEN f.value || '{"status":"checked"}'::jsonb
+                        ELSE f.value
+                      END
+                    )
+                    FROM jsonb_each(r.fresh_check_status) f
+                  ),'{}'::jsonb)
+            WHERE r.id<>$2
+              AND r.finished_at IS NULL
+              AND r.fresh_check_status <> '{}'::jsonb
+              AND NOT EXISTS(
+                SELECT 1
+                  FROM jsonb_array_elements(COALESCE(r.budget_usage->'taskIds','[]')) j
+                  JOIN ingestion_scan_tasks t ON t.id=j#>>'{}'
+                 WHERE t.status NOT IN ('succeeded','superseded')
+              )
+              AND NOT EXISTS(
+                SELECT 1
+                  FROM jsonb_each(r.fresh_check_status) f
+                 WHERE f.value->>'status' NOT IN ('checked','backoff')
+                   AND NOT EXISTS(SELECT 1 FROM qualified_tasks qt WHERE qt.id=NULLIF(f.value->>'taskId',''))
+              )`,
           [this.now(), round.id],
         );
       return {

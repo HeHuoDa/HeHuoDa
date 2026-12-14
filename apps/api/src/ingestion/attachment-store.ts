@@ -1,5 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
+import {
+  attachmentEligibility,
+  type Article,
+  type AttachmentEligibility,
+} from "@hehuoda/sicau-connectors/notices";
 import { transaction } from "./store.js";
 import { refreshExtraction } from "./extraction-store.js";
 
@@ -407,6 +412,38 @@ export function canonicalAttachmentUrl(value: string) {
   return url.toString();
 }
 
+export interface ArticleAttachmentPlanItem {
+  url: string;
+  title: string;
+  eligibility: AttachmentEligibility;
+}
+
+/**
+ * Deduplicate article attachments by canonical URL, merge duplicate titles,
+ * and evaluate eligibility against the current article paragraphs.
+ */
+export function resolveArticleAttachmentPlan(
+  article: Pick<Article, "paragraphs" | "attachments">,
+  extraKnownUrls: readonly string[] = [],
+): ArticleAttachmentPlanItem[] {
+  const links = new Map<string, string>();
+  for (const attachment of article.attachments) {
+    const url = canonicalAttachmentUrl(attachment.url);
+    links.set(
+      url,
+      [links.get(url), attachment.title].filter(Boolean).join("\n"),
+    );
+  }
+  for (const url of extraKnownUrls)
+    if (!links.has(url)) links.set(url, "赛事规则附件");
+  const contextText = article.paragraphs.join("\n");
+  return [...links.entries()].map(([url, title]) => ({
+    url,
+    title,
+    eligibility: attachmentEligibility(title, contextText),
+  }));
+}
+
 export async function readAttachmentPlan(
   pool: Pool,
   options: { noticeId?: string; dueBefore?: Date; limit?: number } = {},
@@ -611,15 +648,17 @@ export async function persistAttachment(
     const previous = attachment.latest_version
       ? (
           await client.query(
-            "SELECT id,revision,sha256,extractor_version,status FROM ingestion_attachment_versions WHERE id=$1 FOR UPDATE",
+            "SELECT id,revision,sha256,extractor_version,status,notice_version FROM ingestion_attachment_versions WHERE id=$1 FOR UPDATE",
             [attachment.latest_version],
           )
         ).rows[0]
       : null;
     if (
-      previous?.sha256 === sha256 &&
-      previous?.extractor_version === input.extractorVersion &&
-      previous?.status === input.status
+      previous &&
+      (sha256 !== null || previous.notice_version === input.noticeVersion) &&
+      previous.sha256 === sha256 &&
+      previous.extractor_version === input.extractorVersion &&
+      previous.status === input.status
     ) {
       await client.query(
         "UPDATE ingestion_attachments SET state=$2,last_checked_at=$3,error_code=$4 WHERE id=$1",
