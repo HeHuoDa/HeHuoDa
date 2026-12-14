@@ -18,6 +18,7 @@ import {
   sourceById,
   type Article,
   type ListItem,
+  type Source,
   NoticeParseError,
   AttachmentParseError,
   channelById,
@@ -30,7 +31,13 @@ import { channelFingerprint, readChannel } from "./channel-store.js";
 import { checkNoticeAttachments } from "./attachment-runner.js";
 import { parseAttachmentIsolated } from "./attachment-parser.js";
 import { reserveAttachmentNetworkRequest } from "./attachment-budget.js";
-import { resolveArticleAttachmentPlan } from "./attachment-store.js";
+import {
+  attachmentFetchMode,
+  isAttachmentAutoFetchItem,
+  resolveArticleAttachmentPlan,
+  syncNoticeAttachmentsBeforeDownload,
+  usesSharedAttachmentWindow,
+} from "./attachment-store.js";
 import { refreshExtraction } from "./extraction-store.js";
 import { presentCandidate } from "./candidate-contract.js";
 
@@ -112,32 +119,38 @@ function normalizeKnownDate(value: unknown): string | null {
 
 async function hasPendingAttachmentObligation(
   queryable: { query: Pool["query"] },
+  source: Source,
   noticeId: string,
   latestVersion: string | null,
   article:
     | {
         paragraphs?: string[];
-        attachments?: { url: string; title: string }[];
+        attachments?: { url: string; title: string; embedded?: boolean }[];
       }
     | null
     | undefined,
 ): Promise<boolean> {
-  if (process.env.INGESTION_ATTACHMENTS_ENABLED !== "true") return false;
+  const mode = attachmentFetchMode(source);
+  if (mode === "off") return false;
   const rows = (
     await queryable.query<{
       canonical_url: string;
       latest_version: string | null;
       state: string;
+      error_code: string | null;
+      last_checked_at: Date | null;
+      discovered_version: string;
       latest_notice_version: string | null;
     }>(
-      `SELECT a.canonical_url, a.latest_version, a.state, v.notice_version AS latest_notice_version
+      `SELECT a.canonical_url, a.latest_version, a.state, a.error_code, a.last_checked_at,
+              a.discovered_version, v.notice_version AS latest_notice_version
          FROM ingestion_attachments a
          LEFT JOIN ingestion_attachment_versions v ON v.id = a.latest_version
         WHERE a.notice_id = $1`,
       [noticeId],
     )
   ).rows;
-  if (rows.some((r) => r.state === "pending" || r.state === "stale"))
+  if (mode === "full" && rows.some((r) => r.state === "pending" || r.state === "stale"))
     return true;
   if (!article?.attachments?.length) return false;
   let plan: ReturnType<typeof resolveArticleAttachmentPlan>;
@@ -150,15 +163,31 @@ async function hasPendingAttachmentObligation(
     return true;
   }
   const byUrl = new Map(rows.map((r) => [r.canonical_url, r]));
-  for (const { url, eligibility } of plan) {
-    if (eligibility !== "eligible") continue;
-    const row = byUrl.get(url);
-    if (
-      !row ||
-      !row.latest_version ||
-      (row.state === "blocked" && row.latest_notice_version !== latestVersion)
-    )
-      return true;
+  for (const item of plan) {
+    if (!isAttachmentAutoFetchItem(source, item) || item.eligibility !== "eligible")
+      continue;
+    const row = byUrl.get(item.url);
+    if (!row) return true;
+    if (row.state === "pending" || row.state === "stale") return true;
+    if (row.state === "blocked") {
+      if (
+        row.latest_notice_version !== latestVersion &&
+        row.discovered_version !== latestVersion
+      )
+        return true;
+      continue;
+    }
+    if (row.state === "needs-review") {
+      if (
+        row.error_code === "attachment-verification-required" ||
+        row.last_checked_at === null ||
+        (row.discovered_version !== latestVersion &&
+          row.latest_notice_version !== latestVersion)
+      )
+        return true;
+      continue;
+    }
+    if (!row.latest_version) return true;
   }
   return false;
 }
@@ -428,7 +457,7 @@ export class IngestionRunner {
             );
         },
         beforeRequest: async (url) => {
-          if (process.env.INGESTION_ATTACHMENTS_ENABLED === "true")
+          if (usesSharedAttachmentWindow())
             await reserveAttachmentNetworkRequest(this.pool, this.now());
           if (
             url.pathname !== "/robots.txt" &&
@@ -848,7 +877,7 @@ export class IngestionRunner {
               adapter_version: string | null;
               article: {
                 paragraphs?: string[];
-                attachments?: { url: string; title: string }[];
+                attachments?: { url: string; title: string; embedded?: boolean }[];
               } | null;
             }
           | undefined,
@@ -860,6 +889,7 @@ export class IngestionRunner {
         known.health !== "needs-check" &&
         !(await hasPendingAttachmentObligation(
           lock,
+          source,
           known.id,
           known.latest_version,
           known.article,
@@ -918,7 +948,7 @@ export class IngestionRunner {
             adapter_version: string | null;
             article: {
               paragraphs?: string[];
-              attachments?: { url: string; title: string }[];
+              attachments?: { url: string; title: string; embedded?: boolean }[];
             } | null;
           }>(
             "SELECT n.id,n.url,n.health,n.latest_version,v.adapter_version,v.article FROM ingestion_notices n LEFT JOIN ingestion_versions v ON v.id=n.latest_version WHERE n.source_id=$1 AND n.url=ANY($2::text[])",
@@ -1045,21 +1075,36 @@ export class IngestionRunner {
             throw new Error("通知重定向路径不在栏目白名单");
           if (response.status === 304 && known?.latest_version) {
             counts.unchanged++;
-            if (!input.preview)
-              await transaction(this.pool, (client) =>
-                refreshExtraction(client, known.id),
-              );
-            if (!input.preview)
+            if (!input.preview) {
+              await transaction(this.pool, async (client) => {
+                const current = (
+                  await client.query<{
+                    latest_version: string | null;
+                    article: Article | null;
+                  }>(
+                    "SELECT n.latest_version,v.article FROM ingestion_notices n LEFT JOIN ingestion_versions v ON v.id=n.latest_version WHERE n.id=$1 FOR UPDATE OF n",
+                    [known.id],
+                  )
+                ).rows[0];
+                if (current?.latest_version && current.article)
+                  await syncNoticeAttachmentsBeforeDownload(
+                    client,
+                    source,
+                    known.id,
+                    current.latest_version,
+                    current.article,
+                    { invalidateOnVersionChange: false },
+                  );
+                await refreshExtraction(client, known.id);
+              });
               await this.pool.query(
                 "UPDATE ingestion_notices SET fetched_at=now(),health='available' WHERE id=$1",
                 [known.id],
               );
-            if (!input.preview)
               await lock.query(
                 "INSERT INTO ingestion_notice_channels(notice_id,source_id,channel_id) VALUES($1,$2,$3) ON CONFLICT(notice_id,source_id,channel_id) DO UPDATE SET last_discovered_at=now()",
                 [known.id, source.id, channel.id],
               );
-            if (!input.preview)
               await checkNoticeAttachments(
                 this.pool,
                 fetcher,
@@ -1067,6 +1112,7 @@ export class IngestionRunner {
                 (bytes, mediaType) =>
                   this.attachmentParser(bytes, mediaType, { signal }),
               );
+            }
           } else {
             if (response.status !== 200)
               throw new Error(

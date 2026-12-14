@@ -1,4 +1,12 @@
+import { sourceById } from "@hehuoda/sicau-connectors/notices";
 import { dateRange } from "./runner.js";
+import {
+  attachmentFetchMode,
+  isAttachmentAutoFetchItem,
+  resolveArticleAttachmentPlan,
+  usesSharedAttachmentWindow,
+} from "./attachment-store.js";
+
 describe("扫描日期配置", () => {
   it("默认近90天按北京时间计算", () =>
     expect(
@@ -14,4 +22,80 @@ describe("扫描日期配置", () => {
   ])("无效或超范围日期拒绝", (from, to) =>
     expect(() => dateRange({ sourceId: "life-sciences", from, to })).toThrow(),
   );
+});
+
+describe("附件自动抓取模式单一真源策略", () => {
+  const economics = sourceById("economics");
+  const foodScience = sourceById("food-science");
+  const prevFull = process.env.INGESTION_ATTACHMENTS_ENABLED;
+  const prevStatic = process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED;
+
+  afterEach(() => {
+    if (prevFull === undefined) delete process.env.INGESTION_ATTACHMENTS_ENABLED;
+    else process.env.INGESTION_ATTACHMENTS_ENABLED = prevFull;
+    if (prevStatic === undefined)
+      delete process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED;
+    else process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED = prevStatic;
+  });
+
+  it("四种环境开关组合与首期仅economics语义一致", () => {
+    delete process.env.INGESTION_ATTACHMENTS_ENABLED;
+    delete process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED;
+    expect(attachmentFetchMode(economics)).toBe("static-embedded-pdf");
+    expect(attachmentFetchMode(foodScience)).toBe("off");
+    expect(usesSharedAttachmentWindow()).toBe(false);
+
+    process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED = "false";
+    expect(attachmentFetchMode(economics)).toBe("off");
+    expect(usesSharedAttachmentWindow()).toBe(false);
+
+    process.env.INGESTION_ATTACHMENTS_ENABLED = "false";
+    expect(attachmentFetchMode(economics)).toBe("off");
+    expect(usesSharedAttachmentWindow()).toBe(false);
+
+    process.env.INGESTION_ATTACHMENTS_ENABLED = "true";
+    expect(attachmentFetchMode(economics)).toBe("full");
+    expect(attachmentFetchMode(foodScience)).toBe("full");
+    expect(usesSharedAttachmentWindow()).toBe(true);
+  });
+
+  it("resolveArticleAttachmentPlan 严格区分内嵌标记，拒绝历史快照或锚点伪造内嵌", () => {
+    delete process.env.INGESTION_ATTACHMENTS_ENABLED;
+    delete process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED;
+    const staticPdf = `https://${economics.host}/__local/A/BB/CC/rules.pdf`;
+    const anchorPdf = `https://${economics.host}/__local/A/BB/CC/anchor_only.pdf`;
+    const jspUrl = `https://${economics.host}/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=1`;
+    const removedUrl = `https://${economics.host}/__local/A/BB/CC/removed.pdf`;
+    const plan = resolveArticleAttachmentPlan(
+      {
+        paragraphs: [],
+        attachments: [
+          { title: "小班辩论赛通知", url: staticPdf, embedded: true },
+          { title: "小班辩论赛通知", url: anchorPdf },
+          { title: "小班辩论赛通知", url: jspUrl },
+          { title: "奖学金评选通知", url: `https://${economics.host}/__local/A/BB/CC/manual.pdf`, embedded: true },
+        ],
+      },
+      [removedUrl],
+    );
+    expect(plan).toEqual([
+      { url: staticPdf, title: "小班辩论赛通知", embedded: true, eligibility: "eligible" },
+      { url: anchorPdf, title: "小班辩论赛通知", embedded: false, eligibility: "manual" },
+      { url: jspUrl, title: "小班辩论赛通知", embedded: false, eligibility: "manual" },
+      {
+        url: `https://${economics.host}/__local/A/BB/CC/manual.pdf`,
+        title: "奖学金评选通知",
+        embedded: true,
+        eligibility: "manual",
+      },
+      { url: removedUrl, title: "赛事规则附件", embedded: false, eligibility: "manual" },
+    ]);
+    expect(plan.map((item) => isAttachmentAutoFetchItem(economics, item))).toEqual([
+      true,
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
 });

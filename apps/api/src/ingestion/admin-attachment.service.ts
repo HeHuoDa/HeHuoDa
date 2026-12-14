@@ -7,9 +7,11 @@ import {
 } from "@nestjs/common";
 import { Cron } from "@nestjs/schedule";
 import { randomUUID } from "node:crypto";
+import { sourceById, type Article } from "@hehuoda/sicau-connectors/notices";
 import { DatabaseService } from "../database/database.service.js";
 import type { AdminContext } from "../admin/admin.service.js";
 import { AdminIngestionOperation } from "./admin-ingestion-operation.js";
+import { assertAttachmentRecheckAllowed } from "./attachment-store.js";
 import type {
   AttachmentCommandDto,
   IngestionPageQueryDto,
@@ -166,9 +168,19 @@ export class AdminAttachmentService implements BeforeApplicationShutdown {
         { operation, attachmentId, versionId, baseline: command.baseline },
         async (client) => {
           const row = (
-            await client.query(
-              `SELECT a.id,a.notice_id,a.latest_version,n.evidence_revision,n.evidence_state
+            await client.query<{
+              id: string;
+              notice_id: string;
+              canonical_url: string;
+              latest_version: string | null;
+              source_id: string;
+              evidence_revision: number;
+              evidence_state: string;
+              article: Article | null;
+            }>(
+              `SELECT a.id,a.notice_id,a.canonical_url,a.latest_version,n.source_id,n.evidence_revision,n.evidence_state,v.article
            FROM ingestion_attachments a JOIN ingestion_notices n ON n.id=a.notice_id
+           LEFT JOIN ingestion_versions v ON v.id=n.latest_version
            WHERE a.id=$1 FOR UPDATE OF n,a`,
               [attachmentId],
             )
@@ -176,6 +188,19 @@ export class AdminAttachmentService implements BeforeApplicationShutdown {
           if (!row) throw new NotFoundException();
           if (row.evidence_revision !== command.baseline)
             throw new ConflictException("附件证据基线已变化");
+          if (operation === "recheck") {
+            try {
+              assertAttachmentRecheckAllowed(
+                sourceById(row.source_id),
+                row.canonical_url,
+                row.article,
+              );
+            } catch (error) {
+              throw new ConflictException(
+                error instanceof Error ? error.message : "附件不允许重查",
+              );
+            }
+          }
           if (operation === "reparse") {
             const existing = await client.query(
               "SELECT id,body FROM ingestion_attachment_versions WHERE id=$1 AND attachment_id=$2 FOR UPDATE",

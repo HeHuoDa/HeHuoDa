@@ -4,12 +4,14 @@ import {
   defaultLimits,
   sourceById,
   normalizeAttachmentUrl,
+  normalizeStaticEmbeddedPdfUrl,
   classifyAttachment,
   attachmentExtractorVersion,
   AttachmentParseError,
   decodeHtml,
   type Article,
   type AttachmentMediaType,
+  type HttpLimits,
 } from "@hehuoda/sicau-connectors/notices";
 import { parseAttachmentIsolated } from "./attachment-parser.js";
 import { reserveAttachmentNetworkRequest } from "./attachment-budget.js";
@@ -20,6 +22,11 @@ import {
   readAttachmentVersionForReparse,
   persistAttachmentReparseRevision,
   resolveArticleAttachmentPlan,
+  attachmentFetchMode,
+  usesSharedAttachmentWindow,
+  isAttachmentAutoFetchItem,
+  assertAttachmentRecheckAllowed,
+  type AttachmentPlanRow,
 } from "./attachment-store.js";
 import type { IsolatedAttachmentResult } from "./attachment-parser.js";
 
@@ -29,6 +36,27 @@ type AttachmentParser = (
   options?: { signal?: AbortSignal },
 ) => Promise<IsolatedAttachmentResult>;
 
+function isAttachmentItemUnfinished(
+  existing: AttachmentPlanRow | undefined,
+  latestVersion: string,
+): boolean {
+  if (!existing) return true;
+  if (existing.status === "pending" || existing.status === "stale") return true;
+  if (existing.status === "blocked")
+    return (
+      existing.latestNoticeVersion !== latestVersion &&
+      existing.discoveredVersion !== latestVersion
+    );
+  if (existing.status === "needs-review")
+    return (
+      existing.errorCode === "attachment-verification-required" ||
+      existing.lastCheckedAt === null ||
+      (existing.discoveredVersion !== latestVersion &&
+        existing.latestNoticeVersion !== latestVersion)
+    );
+  return !existing.latestAttachmentVersionId;
+}
+
 /** Called only while the scanner owns the global network lock and shared fetcher. */
 export async function checkNoticeAttachments(
   pool: Pool,
@@ -37,7 +65,8 @@ export async function checkNoticeAttachments(
   parse = parseAttachmentIsolated,
   onlyUrl?: string,
 ) {
-  if (process.env.INGESTION_ATTACHMENTS_ENABLED !== "true") return;
+  const mode = attachmentFetchMode(fetcher.source);
+  if (mode === "off") return;
   const row = (
     await pool.query(
       "SELECT n.latest_version,v.article FROM ingestion_notices n JOIN ingestion_versions v ON v.id=n.latest_version WHERE n.id=$1",
@@ -47,18 +76,35 @@ export async function checkNoticeAttachments(
   if (!row) throw new Error("附件来源通知不存在");
   const article = row.article as Article;
   const known = await readAttachmentPlan(pool, { noticeId, limit: 1000 });
+  const knownByUrl = new Map(known.map((a) => [a.url, a]));
   const plan = resolveArticleAttachmentPlan(
     article,
-    known.map((a) => a.url),
+    mode === "full" ? known.map((a) => a.url) : [],
   );
-  for (const { url, eligibility } of plan) {
-    if (onlyUrl && url !== onlyUrl) continue;
+  const candidates = plan.filter((item) => {
+    if (onlyUrl && item.url !== onlyUrl) return false;
+    if (mode === "full") return true;
+    if (item.eligibility === "blocked") return knownByUrl.has(item.url);
+    return isAttachmentAutoFetchItem(fetcher.source, item);
+  });
+  const hasUnfinished =
+    !onlyUrl &&
+    candidates.some((item) =>
+      isAttachmentItemUnfinished(knownByUrl.get(item.url), row.latest_version),
+    );
+  const ordered = hasUnfinished
+    ? candidates.filter((item) =>
+        isAttachmentItemUnfinished(knownByUrl.get(item.url), row.latest_version),
+      )
+    : candidates;
+  for (const { url, eligibility } of ordered) {
     // No remote bytes or personal list summaries are retained on a denied title/context.
     if (eligibility !== "eligible") {
-      if (known.some((a) => a.url === url))
+      const existing = knownByUrl.get(url);
+      if (existing)
         await markAttachmentNeedsReview(
           pool,
-          known.find((a) => a.url === url)!.attachmentId,
+          existing.attachmentId,
           eligibility === "blocked"
             ? "applicant-list"
             : "manual-classification",
@@ -84,24 +130,37 @@ export async function checkNoticeAttachments(
     }
     let canonical: string;
     try {
-      canonical = normalizeAttachmentUrl(url, fetcher.source);
+      canonical =
+        mode === "static-embedded-pdf"
+          ? normalizeStaticEmbeddedPdfUrl(url, fetcher.source)
+          : normalizeAttachmentUrl(url, fetcher.source);
     } catch {
-      await persistAttachment(pool, {
-        noticeId,
-        noticeVersion: row.latest_version,
-        url,
-        mediaType: "application/octet-stream",
-        extractorVersion: attachmentExtractorVersion,
-        status: "needs-review",
-        segments: [],
-        body: new Uint8Array(),
-        persistContent: false,
-        errorCode: "unapproved-attachment-url",
-      });
+      const existing = knownByUrl.get(url);
+      if (existing)
+        await markAttachmentNeedsReview(
+          pool,
+          existing.attachmentId,
+          "unapproved-attachment-url",
+        );
+      else
+        await persistAttachment(pool, {
+          noticeId,
+          noticeVersion: row.latest_version,
+          url,
+          mediaType: "application/octet-stream",
+          extractorVersion: attachmentExtractorVersion,
+          status: "needs-review",
+          segments: [],
+          body: new Uint8Array(),
+          persistContent: false,
+          errorCode: "unapproved-attachment-url",
+        });
       continue;
     }
     try {
-      const response = await fetcher.getAttachment(canonical);
+      const response = await fetcher.getAttachment(canonical, {
+        staticEmbeddedPdf: mode === "static-embedded-pdf",
+      });
       if (response.status !== 200)
         throw new AttachmentParseError(
           "attachment-http-status",
@@ -136,6 +195,11 @@ export async function checkNoticeAttachments(
           "附件不是受支持的PDF或DOCX，需人工核对",
         );
       }
+      if (mode === "static-embedded-pdf" && mediaType !== "application/pdf")
+        throw new AttachmentParseError(
+          "unsupported-attachment-type",
+          "静态内嵌附件仅支持PDF，需人工核对",
+        );
       const result = await parse(response.body, mediaType);
       await persistAttachment(pool, {
         noticeId,
@@ -154,8 +218,10 @@ export async function checkNoticeAttachments(
         "code" in error &&
         typeof error.code === "string"
           ? error.code
-          : "attachment-fetch-or-parse-failed";
-      const existing = known.find((a) => a.url === canonical);
+          : error instanceof Error && error.message.includes("重定向")
+            ? "unapproved-attachment-url"
+            : "attachment-fetch-or-parse-failed";
+      const existing = knownByUrl.get(canonical) ?? knownByUrl.get(url);
       if (existing)
         await markAttachmentNeedsReview(pool, existing.attachmentId, code);
       else
@@ -187,6 +253,10 @@ export class AttachmentRunner {
   constructor(
     private readonly pool: Pool,
     private readonly parse: AttachmentParser = parseAttachmentIsolated,
+    private readonly fetcherFactory: (
+      source: ReturnType<typeof sourceById>,
+      limits: HttpLimits,
+    ) => BoundedFetcher = (source, limits) => new BoundedFetcher(source, limits),
   ) {}
   private async locked<T>(
     id: string,
@@ -198,6 +268,7 @@ export class AttachmentRunner {
       latest_version: string;
       notice_version: string;
       evidence_revision: number;
+      article: Article | null;
     }) => Promise<T>,
   ) {
     const client = await this.pool.connect();
@@ -209,7 +280,11 @@ export class AttachmentRunner {
         throw new Error("附件运行冲突");
       const row = (
         await client.query(
-          "SELECT a.*,n.source_id,n.latest_version AS notice_version,n.evidence_revision FROM ingestion_attachments a JOIN ingestion_notices n ON n.id=a.notice_id WHERE a.id=$1",
+          `SELECT a.*,n.source_id,n.latest_version AS notice_version,n.evidence_revision,v.article
+             FROM ingestion_attachments a
+             JOIN ingestion_notices n ON n.id=a.notice_id
+             LEFT JOIN ingestion_versions v ON v.id=n.latest_version
+            WHERE a.id=$1`,
           [id],
         )
       ).rows[0];
@@ -226,8 +301,8 @@ export class AttachmentRunner {
   }
   async recheck(id: string, expected?: number, signal?: AbortSignal) {
     return this.locked(id, expected, async (row) => {
-      if (process.env.INGESTION_ATTACHMENTS_ENABLED !== "true")
-        throw new Error("附件提取已关闭");
+      const source = sourceById(row.source_id);
+      assertAttachmentRecheckAllowed(source, row.canonical_url, row.article);
       const enabled = (
         await this.pool.query(
           "SELECT enabled FROM ingestion_sources WHERE id=$1",
@@ -235,23 +310,22 @@ export class AttachmentRunner {
         )
       ).rows[0]?.enabled;
       if (enabled === false) throw new Error("来源已停止");
-      const source = sourceById(row.source_id);
-      const fetcher = new BoundedFetcher(source, {
+      const fetcher = this.fetcherFactory(source, {
         ...defaultLimits,
         requests: 10,
         signal,
-        beforeRequest: () => reserveAttachmentNetworkRequest(this.pool),
+        beforeRequest: usesSharedAttachmentWindow()
+          ? () => reserveAttachmentNetworkRequest(this.pool)
+          : undefined,
       });
       await fetcher.checkRobots();
       // Explicit rechecks use the same safety gates as scheduled scans.
-      if (process.env.INGESTION_ATTACHMENTS_ENABLED !== "true")
-        throw new Error("附件提取已关闭");
+      assertAttachmentRecheckAllowed(source, row.canonical_url, row.article);
       await checkNoticeAttachments(
         this.pool,
         fetcher,
         row.notice_id,
-        (bytes, mediaType) =>
-          parseAttachmentIsolated(bytes, mediaType, { signal }),
+        (bytes, mediaType) => this.parse(bytes, mediaType, { signal }),
         row.canonical_url,
       );
       return { attachmentId: id, usage: fetcher.usage };
