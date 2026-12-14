@@ -22,7 +22,7 @@ export interface Article {
   publishedAt: string | null;
   text: string;
   paragraphs: string[];
-  attachments: { title: string; url: string }[];
+  attachments: { title: string; url: string; embedded?: boolean }[];
 }
 export interface Evidence {
   field: string;

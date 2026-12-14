@@ -4,6 +4,8 @@ import {
   BoundedFetcher,
   defaultLimits,
   normalizeUrl,
+  normalizeStaticEmbeddedPdfUrl,
+  isStaticEmbeddedPdfUrl,
   publicAddress,
   parseRobots,
   robotsAllowed,
@@ -316,5 +318,53 @@ describe("有边界的 HTTP 采集", () => {
     ]);
     await blocked.fetcher.checkRobots();
     await expect(blocked.fetcher.get(url)).rejects.toThrow("验证码");
+  });
+  it("静态内嵌PDF守卫校验全锚定路径并拒绝非追踪查询串，下载严禁重定向到download.jsp", async () => {
+    const economics = sources.find((s) => s.id === "economics")!;
+    const valid = "https://jjxy.sicau.edu.cn/__local/A/BB/CC/rules_1.pdf";
+    expect(
+      normalizeStaticEmbeddedPdfUrl(`${valid}?utm_source=test#top`, economics),
+    ).toBe(valid);
+    expect(isStaticEmbeddedPdfUrl(valid, economics)).toBe(true);
+    for (const bad of [
+      "https://other.test/__local/A/BB/CC/rules_1.pdf",
+      "https://jjxy.sicau.edu.cn:8443/__local/A/BB/CC/rules_1.pdf",
+      "https://user@jjxy.sicau.edu.cn/__local/A/BB/CC/rules_1.pdf",
+      "https://jjxy.sicau.edu.cn/__local/A/rules_1.pdf",
+      "https://jjxy.sicau.edu.cn/__local/A/BB/CC/rules_1.pdf?foo=1",
+      "https://jjxy.sicau.edu.cn/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=1",
+    ]) {
+      expect(() => normalizeStaticEmbeddedPdfUrl(bad, economics)).toThrow();
+      expect(isStaticEmbeddedPdfUrl(bad, economics)).toBe(false);
+    }
+
+    let time = 0;
+    const requested: string[] = [];
+    const transport = jest.fn<Transport>(async (target) => {
+      requested.push(target.toString());
+      if (target.pathname === "/robots.txt") return response(404);
+      return response(302, "", {
+        location:
+          "https://jjxy.sicau.edu.cn/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=1",
+      });
+    });
+    const staticFetcher = new BoundedFetcher(
+      economics,
+      defaultLimits,
+      transport,
+      () => time,
+      async (ms) => {
+        time += ms;
+      },
+    );
+    await staticFetcher.checkRobots();
+    await expect(
+      staticFetcher.getAttachment(valid, { staticEmbeddedPdf: true }),
+    ).rejects.toThrow("重定向");
+    expect(requested).toEqual([
+      "https://jjxy.sicau.edu.cn/robots.txt",
+      valid,
+    ]);
+    expect(requested.some((u) => u.includes("download.jsp"))).toBe(false);
   });
 });

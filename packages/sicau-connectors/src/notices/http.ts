@@ -128,19 +128,44 @@ export function parseDnsOverrides(
       throw new Error("来源公网 DNS 配置含非白名单域名或危险地址");
   return parsed as Record<string, string[]>;
 }
-export function normalizeUrl(value: string, source: Source): string {
-  const url = safeUrl(value, source);
+export function stripTrackingParams(url: URL): URL {
+  url.hash = "";
   for (const key of [...url.searchParams.keys()])
     if (/^utm_(source|medium|campaign|term|content)$/i.test(key))
       url.searchParams.delete(key);
-  return url.toString();
+  return url;
 }
+export function normalizeUrl(value: string, source: Source): string {
+  return stripTrackingParams(safeUrl(value, source)).toString();
+}
+export const STATIC_EMBEDDED_PDF_PATH_PATTERN =
+  /^\/__local\/[0-9A-F]\/[0-9A-F]{2}\/[0-9A-F]{2}\/[A-Za-z0-9_]+\.pdf$/;
+
+export function normalizeStaticEmbeddedPdfUrl(
+  value: string,
+  source: Source,
+): string {
+  const canonical = normalizeAttachmentUrl(value, source);
+  const url = new URL(canonical);
+  if (
+    !STATIC_EMBEDDED_PDF_PATH_PATTERN.test(url.pathname) ||
+    url.search !== ""
+  )
+    throw new Error("请求 URL 不在同源静态内嵌 PDF 白名单");
+  return canonical;
+}
+
+export function isStaticEmbeddedPdfUrl(value: string, source: Source): boolean {
+  try {
+    normalizeStaticEmbeddedPdfUrl(value, source);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function normalizeAttachmentUrl(value: string, source: Source): string {
-  const url = safeUrl(value, source, true);
-  for (const key of [...url.searchParams.keys()])
-    if (/^utm_(source|medium|campaign|term|content)$/i.test(key))
-      url.searchParams.delete(key);
-  return url.toString();
+  return stripTrackingParams(safeUrl(value, source, true)).toString();
 }
 export function decodeHtml(body: Uint8Array, contentType = ""): string {
   const head = new TextDecoder("latin1").decode(body.subarray(0, 2048));
@@ -318,9 +343,13 @@ export class BoundedFetcher {
     value: string,
     headers: Record<string, string> = {},
     attachment = false,
+    staticEmbeddedPdf = false,
   ): Promise<ByteFetchResult & { rawBody: Uint8Array }> {
-    let url = safeUrl(value, this.source, attachment);
-    const byteLimit = attachment ? 5 * 1024 * 1024 : this.limits.bytes;
+    let url = staticEmbeddedPdf
+      ? new URL(normalizeStaticEmbeddedPdfUrl(value, this.source))
+      : safeUrl(value, this.source, attachment);
+    const byteLimit =
+      attachment || staticEmbeddedPdf ? 5 * 1024 * 1024 : this.limits.bytes;
     let redirects = 0;
     let retries = 0;
     while (true) {
@@ -380,6 +409,7 @@ export class BoundedFetcher {
       }
       if (res.body.byteLength > byteLimit) throw new Error("响应体超过上限");
       if ([301, 302, 303, 307, 308].includes(res.status)) {
+        if (staticEmbeddedPdf) throw new Error("静态内嵌 PDF 禁止重定向");
         if (++redirects > 3 || !res.headers.location)
           throw new Error("异常重定向");
         url = safeUrl(
@@ -490,15 +520,21 @@ export class BoundedFetcher {
       url: result.url,
     };
   }
-  async getAttachment(value: string): Promise<ByteFetchResult> {
+  async getAttachment(
+    value: string,
+    options?: { staticEmbeddedPdf?: boolean },
+  ): Promise<ByteFetchResult> {
     if (!this.robots) throw new Error("采集前必须核对 robots.txt");
+    const staticEmbeddedPdf = options?.staticEmbeddedPdf === true;
     const result = await this.responseBytes(
       value,
       {
-        Accept:
-          "application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        Accept: staticEmbeddedPdf
+          ? "application/pdf"
+          : "application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       },
       true,
+      staticEmbeddedPdf,
     );
     return {
       status: result.status,

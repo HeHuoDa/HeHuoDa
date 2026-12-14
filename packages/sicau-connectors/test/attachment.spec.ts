@@ -273,4 +273,41 @@ describe("官方通知附件识别与文本提取", () => {
       }),
     ).rejects.toThrow("体积超限");
   });
+
+  it("内嵌PDF精确扩词覆盖赛事正例并排除日常、工作通知与名单信号，普通链接不扩词", () => {
+    for (const title of [
+      "关于举办经济学院2026年“经世致用”小班辩论赛的通知",
+      "商业银行模拟经营对抗赛通知",
+      "关于开展第二十届“挑战杯”竞赛院内预选赛的通知",
+      "校运动会报名通知",
+      "篮球联赛规程",
+    ]) {
+      expect(attachmentEligibility(title, "", { embedded: true })).toBe(
+        "eligible",
+      );
+    }
+
+    for (const title of [
+      "关于2026年本科生奖学金评选的通知",
+      "新生班团委选举通知",
+      "食品质量与安全专业工程教育认证工作通知",
+      "创新创业工作通知",
+      "辩论赛志愿者工作通知",
+      "辩论赛志愿者招募通知",
+    ]) {
+      expect(attachmentEligibility(title, "", { embedded: true })).toBe(
+        "manual",
+      );
+    }
+
+    // 合并标题含名单拒绝信号时，名单永远优先于赛事词。
+    expect(
+      attachmentEligibility("参赛名单.pdf\n辩论赛通知", "", { embedded: true }),
+    ).toBe("blocked");
+
+    // 普通锚点不开启内嵌扩词，避免全量模式意外新增 download.jsp 命中。
+    expect(attachmentEligibility("小班辩论赛通知", "")).toBe("manual");
+    expect(attachmentEligibility("校运动会报名通知", "")).toBe("manual");
+    expect(attachmentEligibility("篮球联赛规程", "")).toBe("manual");
+  });
 });

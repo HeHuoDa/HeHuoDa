@@ -48,10 +48,19 @@ const forbiddenListWords =
  */
 const sensitiveContextWords =
   /个人资料|学生明细|人员明细|获奖名单|晋级名单|入围名单|身份证号|联系方式/;
+const defaultCompetitionWords = /竞赛|比赛|大赛|挑战杯|创新创业|互联网\s*\+/;
+const defaultRuleWords = /规则|章程|通知|方案|指南|细则|办法|要求/;
+const embeddedCompetitionWords =
+  /竞赛|比赛|大赛|挑战杯|互联网\s*\+|辩论赛|对抗赛|选拔赛|预选赛|技能赛|演讲比赛|邀请赛|公开赛|锦标赛|联赛|擂台赛|挑战赛|运动会/;
+const embeddedRuleWords = /规则|章程|通知|方案|指南|细则|办法|要求|规程/;
+const embeddedExcludedWords =
+  /志愿者|志愿服务|志愿活动|招新|纳新|招聘|招募|选举|换届|奖学金|助学金|工作通知|工作安排|认证工作/;
+
 export type AttachmentEligibility = "eligible" | "blocked" | "manual";
 export function attachmentEligibility(
   title: string,
   contextText: string,
+  options?: { embedded?: boolean },
 ): AttachmentEligibility {
   if (
     forbiddenListWords.test(title) ||
@@ -60,11 +69,17 @@ export function attachmentEligibility(
     bodyPublishesApplicantList(contextText)
   )
     return "blocked";
+  const combined = `${title} ${contextText}`;
+  if (options?.embedded) {
+    if (embeddedExcludedWords.test(combined)) return "manual";
+    return embeddedCompetitionWords.test(combined) &&
+      embeddedRuleWords.test(combined)
+      ? "eligible"
+      : "manual";
+  }
   if (
-    /竞赛|比赛|大赛|挑战杯|创新创业|互联网\s*\+/.test(
-      `${title} ${contextText}`,
-    ) &&
-    /规则|章程|通知|方案|指南|细则|办法|要求/.test(`${title} ${contextText}`)
+    defaultCompetitionWords.test(combined) &&
+    defaultRuleWords.test(combined)
   )
     return "eligible";
   return "manual";

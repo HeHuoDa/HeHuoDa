@@ -48,6 +48,8 @@ export interface Source {
   attachmentPaths?: readonly string[];
   /** 仅保留迁移前已支持的默认栏目启用语义；新来源不得沿用此标记。 */
   legacyDefaultEnabled?: boolean;
+  /** 仅在静态内嵌 PDF 模式下自动抓取同源静态内嵌正文 PDF；首期仅 economics 开启。 */
+  embeddedStaticPdfAutoFetch?: boolean;
 }
 
 export const sources: Source[] = [
@@ -901,19 +903,20 @@ export const sources: Source[] = [
     collegeId: "economics",
     publisher: "经济学院",
     host: "jjxy.sicau.edu.cn",
+    embeddedStaticPdfAutoFetch: true,
     attachmentPaths: [
       "^/system/_content/download\\.jsp$",
       "^/__local/[0-9A-F]/[0-9A-F]{2}/[0-9A-F]{2}/[A-Za-z0-9_]+\\.pdf$",
     ],
     listUrl: "https://jjxy.sicau.edu.cn/sylm/tzgg/xsl.htm",
-    version: "1",
+    version: "2",
     defaultChannelId: "default",
     channels: [
       {
         id: "default",
         listUrl: "https://jjxy.sicau.edu.cn/sylm/tzgg/xsl.htm",
         adapterId: "vsb-selectors",
-        version: "1",
+        version: "2",
         noticePath: "^/info/1074/\\d+\\.htm$",
         listPath: "^/sylm/tzgg/(?:xsl\\.htm|xsl/\\d+\\.htm)$",
         selectors: {
