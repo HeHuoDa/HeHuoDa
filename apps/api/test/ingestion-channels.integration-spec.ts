@@ -1269,4 +1269,426 @@ describe("多栏目任务、全局预算与公平持续扫描", () => {
     expect(manualRes.status).toBe("succeeded");
     expect(requests).toContain(url(2004));
   });
+
+  it("remaining=1不发空片且不推rotation_seq，requests=1零进展不推而报错栏目仍推进", async () => {
+    const requests: string[] = [];
+    const runner = scanner(
+      { [source.listUrl]: listing([100]), [second.listUrl]: listing([101]) },
+      requests,
+    );
+    // default 消耗 3 请求（robots + list + url(100)），剩 1 请求时不再为 students 发空片
+    await new ChannelRoundRunner(db.pool, runner, () => new Date(clock)).run({
+      requests: 4,
+      sliceRequests: 3,
+    });
+    expect(requests).not.toContain(second.listUrl);
+    const seqAfterRemain1 = (
+      await db.pool.query<{ id: string; rotation_seq: string }>(
+        "SELECT id, rotation_seq FROM ingestion_channels WHERE source_id=$1 ORDER BY id",
+        [source.id],
+      )
+    ).rows;
+    expect(seqAfterRemain1).toEqual([
+      { id: "default", rotation_seq: "1" },
+      { id: "students", rotation_seq: "0" },
+    ]);
+
+    // 次日 students（队首）优先
+    clock += 86400_000;
+    requests.length = 0;
+    await new ChannelRoundRunner(db.pool, runner, () => new Date(clock)).run({
+      requests: 3,
+      sliceRequests: 3,
+    });
+    expect(requests).toContain(second.listUrl);
+    expect(requests).not.toContain(source.listUrl);
+
+    // requests=1 极值零进展（仅 robots.txt，pages=0）不推进队首 rotation_seq
+    await db.pool.query(
+      "UPDATE ingestion_channels SET rotation_seq=0 WHERE source_id=$1",
+      [source.id],
+    );
+    clock += 86400_000;
+    await new ChannelRoundRunner(db.pool, runner, () => new Date(clock)).run({
+      requests: 1,
+      sliceRequests: 1,
+    });
+    const seqAfterZero = (
+      await db.pool.query<{ id: string; rotation_seq: string }>(
+        "SELECT id, rotation_seq FROM ingestion_channels WHERE source_id=$1 ORDER BY id",
+        [source.id],
+      )
+    ).rows;
+    expect(seqAfterZero).toEqual([
+      { id: "default", rotation_seq: "0" },
+      { id: "students", rotation_seq: "0" },
+    ]);
+
+    // 报错栏目（failed>0）仍推进 rotation_seq，不卡死队首
+    clock += 86400_000;
+    const errRunner = scanner(
+      {
+        [source.listUrl]: "<html>结构失效</html>",
+        [second.listUrl]: listing([101]),
+      },
+      [],
+    );
+    await new ChannelRoundRunner(db.pool, errRunner, () => new Date(clock)).run(
+      {
+        requests: 6,
+        sliceRequests: 3,
+      },
+    );
+    const seqAfterErr = (
+      await db.pool.query<{ id: string; rotation_seq: string }>(
+        "SELECT id, rotation_seq FROM ingestion_channels WHERE source_id=$1 ORDER BY id",
+        [source.id],
+      )
+    ).rows;
+    expect(
+      Number(seqAfterErr.find((r) => r.id === "default")!.rotation_seq),
+    ).toBeGreaterThan(0);
+  });
+
+  it("stale附件轮转复读退避与最小3请求护栏，共享日预算耗尽及时中止", async () => {
+    const prevAttachments = process.env.INGESTION_ATTACHMENTS_ENABLED;
+    process.env.INGESTION_ATTACHMENTS_ENABLED = "true";
+    try {
+      const { persistArticle } = await import("../src/ingestion/store.js");
+      const { persistAttachment } =
+        await import("../src/ingestion/attachment-store.js");
+      const { extractArticle, parseCandidate } =
+        await import("@hehuoda/sicau-connectors/notices");
+      const { scheduledWindow } =
+        await import("../src/ingestion/schedule-window.js");
+      const seedStale = async (id: number, channelId: string) => {
+        const article = extractArticle(informationArticle, url(id), source);
+        const saved = await persistArticle(
+          db.pool,
+          source,
+          url(id),
+          {
+            status: 200,
+            headers: {},
+            body: Buffer.from(informationArticle),
+            html: informationArticle,
+            url: url(id),
+          },
+          article,
+          parseCandidate(article, url(id), []),
+          channelId,
+        );
+        const latestVersion = (
+          await db.pool.query<{ latest_version: string }>(
+            "SELECT latest_version FROM ingestion_notices WHERE id=$1",
+            [saved.noticeId],
+          )
+        ).rows[0]!.latest_version;
+        await persistAttachment(db.pool, {
+          noticeId: saved.noticeId,
+          noticeVersion: latestVersion,
+          url: `https://${source.host}/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=1`,
+          mediaType: "application/pdf",
+          extractorVersion: "test/1",
+          status: "extracted",
+          segments: [{ kind: "page", index: 1, text: "规则" }],
+          body: Buffer.from("%PDF-1.7\nrule"),
+          fetchedAt: new Date(clock),
+        });
+        await db.pool.query(
+          "UPDATE ingestion_attachments SET state='stale' WHERE notice_id=$1",
+          [saved.noticeId],
+        );
+      };
+      await seedStale(100, "default");
+      await seedStale(101, "students");
+      // 102 为 students 首页已入库且无待处理附件的通知，确保 Phase 1 students 仅耗 2 请求
+      const cleanHtml = informationArticle.replace(
+        /<a href="\/system\/_content\/download\.jsp[^"]*">[^<]*<\/a>/,
+        "",
+      );
+      const cleanArt = extractArticle(cleanHtml, url(102), source);
+      await persistArticle(
+        db.pool,
+        source,
+        url(102),
+        {
+          status: 200,
+          headers: {},
+          body: Buffer.from(cleanHtml),
+          html: cleanHtml,
+          url: url(102),
+        },
+        cleanArt,
+        parseCandidate(cleanArt, url(102), []),
+        "students",
+      );
+
+      const requests: string[] = [];
+      const transportRunner = new IngestionRunner(
+        db.pool,
+        (s, l) =>
+          new BoundedFetcher(
+            s,
+            l,
+            async (u) => {
+              requests.push(u.toString());
+              if (u.pathname === "/robots.txt")
+                return {
+                  status: 404,
+                  headers: {} as Record<string, string>,
+                  body: new Uint8Array(),
+                };
+              if (u.pathname.endsWith("download.jsp"))
+                return {
+                  status: 200,
+                  headers: { "content-type": "application/pdf" } as Record<
+                    string,
+                    string
+                  >,
+                  body: Buffer.from("%PDF-1.7\nrule"),
+                };
+              return {
+                status: 200,
+                headers: {} as Record<string, string>,
+                body: Buffer.from(
+                  u.toString() === source.listUrl
+                    ? "<html>结构失效</html>"
+                    : u.toString() === second.listUrl
+                      ? listing([102])
+                      : u.toString() === url(102)
+                        ? cleanHtml
+                        : informationArticle,
+                ),
+              };
+            },
+            () => clock,
+            async (ms) => {
+              clock += ms;
+            },
+          ),
+        () => new Date(clock),
+        async (_bytes, mediaType) => ({
+          mediaType,
+          extractorVersion: "test/1",
+          status: "extracted",
+          segments: [{ kind: "page", index: 1, text: "规则" }],
+        }),
+      );
+
+      // 1. remaining=2 (<3) 时不发 stale 附件片（default 2 请求失败退避 + students 2 请求 = 4）
+      await new ChannelRoundRunner(
+        db.pool,
+        transportRunner,
+        () => new Date(clock),
+      ).run({ requests: 6, sliceRequests: 4 });
+      expect(requests.some((u) => u.includes("download.jsp"))).toBe(false);
+
+      // 2. 新一日重置轮（default 仍在 backoff_until 期内或再次在 Phase 1 退避），剩余>=3：
+      //    Phase 1 刚退避的 default 不得进入 stale 轮转，仅 students 附件被刷新
+      await db.pool.query(
+        "TRUNCATE ingestion_rounds, ingestion_scan_tasks, ingestion_runs CASCADE",
+      );
+      await db.pool.query(
+        "UPDATE ingestion_channels SET backoff_until=NULL,failure_count=0 WHERE source_id=$1",
+        [source.id],
+      );
+      await db.pool.query("TRUNCATE ingestion_network_windows");
+      requests.length = 0;
+      await new ChannelRoundRunner(
+        db.pool,
+        transportRunner,
+        () => new Date(clock),
+      ).run({ requests: 10, sliceRequests: 4 });
+      expect(requests.filter((u) => u.includes("download.jsp"))).toHaveLength(
+        1,
+      );
+      const attStates = (
+        await db.pool.query<{ url: string; state: string }>(
+          "SELECT n.url, a.state FROM ingestion_attachments a JOIN ingestion_notices n ON n.id=a.notice_id ORDER BY n.url",
+        )
+      ).rows;
+      expect(attStates).toEqual([
+        { url: url(100), state: "stale" },
+        { url: url(101), state: "extracted" },
+      ]);
+
+      // 3. 共享日预算耗尽时立即中止，0 请求不空转
+      await db.pool.query(
+        "TRUNCATE ingestion_rounds, ingestion_scan_tasks, ingestion_runs CASCADE",
+      );
+      await db.pool.query(
+        "UPDATE ingestion_channels SET backoff_until=NULL,failure_count=0 WHERE source_id=$1",
+        [source.id],
+      );
+      const { dueAt } = scheduledWindow(new Date(clock));
+      await db.pool.query(
+        "INSERT INTO ingestion_network_windows(due_at,requests) VALUES($1,200) ON CONFLICT(due_at) DO UPDATE SET requests=200",
+        [dueAt],
+      );
+      requests.length = 0;
+      const exhausted = await new ChannelRoundRunner(
+        db.pool,
+        transportRunner,
+        () => new Date(clock),
+      ).run({ requests: 200, sliceRequests: 10 });
+      expect(exhausted.status).toBe("partial");
+      expect(requests).toHaveLength(0);
+      expect(
+        (
+          await db.pool.query<{ n: number }>(
+            "SELECT count(*)::int AS n FROM ingestion_scan_tasks",
+          )
+        ).rows[0]!.n,
+      ).toBe(0);
+    } finally {
+      if (prevAttachments === undefined)
+        delete process.env.INGESTION_ATTACHMENTS_ENABLED;
+      else process.env.INGESTION_ATTACHMENTS_ENABLED = prevAttachments;
+    }
+  });
+
+  it("Phase 2 attempted去重且收尾补标不误标缺席栏目，26启用栏目在200请求内完成fresh并推进backfill", async () => {
+    // 1. 缺席未执行的栏目不得在次轮被误标为 succeeded
+    const runner = scanner(
+      { [source.listUrl]: listing([100]), [second.listUrl]: listing([101]) },
+      [],
+    );
+    const round1 = await new ChannelRoundRunner(
+      db.pool,
+      runner,
+      () => new Date(clock),
+    ).run({ requests: 3, sliceRequests: 3 });
+    expect(round1.status).toBe("partial");
+    clock += 86400_000;
+    const round2 = await new ChannelRoundRunner(
+      db.pool,
+      runner,
+      () => new Date(clock),
+    ).run({ requests: 40, sliceRequests: 4 });
+    expect(round2.status).toBe("succeeded");
+    const r1Row = (
+      await db.pool.query<{ status: string; finished_at: Date | null }>(
+        "SELECT status, finished_at FROM ingestion_rounds WHERE id=$1",
+        [round1.roundId],
+      )
+    ).rows[0]!;
+    expect(r1Row).toEqual({ status: "partial", finished_at: null });
+
+    // 2. Phase 2 pending 任务片 partial 后同轮不重复命中
+    const { channelFingerprint } =
+      await import("../src/ingestion/channel-store.js");
+    const partialRevisitId = "55555555-5555-4555-8555-555555555555";
+    await db.pool.query(
+      "INSERT INTO ingestion_scan_tasks(id,source_id,channel_id,phase,from_date,to_date,config_hash,cursor,status) VALUES($1,$2,'default','revisit','2026-08-01','2026-10-29',$3,$4,'partial')",
+      [
+        partialRevisitId,
+        source.id,
+        channelFingerprint(source, original[0]!),
+        JSON.stringify({
+          pages: [],
+          pending: [
+            {
+              url: url(100),
+              title: "2026年测试竞赛100",
+              publishedAt: "2026-10-08",
+            },
+            {
+              url: url(102),
+              title: "2026年测试竞赛102",
+              publishedAt: "2026-10-08",
+            },
+          ],
+          seen: [],
+        }),
+      ],
+    );
+    clock += 86400_000;
+    await new ChannelRoundRunner(db.pool, runner, () => new Date(clock)).run({
+      requests: 30,
+      sliceRequests: 2,
+    });
+    expect(
+      (
+        await db.pool.query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM ingestion_runs WHERE task_id=$1",
+          [partialRevisitId],
+        )
+      ).rows[0]!.n,
+    ).toBe(1);
+
+    // 3. 26 启用栏目（>24）在 200 请求内全量完成 fresh 并推进 Phase 2 backfill
+    const extraChannels: Channel[] = Array.from({ length: 24 }, (_, i) => ({
+      ...original[0]!,
+      id: `ch-${String(i + 1).padStart(2, "0")}`,
+      listUrl: `https://${source.host}/ch${i + 1}/notices.htm`,
+      listPath: `^/ch${i + 1}/(?:notices\\.htm|notices/\\d+\\.htm)$`,
+    }));
+    source.channels = [...original, second, ...extraChannels];
+    try {
+      await db.pool.query(
+        "TRUNCATE ingestion_sources, ingestion_rounds CASCADE",
+      );
+      await initializeSources(db.pool);
+      await db.pool.query(
+        "UPDATE ingestion_sources SET enabled=false WHERE id<>$1",
+        [source.id],
+      );
+      await db.pool.query(
+        "UPDATE ingestion_channels SET enabled=true,verification_status='verified',activated_on='2026-10-28' WHERE source_id=$1",
+        [source.id],
+      );
+      // 预置 1 条已知通知，各栏目首页仅消耗 robots + list = 2 请求（26 * 2 = 52 请求），余下预算推进 Phase 2 backfill
+      const { persistArticle } = await import("../src/ingestion/store.js");
+      const { extractArticle, parseCandidate } =
+        await import("@hehuoda/sicau-connectors/notices");
+      const art = extractArticle(informationArticle, url(100), source);
+      await persistArticle(
+        db.pool,
+        source,
+        url(100),
+        {
+          status: 200,
+          headers: {},
+          body: Buffer.from(informationArticle),
+          html: informationArticle,
+          url: url(100),
+        },
+        art,
+        parseCandidate(art, url(100), []),
+        "default",
+      );
+      const pages: Record<string, string> = Object.fromEntries(
+        source.channels.map((ch) => [ch.listUrl, listing([100])]),
+      );
+      const round26 = await new ChannelRoundRunner(
+        db.pool,
+        scanner(pages, []),
+        () => new Date(clock),
+      ).run({ requests: 200, sliceRequests: 10 });
+      expect(round26.requests).toBeLessThanOrEqual(200);
+      const r26Row = (
+        await db.pool.query<{
+          fresh_check_status: Record<string, { status: string }>;
+        }>("SELECT fresh_check_status FROM ingestion_rounds WHERE id=$1", [
+          round26.roundId,
+        ])
+      ).rows[0]!;
+      expect(Object.keys(r26Row.fresh_check_status)).toHaveLength(26);
+      expect(
+        Object.values(r26Row.fresh_check_status).every(
+          (v) => v.status === "checked",
+        ),
+      ).toBe(true);
+      expect(
+        (
+          await db.pool.query<{ n: number }>(
+            "SELECT count(*)::int AS n FROM ingestion_scan_tasks WHERE phase='backfill'",
+          )
+        ).rows[0]!.n,
+      ).toBeGreaterThan(0);
+    } finally {
+      source.channels = [...original, second];
+    }
+  }, 30000);
 });
