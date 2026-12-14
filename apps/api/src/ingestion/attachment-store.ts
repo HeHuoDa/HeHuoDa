@@ -624,9 +624,10 @@ export async function registerAttachments(
       const existing = await client.query<{
         id: string;
         discovered_version: string;
+        latest_version: string | null;
         state: string;
       }>(
-        "SELECT id,discovered_version,state FROM ingestion_attachments WHERE notice_id=$1 AND canonical_url=$2 FOR UPDATE",
+        "SELECT id,discovered_version,latest_version,state FROM ingestion_attachments WHERE notice_id=$1 AND canonical_url=$2 FOR UPDATE",
         [noticeId, url],
       );
       if (!existing.rowCount) {
@@ -638,6 +639,7 @@ export async function registerAttachments(
         added++;
       } else if (
         existing.rows[0]!.state !== "blocked" &&
+        existing.rows[0]!.latest_version === null &&
         existing.rows[0]!.discovered_version !== noticeVersion
       ) {
         const current = existing.rows[0]!;
@@ -689,7 +691,7 @@ export async function invalidateNoticeAttachments(
     `UPDATE ingestion_attachments a
         SET state='stale',
             error_code='notice-version-changed',
-            discovered_version=n.latest_version
+            discovered_version=CASE WHEN a.latest_version IS NULL THEN n.latest_version ELSE a.discovered_version END
        FROM ingestion_notices n
       WHERE a.notice_id=$1 AND n.id=a.notice_id
         AND (a.latest_version IS NOT NULL OR a.state IN ('needs-review','failed'))
