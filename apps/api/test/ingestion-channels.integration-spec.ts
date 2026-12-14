@@ -6,6 +6,7 @@ import {
   BoundedFetcher,
   sources,
   type Channel,
+  type HttpResponse,
 } from "@hehuoda/sicau-connectors/notices";
 import { informationArticle } from "./notice-fixtures.js";
 
@@ -3011,7 +3012,7 @@ describe("多栏目任务、全局预算与公平持续扫描", () => {
             new BoundedFetcher(
               s,
               l,
-              async (u) => {
+              async (u): Promise<HttpResponse> => {
                 requests.push(u.toString());
                 if (u.pathname === "/robots.txt")
                   return { status: 404, headers: {}, body: new Uint8Array() };

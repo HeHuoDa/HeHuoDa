@@ -257,7 +257,7 @@ describe("HTML 未变时的附件复查", () => {
               new BoundedFetcher(
                 s,
                 l,
-                async (u) => {
+                async (u): Promise<HttpResponse> => {
                   if (u.pathname === "/robots.txt")
                     return { status: 404, headers: {}, body: new Uint8Array() };
                   return {
@@ -295,7 +295,7 @@ describe("HTML 未变时的附件复查", () => {
               new BoundedFetcher(
                 s,
                 l,
-                async (u) => {
+                async (u): Promise<HttpResponse> => {
                   if (u.pathname === "/robots.txt")
                     return { status: 404, headers: {}, body: new Uint8Array() };
                   return {
@@ -358,7 +358,7 @@ describe("HTML 未变时的附件复查", () => {
           new BoundedFetcher(
             s,
             l,
-            async (u) => {
+            async (u): Promise<HttpResponse> => {
               transportUrls.push(u.toString());
               if (u.pathname === "/robots.txt")
                 return { status: 404, headers: {}, body: new Uint8Array() };
@@ -416,7 +416,7 @@ describe("HTML 未变时的附件复查", () => {
           new BoundedFetcher(
             s,
             l,
-            async (u) => {
+            async (u): Promise<HttpResponse> => {
               sbReqs.push(u.toString());
               if (u.pathname === "/robots.txt")
                 return { status: 404, headers: {}, body: new Uint8Array() };
@@ -517,7 +517,7 @@ describe("HTML 未变时的附件复查", () => {
           new BoundedFetcher(
             s,
             l,
-            async (u) => {
+            async (u): Promise<HttpResponse> => {
               multiReqs.push(u.toString());
               if (u.pathname === "/robots.txt")
                 return { status: 404, headers: {}, body: new Uint8Array() };
@@ -590,7 +590,7 @@ describe("HTML 未变时的附件复查", () => {
           new BoundedFetcher(
             s,
             l,
-            async (u) => {
+            async (u): Promise<HttpResponse> => {
               recheckReqs.push(u.toString());
               if (u.pathname === "/robots.txt")
                 return { status: 404, headers: {}, body: new Uint8Array() };

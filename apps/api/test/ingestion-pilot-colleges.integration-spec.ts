@@ -3,7 +3,11 @@ import { IngestionRunner } from "../src/ingestion/runner.js";
 import { ChannelRoundRunner } from "../src/ingestion/channel-scheduler.js";
 import { channelFingerprint } from "../src/ingestion/channel-store.js";
 import { initializeSources } from "../src/ingestion/store.js";
-import { BoundedFetcher, sources } from "@hehuoda/sicau-connectors/notices";
+import {
+  BoundedFetcher,
+  sources,
+  type HttpResponse,
+} from "@hehuoda/sicau-connectors/notices";
 
 const science = sources.find((source) => source.id === "science")!;
 const artsMedia = sources.find((source) => source.id === "arts-media")!;
@@ -849,7 +853,7 @@ describe("四院试点新来源的隔离库扫描", () => {
           new BoundedFetcher(
             s,
             l,
-            async (target) => {
+            async (target): Promise<HttpResponse> => {
               requests.push(target.toString());
               if (target.pathname === "/robots.txt")
                 return { status: 404, headers: {}, body: new Uint8Array() };

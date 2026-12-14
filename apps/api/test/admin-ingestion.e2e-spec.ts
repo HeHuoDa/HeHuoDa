@@ -1232,7 +1232,7 @@ describe("管理员采集运行 API", () => {
 
       const requested: string[] = [];
       installTransport(
-        async (url) => {
+        async (url): Promise<HttpResponse> => {
           requested.push(url.toString());
           if (url.pathname === "/robots.txt")
             return { status: 404, headers: {}, body: new Uint8Array() };

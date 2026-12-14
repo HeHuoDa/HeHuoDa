@@ -36,6 +36,33 @@ type AttachmentParser = (
   options?: { signal?: AbortSignal },
 ) => Promise<IsolatedAttachmentResult>;
 
+async function recordAttachmentReview(
+  pool: Pool,
+  existing: AttachmentPlanRow | undefined,
+  noticeId: string,
+  noticeVersion: string,
+  url: string,
+  code: string,
+  state: "needs-review" | "blocked" | "failed" = "needs-review",
+) {
+  if (existing) {
+    await markAttachmentNeedsReview(pool, existing.attachmentId, code, state);
+    return;
+  }
+  await persistAttachment(pool, {
+    noticeId,
+    noticeVersion,
+    url,
+    mediaType: "application/octet-stream",
+    extractorVersion: attachmentExtractorVersion,
+    status: state,
+    segments: [],
+    body: new Uint8Array(),
+    persistContent: false,
+    errorCode: code,
+  });
+}
+
 function isAttachmentItemUnfinished(
   existing: AttachmentPlanRow | undefined,
   latestVersion: string,
@@ -102,32 +129,15 @@ export async function checkNoticeAttachments(
   for (const { url, eligibility } of ordered) {
     // No remote bytes or personal list summaries are retained on a denied title/context.
     if (eligibility !== "eligible") {
-      const existing = knownByUrl.get(url);
-      if (existing)
-        await markAttachmentNeedsReview(
-          pool,
-          existing.attachmentId,
-          eligibility === "blocked"
-            ? "applicant-list"
-            : "manual-classification",
-          eligibility === "blocked" ? "blocked" : "needs-review",
-        );
-      else
-        await persistAttachment(pool, {
-          noticeId,
-          noticeVersion: row.latest_version,
-          url,
-          mediaType: "application/octet-stream",
-          extractorVersion: attachmentExtractorVersion,
-          status: eligibility === "blocked" ? "blocked" : "needs-review",
-          segments: [],
-          body: new Uint8Array(),
-          persistContent: false,
-          errorCode:
-            eligibility === "blocked"
-              ? "applicant-list"
-              : "manual-classification",
-        });
+      await recordAttachmentReview(
+        pool,
+        knownByUrl.get(url),
+        noticeId,
+        row.latest_version,
+        url,
+        eligibility === "blocked" ? "applicant-list" : "manual-classification",
+        eligibility === "blocked" ? "blocked" : "needs-review",
+      );
       continue;
     }
     let canonical: string;
@@ -137,26 +147,14 @@ export async function checkNoticeAttachments(
           ? normalizeStaticEmbeddedPdfUrl(url, fetcher.source)
           : normalizeAttachmentUrl(url, fetcher.source);
     } catch {
-      const existing = knownByUrl.get(url);
-      if (existing)
-        await markAttachmentNeedsReview(
-          pool,
-          existing.attachmentId,
-          "unapproved-attachment-url",
-        );
-      else
-        await persistAttachment(pool, {
-          noticeId,
-          noticeVersion: row.latest_version,
-          url,
-          mediaType: "application/octet-stream",
-          extractorVersion: attachmentExtractorVersion,
-          status: "needs-review",
-          segments: [],
-          body: new Uint8Array(),
-          persistContent: false,
-          errorCode: "unapproved-attachment-url",
-        });
+      await recordAttachmentReview(
+        pool,
+        knownByUrl.get(url),
+        noticeId,
+        row.latest_version,
+        url,
+        "unapproved-attachment-url",
+      );
       continue;
     }
     try {
@@ -223,22 +221,14 @@ export async function checkNoticeAttachments(
           : error instanceof Error && error.message.includes("重定向")
             ? "unapproved-attachment-url"
             : "attachment-fetch-or-parse-failed";
-      const existing = knownByUrl.get(canonical) ?? knownByUrl.get(url);
-      if (existing)
-        await markAttachmentNeedsReview(pool, existing.attachmentId, code);
-      else
-        await persistAttachment(pool, {
-          noticeId,
-          noticeVersion: row.latest_version,
-          url: canonical,
-          mediaType: "application/octet-stream",
-          extractorVersion: attachmentExtractorVersion,
-          status: "needs-review",
-          segments: [],
-          body: new Uint8Array(),
-          persistContent: false,
-          errorCode: code,
-        });
+      await recordAttachmentReview(
+        pool,
+        knownByUrl.get(canonical) ?? knownByUrl.get(url),
+        noticeId,
+        row.latest_version,
+        canonical,
+        code,
+      );
       // Budget exhaustion must leave the scanner's notice cursor pending for recovery.
       if (
         error instanceof Error &&
