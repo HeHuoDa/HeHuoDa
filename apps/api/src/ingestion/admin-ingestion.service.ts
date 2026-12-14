@@ -784,6 +784,8 @@ export class AdminIngestionService
     const channel = this.channel(source, channelId ?? source.defaultChannelId);
     if (body.rebuildTaskId && !body.phase)
       throw new BadRequestException("显式重建任务时必须指定扫描阶段");
+    if (body.url && body.rebuildTaskId)
+      throw new BadRequestException("单通知重跑不能与重建任务同时指定");
     let backfillRange: { from: string; to: string } | undefined;
     if (body.phase === "backfill") {
       const state = await readChannel(
@@ -856,8 +858,10 @@ export class AdminIngestionService
       run.configHash !== channelFingerprint(source, channel)
     )
       throw new ConflictException("栏目配置已变化，必须显式重建任务后再扫描");
+    const baseOptions: ScanOptions = { ...(run.options ?? {}) };
+    delete baseOptions.url;
     const options: ScanOptions = {
-      ...run.options,
+      ...baseOptions,
       sourceId: run.sourceId,
       channelId,
       resume: id,
@@ -952,7 +956,7 @@ export class AdminIngestionService
             ))
         )
           throw new ConflictException("栏目已停用或尚未核验，不能扫描");
-        if (options.phase && !options.rebuildTaskId) {
+        if (options.phase && !options.rebuildTaskId && !options.url) {
           const active = (
             await client.query(
               "SELECT config_hash FROM ingestion_scan_tasks WHERE source_id=$1 AND channel_id=$2 AND phase=$3 AND status NOT IN ('succeeded','superseded') ORDER BY created_at,id LIMIT 1",

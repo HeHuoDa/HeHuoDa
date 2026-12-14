@@ -742,6 +742,148 @@ describe("管理员采集运行 API", () => {
     expect(retry.json().requestId).toBe(resumed.json().requestId);
   });
 
+  it("S3: 管理端支持单URL运行续跑、跳过独立URL旧阶段指纹拦截并同步拒绝url+rebuildTaskId", async () => {
+    const targetUrl = "https://xxgc.sicau.edu.cn/info/1043/100.htm";
+    const secondUrl = "https://xxgc.sicau.edu.cn/info/1043/102.htm";
+    const robotsUrl = "https://xxgc.sicau.edu.cn/robots.txt";
+    const requestedUrls: string[] = [];
+    installTransport(async (u, limits, headers) => {
+      requestedUrls.push(u.toString());
+      if (u.pathname === "/info/1043/102.htm")
+        return {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+          body: new TextEncoder().encode(informationArticle),
+        };
+      return offlineNoticeTransport(u, limits, headers);
+    });
+    await test.pool.query(
+      "DELETE FROM ingestion_scan_tasks WHERE source_id=$1",
+      [sourceId],
+    );
+    const taskCountBefore = Number(
+      (
+        await test.pool.query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM ingestion_scan_tasks WHERE source_id=$1",
+          [sourceId],
+        )
+      ).rows[0]!.n,
+    );
+
+    // 1. 单 URL 在详情前耗尽预算返回 partial，经管理端 /resume 续跑只访问原目标并生成唯一后继
+    const limited = await configure({ settings: { requests: 1 } });
+    expect(limited.statusCode).toBe(200);
+    const partialAccepted = await submitScan({
+      sourceId,
+      url: targetUrl,
+      phase: "fresh",
+    });
+    expect(partialAccepted.statusCode).toBe(202);
+    const partialReq = await waitForRequest(partialAccepted.json().requestId);
+    expect(partialReq.status).toBe("completed");
+    expect(partialReq.result).toMatchObject({ status: "partial" });
+    expect(requestedUrls).toEqual([robotsUrl]);
+
+    const restored = await configure({ settings: { requests: 80 } });
+    expect(restored.statusCode).toBe(200);
+    requestedUrls.length = 0;
+    const resumed = await test.request(
+      "POST",
+      `admin/ingestion/runs/${partialReq.runId}/resume`,
+      { operationId: randomUUID(), reason: "续跑预算耗尽的单URL运行" },
+      authHeaders(),
+    );
+    expect(resumed.statusCode).toBe(202);
+    const resumedReq = await waitForRequest(resumed.json().requestId);
+    expect(resumedReq.status).toBe("completed");
+    expect(resumedReq.result).toMatchObject({ status: "succeeded" });
+    expect(requestedUrls).toEqual([robotsUrl, targetUrl]);
+    const previousDetail = await test.request(
+      "GET",
+      `admin/ingestion/runs/${partialReq.runId}`,
+      undefined,
+      { cookie },
+    );
+    expect(previousDetail.statusCode).toBe(200);
+    expect(previousDetail.json().resumedBy).toEqual([resumedReq.runId]);
+    const taskCountAfterResume = Number(
+      (
+        await test.pool.query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM ingestion_scan_tasks WHERE source_id=$1",
+          [sourceId],
+        )
+      ).rows[0]!.n,
+    );
+    expect(taskCountAfterResume).toBe(taskCountBefore);
+
+    // 2. 存在旧指纹活跃阶段任务时，独立 single-URL 正常执行且旧指纹任务保持原样；同参数无 url 仍 409
+    const staleTaskId = randomUUID();
+    await test.pool.query(
+      "INSERT INTO ingestion_scan_tasks(id,source_id,channel_id,phase,from_date,to_date,config_hash,cursor,status) VALUES($1,$2,'default','fresh','2026-10-01','2026-10-28','stale-hash-from-old-config',$3,'partial')",
+      [
+        staleTaskId,
+        sourceId,
+        JSON.stringify({ pages: [sources[0]!.listUrl], pending: [], seen: [] }),
+      ],
+    );
+    const blockedPhaseScan = await submitScan({
+      sourceId,
+      phase: "fresh",
+    });
+    expect(blockedPhaseScan.statusCode).toBe(409);
+
+    requestedUrls.length = 0;
+    const singleUrlWithPhase = await submitScan({
+      sourceId,
+      phase: "fresh",
+      url: secondUrl,
+    });
+    expect(singleUrlWithPhase.statusCode).toBe(202);
+    const singleReq = await waitForRequest(singleUrlWithPhase.json().requestId);
+    expect(singleReq.status).toBe("completed");
+    expect(singleReq.result).toMatchObject({ status: "succeeded" });
+    expect(requestedUrls).toEqual([robotsUrl, secondUrl]);
+    const staleTaskRow = (
+      await test.pool.query<{
+        status: string;
+        config_hash: string;
+        leaf_run_id: string | null;
+      }>(
+        "SELECT status, config_hash, leaf_run_id FROM ingestion_scan_tasks WHERE id=$1",
+        [staleTaskId],
+      )
+    ).rows[0]!;
+    expect(staleTaskRow).toEqual({
+      status: "partial",
+      config_hash: "stale-hash-from-old-config",
+      leaf_run_id: null,
+    });
+
+    // 3. url + rebuildTaskId 在受理前同步拒绝，不留下 accepted/failed 请求
+    const reqCountBefore = Number(
+      (
+        await test.pool.query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM ingestion_requests",
+        )
+      ).rows[0]!.n,
+    );
+    const conflictRebuild = await submitScan({
+      sourceId,
+      phase: "fresh",
+      url: secondUrl,
+      rebuildTaskId: staleTaskId,
+    });
+    expect(conflictRebuild.statusCode).toBe(400);
+    const reqCountAfter = Number(
+      (
+        await test.pool.query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM ingestion_requests",
+        )
+      ).rows[0]!.n,
+    );
+    expect(reqCountAfter).toBe(reqCountBefore);
+  });
+
   it("全局采集锁占用时拒绝受理，不留下执行请求", async () => {
     const client = await test.pool.connect();
     try {

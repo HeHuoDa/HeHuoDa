@@ -1129,6 +1129,26 @@ describe("多栏目任务、全局预算与公平持续扫描", () => {
     expect(todayDefaultTaskId).not.toBe(oldTaskId);
     expect(
       (
+        await db.pool.query<{
+          status: string;
+          phase: string;
+          round_id: string;
+          pages: number;
+        }>(
+          "SELECT status, phase, round_id, COALESCE((budget_usage->>'pages')::int,0) AS pages FROM ingestion_runs WHERE task_id=$1",
+          [todayDefaultTaskId],
+        )
+      ).rows,
+    ).toEqual([
+      {
+        status: "succeeded",
+        phase: "fresh",
+        round_id: roundRes.roundId,
+        pages: 1,
+      },
+    ]);
+    expect(
+      (
         await db.pool.query<{ status: string; finished_at: Date | null }>(
           "SELECT status, finished_at FROM ingestion_rounds WHERE id=$1",
           [oldRoundZeroId],
@@ -2087,12 +2107,49 @@ describe("多栏目任务、全局预算与公平持续扫描", () => {
         ).rows[0]!.state,
       ).toBe("extracted");
 
-      // 4. 同字节成功复检（stale -> extracted 更新 last_checked_at）后，fresh 可正常跳过
-      await db.pool.query(
-        "UPDATE ingestion_attachments SET state='stale' WHERE notice_id=$1",
-        [v1Saved.noticeId],
-      );
+      const v2Notice = (
+        await db.pool.query<{ latest_version: string }>(
+          "SELECT latest_version FROM ingestion_notices WHERE id=$1",
+          [v1Saved.noticeId],
+        )
+      ).rows[0]!;
+      const v2Att = (
+        await db.pool.query<{
+          latest_version: string;
+          state: string;
+        }>(
+          "SELECT latest_version, state FROM ingestion_attachments WHERE notice_id=$1",
+          [v1Saved.noticeId],
+        )
+      ).rows[0]!;
+      expect(v2Notice.latest_version).not.toBe(v1Ver);
+      expect(v2Att.state).toBe("extracted");
+
+      // 4. V2 -> V3（正文版本升级，同 URL 同字节附件）：正文版本已变、附件版本复用并恢复 extracted，后续 fresh 不重抓详情
+      articleHtml = informationArticle.replace("10月20日", "10月22日");
       await runner.scan({ sourceId: source.id, url: url(100) });
+      const v3Notice = (
+        await db.pool.query<{ latest_version: string }>(
+          "SELECT latest_version FROM ingestion_notices WHERE id=$1",
+          [v1Saved.noticeId],
+        )
+      ).rows[0]!;
+      const v3Att = (
+        await db.pool.query<{
+          latest_version: string;
+          state: string;
+          notice_version: string;
+        }>(
+          "SELECT a.latest_version, a.state, v.notice_version FROM ingestion_attachments a JOIN ingestion_attachment_versions v ON v.id=a.latest_version WHERE a.notice_id=$1",
+          [v1Saved.noticeId],
+        )
+      ).rows[0]!;
+      expect(v3Notice.latest_version).not.toBe(v2Notice.latest_version);
+      expect(v3Att).toEqual({
+        latest_version: v2Att.latest_version,
+        state: "extracted",
+        notice_version: v2Notice.latest_version,
+      });
       requests.length = 0;
       const skipAfterRecheck = await runner.scan({
         sourceId: source.id,
@@ -2107,18 +2164,74 @@ describe("多栏目任务、全局预算与公平持续扫描", () => {
         source.listUrl,
       ]);
 
-      // 5. 当前版本 V3 下载 PDF 后经正文/内容解析判为 blocked：保留当前版本隐私拒绝，后续 fresh 可跳过
+      // 5. V4 与 V5 连续两次正文版本都由解析器拒绝且摘要为空：第二次拒绝必须绑定 V5 新正文版本，且每次拒绝后 fresh 均可跳过
       pdfParserMode = "blocked";
       articleHtml = informationArticle.replace("10月20日", "10月21日");
       await runner.scan({ sourceId: source.id, url: url(100) });
-      expect(
-        (
-          await db.pool.query<{ state: string }>(
-            "SELECT state FROM ingestion_attachments WHERE notice_id=$1",
-            [v1Saved.noticeId],
-          )
-        ).rows[0]!.state,
-      ).toBe("blocked");
+      const v4Notice = (
+        await db.pool.query<{ latest_version: string }>(
+          "SELECT latest_version FROM ingestion_notices WHERE id=$1",
+          [v1Saved.noticeId],
+        )
+      ).rows[0]!;
+      const v4Att = (
+        await db.pool.query<{
+          latest_version: string;
+          state: string;
+          notice_version: string;
+          sha256: string | null;
+        }>(
+          "SELECT a.latest_version, a.state, v.notice_version, v.sha256 FROM ingestion_attachments a JOIN ingestion_attachment_versions v ON v.id=a.latest_version WHERE a.notice_id=$1",
+          [v1Saved.noticeId],
+        )
+      ).rows[0]!;
+      expect(v4Att).toEqual({
+        latest_version: expect.any(String),
+        state: "blocked",
+        notice_version: v4Notice.latest_version,
+        sha256: null,
+      });
+      requests.length = 0;
+      const skipV4Blocked = await runner.scan({
+        sourceId: source.id,
+        phase: "fresh",
+      });
+      expect(skipV4Blocked).toMatchObject({
+        status: "succeeded",
+        counts: { unchanged: 1 },
+      });
+      expect(requests).toEqual([
+        `https://${source.host}/robots.txt`,
+        source.listUrl,
+      ]);
+
+      articleHtml = informationArticle.replace("10月20日", "10月23日");
+      await runner.scan({ sourceId: source.id, url: url(100) });
+      const v5Notice = (
+        await db.pool.query<{ latest_version: string }>(
+          "SELECT latest_version FROM ingestion_notices WHERE id=$1",
+          [v1Saved.noticeId],
+        )
+      ).rows[0]!;
+      const v5Att = (
+        await db.pool.query<{
+          latest_version: string;
+          state: string;
+          notice_version: string;
+          sha256: string | null;
+        }>(
+          "SELECT a.latest_version, a.state, v.notice_version, v.sha256 FROM ingestion_attachments a JOIN ingestion_attachment_versions v ON v.id=a.latest_version WHERE a.notice_id=$1",
+          [v1Saved.noticeId],
+        )
+      ).rows[0]!;
+      expect(v5Notice.latest_version).not.toBe(v4Notice.latest_version);
+      expect(v5Att.latest_version).not.toBe(v4Att.latest_version);
+      expect(v5Att).toEqual({
+        latest_version: expect.any(String),
+        state: "blocked",
+        notice_version: v5Notice.latest_version,
+        sha256: null,
+      });
       requests.length = 0;
       const skipCurrentBlocked = await runner.scan({
         sourceId: source.id,
@@ -2252,7 +2365,12 @@ describe("多栏目任务、全局预算与公平持续扫描", () => {
       );
     }
 
-    for (const mode of ["timeout", "forbidden", "budget"] as const) {
+    for (const mode of [
+      "timeout",
+      "forbidden",
+      "budget",
+      "robots-budget",
+    ] as const) {
       await db.pool.query(
         "UPDATE ingestion_channels SET backoff_until=NULL, failure_count=0 WHERE source_id=$1",
         [source.id],
@@ -2265,7 +2383,9 @@ describe("多栏目任务、全局预算与公平持续扫描", () => {
         db.pool,
         source,
         true,
-        mode === "budget" ? { requests: 1 } : { requests: 80 },
+        mode === "budget" || mode === "robots-budget"
+          ? { requests: 1 }
+          : { requests: 80 },
       );
       const requests: string[] = [];
       const runner = new IngestionRunner(
@@ -2282,6 +2402,14 @@ describe("多栏目任务、全局预算与公平持续扫描", () => {
                   return {
                     status: 403,
                     headers: {} as Record<string, string>,
+                    body: new Uint8Array(),
+                  };
+                if (mode === "robots-budget")
+                  return {
+                    status: 302,
+                    headers: {
+                      location: source.listUrl,
+                    } as Record<string, string>,
                     body: new Uint8Array(),
                   };
                 return {
@@ -2304,16 +2432,28 @@ describe("多栏目任务、全局预算与公平持续扫描", () => {
         () => new Date(clock),
       );
       // 传入带 2 条 pending 且无 list 页的手动 revisit，触发在通知循环内首次 checkRobots()
-      // (mode === "budget" 在第 1 次 robots 后即由 fetcher.get(url(100)) 触发预算耗尽；而 timeout/forbidden 在 checkRobots 内即失败)
+      // (mode === "budget" 在第 1 次 robots 后即由 fetcher.get(url(100)) 触发；mode === "robots-budget" 在 checkRobots() 重定向消耗第 1 次额度后于其内部触发预算耗尽)
       const res = await runner.scan({
         sourceId: source.id,
         channelId: "default",
         phase: "revisit",
         trigger: "manual",
       });
-      if (mode === "budget") {
+      if (mode === "budget" || mode === "robots-budget") {
         expect(res.status).toBe("partial");
         expect(requests).toEqual([`https://${source.host}/robots.txt`]);
+        expect(
+          res.cursor.pending.map((item: { url: string }) => item.url),
+        ).toEqual([url(100), url(101)]);
+        expect(res.errors).toEqual([
+          expect.objectContaining({
+            kind: "budget",
+            url:
+              mode === "robots-budget"
+                ? `https://${source.host}/robots.txt`
+                : url(100),
+          }),
+        ]);
       } else {
         expect(res.status).toBe(
           mode === "forbidden" ? "interrupted" : "failed",
@@ -2332,24 +2472,81 @@ describe("多栏目任务、全局预算与公平持续扫描", () => {
     }
   });
 
-  it("S5: 单栏目低durationMs耗尽局部超时不永久阻断同轮或次日正常栏目", async () => {
+  it("S5: 单栏目低durationMs耗尽局部超时不永久阻断同轮或次日正常栏目与Phase 2推进", async () => {
+    const { persistArticle } = await import("../src/ingestion/store.js");
+    const { extractArticle, parseCandidate } =
+      await import("@hehuoda/sicau-connectors/notices");
+    // 为正常栏目 students 预置 10 天前通知（次日到期 revisit），第 1 日给 B 配置 2 页列表用于验证 Phase 2 backfill 推进
+    const bOldArt = extractArticle(informationArticle, url(201), source);
+    const savedB = await persistArticle(
+      db.pool,
+      source,
+      url(201),
+      {
+        status: 200,
+        headers: {},
+        body: Buffer.from(informationArticle),
+        html: informationArticle,
+        url: url(201),
+      },
+      bOldArt,
+      parseCandidate(bOldArt, url(201), []),
+      "students",
+    );
+    await db.pool.query(
+      "UPDATE ingestion_notices SET fetched_at='2026-10-10T00:00:00Z' WHERE id=$1",
+      [savedB.noticeId],
+    );
+
     await db.pool.query(
       "UPDATE ingestion_channels SET settings=$2 WHERE source_id=$1 AND id='default'",
       [source.id, { durationMs: 1000, intervalMs: 2000 }],
     );
+    const secondPage2 = `https://${source.host}/students/notices/2.htm`;
     const requests: string[] = [];
     const runner = scanner(
-      { [source.listUrl]: listing([100]), [second.listUrl]: listing([101]) },
+      {
+        [source.listUrl]: listing([100]),
+        [second.listUrl]: listing([101], secondPage2),
+        [secondPage2]: listing([102]),
+      },
       requests,
     );
-    await new ChannelRoundRunner(db.pool, runner, () => new Date(clock)).run({
+    const round1 = await new ChannelRoundRunner(
+      db.pool,
+      runner,
+      () => new Date(clock),
+    ).run({
       requests: 20,
       sliceRequests: 4,
     });
-    expect(requests).toContain(second.listUrl);
+    expect(round1.status).toBe("partial");
+    expect(requests.filter((u) => u === second.listUrl)).toHaveLength(2);
+    expect(requests).toContain(url(201));
     expect(requests).not.toContain(source.listUrl);
+    const round1Row = (
+      await db.pool.query<{
+        fresh_check_status: Record<string, { status: string }>;
+      }>("SELECT fresh_check_status FROM ingestion_rounds WHERE id=$1", [
+        round1.roundId,
+      ])
+    ).rows[0]!;
+    expect(
+      round1Row.fresh_check_status["information-engineering/default"]?.status,
+    ).toBe("pending");
+    expect(
+      round1Row.fresh_check_status["information-engineering/students"]?.status,
+    ).toBe("checked");
+    expect(
+      (
+        await db.pool.query<{ phase: string }>(
+          "SELECT DISTINCT phase FROM ingestion_runs WHERE round_id=$1 AND channel_id='students' AND phase IN ('backfill','revisit') ORDER BY phase",
+          [round1.roundId],
+        )
+      ).rows.map((r) => r.phase),
+    ).toEqual(["backfill", "revisit"]);
 
-    // A 纯预算零进展不推进 rotation_seq 也不记失败，次日 B 仍正常拿到首页检查
+    // A 纯预算零进展不推进 rotation_seq 也不记失败，保留原任务位置；次日 B 仍正常拿首页并继续 Phase 2（续跑 backfill 第 2 页）
     const chRows = (
       await db.pool.query<{
         id: string;
@@ -2362,16 +2559,34 @@ describe("多栏目任务、全局预算与公平持续扫描", () => {
     ).rows;
     expect(chRows).toEqual([
       { id: "default", failure_count: 0, rotation_seq: "0" },
-      { id: "students", failure_count: 0, rotation_seq: "1" },
+      { id: "students", failure_count: 0, rotation_seq: expect.any(String) },
     ]);
+    expect(Number(chRows[1]!.rotation_seq)).toBeGreaterThan(0);
 
     clock += 86400_000;
     requests.length = 0;
-    await new ChannelRoundRunner(db.pool, runner, () => new Date(clock)).run({
+    const round2 = await new ChannelRoundRunner(
+      db.pool,
+      runner,
+      () => new Date(clock),
+    ).run({
       requests: 20,
       sliceRequests: 4,
     });
+    expect(round2.status).toBe("partial");
     expect(requests).toContain(second.listUrl);
+    expect(requests).toContain(secondPage2);
+    expect(requests).not.toContain(source.listUrl);
+    const round2Row = (
+      await db.pool.query<{
+        fresh_check_status: Record<string, { status: string }>;
+      }>("SELECT fresh_check_status FROM ingestion_rounds WHERE id=$1", [
+        round2.roundId,
+      ])
+    ).rows[0]!;
+    expect(
+      round2Row.fresh_check_status["information-engineering/default"]?.status,
+    ).toBe("pending");
   });
 
   it("S6: Phase 2对同栏目不同轮次的两个partial fresh任务双键判重，同轮不重复分配", async () => {
@@ -2538,6 +2753,13 @@ describe("多栏目任务、全局预算与公平持续扫描", () => {
         sliceRequests: 10,
       });
       expect(requests).toHaveLength(0);
+      expect(
+        (
+          await db.pool.query<{ n: number }>(
+            "SELECT count(*)::int AS n FROM ingestion_runs",
+          )
+        ).rows[0]!.n,
+      ).toBe(0);
 
       // 3. 已用 198（余量 2）：只够起 1 个常规 fresh 片（robots + listUrl = 2），余量归 0，既不起第二个栏目也不起 stale(门槛3)
       await db.pool.query(
@@ -2556,6 +2778,13 @@ describe("多栏目任务、全局预算与公平持续扫描", () => {
         `https://${source.host}/robots.txt`,
         source.listUrl,
       ]);
+      expect(
+        (
+          await db.pool.query<{ n: number }>(
+            "SELECT count(*)::int AS n FROM ingestion_runs",
+          )
+        ).rows[0]!.n,
+      ).toBe(1);
     } finally {
       if (prevAttachments === undefined)
         delete process.env.INGESTION_ATTACHMENTS_ENABLED;
@@ -2563,13 +2792,16 @@ describe("多栏目任务、全局预算与公平持续扫描", () => {
     }
   });
 
-  it("S8: revisit安全统一null/空串/斜杠与不合法历史发布日期，不抛异常且排除窗口外日期", async () => {
-    const cases: [number, string | null, boolean][] = [
+  it("S8: revisit安全统一null/空串/斜杠/非字符串JSON与非法闰日等历史发布日期，不抛异常且排除窗口外日期", async () => {
+    const cases: [number, unknown, boolean][] = [
       [4001, null, true],
       [4002, "", true],
       [4003, "2026/10/08", true],
       [4004, "2026-09-99", true],
       [4005, "2025-01-01", false],
+      [4006, 20261008, true],
+      [4007, "2025-02-29", true],
+      [4008, "2025/01/01", false],
     ];
     for (const [id, rawDate] of cases) {
       const nid = `s8-${id}`;

@@ -94,8 +94,8 @@ const errorSummary = (error: unknown) =>
     ? error.message.slice(0, 500)
     : "数据库或网络错误；未输出连接信息";
 
-function normalizeKnownDate(value: string | null | undefined): string | null {
-  if (!value) return null;
+function normalizeKnownDate(value: unknown): string | null {
+  if (typeof value !== "string") return null;
   const trimmed = value.trim();
   if (!trimmed) return null;
   const parsed = publishedDate(trimmed);
@@ -578,7 +578,7 @@ export class IngestionRunner {
                   id: string;
                   fetched_cursor: string;
                   url: string;
-                  article: { title: string; publishedAt: string | null };
+                  article: { title: string; publishedAt: unknown };
                 }[] = (
                   await lock.query(
                     `SELECT n.id,n.fetched_at::text AS fetched_cursor,n.url,v.article
@@ -590,7 +590,7 @@ export class IngestionRunner {
                         AND nc.channel_id=$2
                         AND (
                           NULLIF(btrim(v.article->>'publishedAt'), '') IS NULL
-                          OR v.article->>'publishedAt' !~ '^(?:\\d{4}-(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|\\d{4}-(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|\\d{4}-02-(?:0[1-9]|[12]\\d))$'
+                          OR v.article->>'publishedAt' !~ '^(?:\\d{4}-(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|\\d{4}-(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|\\d{4}-02-(?:0[1-9]|1\\d|2[0-8]))$'
                           OR (v.article->>'publishedAt' >= $3 AND v.article->>'publishedAt' <= $4)
                         )
                         AND (NOT $5::boolean OR (
@@ -643,7 +643,7 @@ export class IngestionRunner {
               cursor.pending = known.rows.map((row) => ({
                 url: row.url,
                 title: row.article.title,
-                publishedAt: row.article.publishedAt,
+                publishedAt: normalizeKnownDate(row.article.publishedAt),
               }));
               const failed = (
                 await lock.query(

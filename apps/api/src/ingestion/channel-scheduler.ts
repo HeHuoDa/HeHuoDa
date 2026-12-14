@@ -102,6 +102,7 @@ export class ChannelRoundRunner {
       let used = 0,
         downloaded = 0;
       let roundBudgetExhausted = false;
+      const localDurationExhausted = new Set<string>();
       let sharedRemaining = Number.POSITIVE_INFINITY;
       const minRegularSlice = Math.min(2, slice, requestLimit);
       const minAttachmentSlice = Math.min(3, slice, requestLimit);
@@ -222,6 +223,18 @@ export class ChannelRoundRunner {
           result.status !== "skipped" &&
           !!row &&
           !zeroBudgetOnlyProgress;
+        if (
+          !roundBudgetExhausted &&
+          zeroBudgetOnlyProgress &&
+          this.now().getTime() -
+            started +
+            (round!.budget_usage.elapsedMs ?? 0) <
+            duration - 1000 &&
+          runErrors.some(
+            (e) => "kind" in e && e.kind === "budget" && /时长/.test(e.message),
+          )
+        )
+          localDurationExhausted.add(`${sourceId}/${channelId}`);
         if (shouldRotate) {
           // 持久轮转顺序；仅在真实有进展或产生源错误时让出队首，纯预算零进展/锁冲突/空跳过不误推队尾。
           await lock.query(
@@ -303,6 +316,7 @@ export class ChannelRoundRunner {
           progressed = false;
           for (const c of channels) {
             if (!room(minAttachmentSlice)) break;
+            if (localDurationExhausted.has(`${c.source_id}/${c.id}`)) continue;
             const next = (
               await lock.query(
                 `SELECT DISTINCT n.id,n.url FROM ingestion_attachments a
@@ -335,12 +349,15 @@ export class ChannelRoundRunner {
         }
       }
       // 新通知机会全部分配后，再建立/接续各自独立范围的历史、复查和重试任务。
+      // 单栏目局部时长预算耗尽只跳过该栏目本身，不永久阻断其他正常栏目的 Phase 2。
       if (
-        channels.every(
-          (c) =>
-            fresh[`${c.source_id}/${c.id}`]?.status &&
-            fresh[`${c.source_id}/${c.id}`].status !== "pending",
-        )
+        channels.every((c) => {
+          const key = `${c.source_id}/${c.id}`;
+          return (
+            (fresh[key]?.status && fresh[key].status !== "pending") ||
+            localDurationExhausted.has(key)
+          );
+        })
       ) {
         const attempted = new Set<string>();
         while (room()) {
@@ -359,6 +376,7 @@ export class ChannelRoundRunner {
               }
             | undefined;
           for (const c of due) {
+            if (localDurationExhausted.has(`${c.source_id}/${c.id}`)) continue;
             const tasks = (
               await lock.query(
                 "SELECT id,phase,status,to_date::text AS to_date FROM ingestion_scan_tasks WHERE source_id=$1 AND channel_id=$2 ORDER BY CASE WHEN status NOT IN ('succeeded','superseded') THEN 0 ELSE 1 END,updated_at,id",
