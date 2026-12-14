@@ -14,6 +14,7 @@ import {
   publishesApplicantList,
   parseCandidate,
   classifyNotice,
+  attachmentEligibility,
   sourceById,
   type ListItem,
   NoticeParseError,
@@ -28,6 +29,7 @@ import { channelFingerprint, readChannel } from "./channel-store.js";
 import { checkNoticeAttachments } from "./attachment-runner.js";
 import { parseAttachmentIsolated } from "./attachment-parser.js";
 import { reserveAttachmentNetworkRequest } from "./attachment-budget.js";
+import { canonicalAttachmentUrl } from "./attachment-store.js";
 import { refreshExtraction } from "./extraction-store.js";
 import { presentCandidate } from "./candidate-contract.js";
 
@@ -90,6 +92,52 @@ const errorSummary = (error: unknown) =>
   (error instanceof Error && !("code" in error))
     ? error.message.slice(0, 500)
     : "数据库或网络错误；未输出连接信息";
+
+async function hasPendingAttachmentObligation(
+  queryable: { query: Pool["query"] },
+  noticeId: string,
+  article:
+    | {
+        paragraphs?: string[];
+        attachments?: { url: string; title: string }[];
+      }
+    | null
+    | undefined,
+): Promise<boolean> {
+  if (process.env.INGESTION_ATTACHMENTS_ENABLED !== "true") return false;
+  const rows = (
+    await queryable.query<{ canonical_url: string; state: string }>(
+      "SELECT canonical_url, state FROM ingestion_attachments WHERE notice_id=$1",
+      [noticeId],
+    )
+  ).rows;
+  if (rows.some((r) => r.state === "pending" || r.state === "stale"))
+    return true;
+  if (!article?.attachments?.length) return false;
+  const links = new Map<string, string>();
+  for (const attachment of article.attachments) {
+    let url: string;
+    try {
+      url = canonicalAttachmentUrl(attachment.url);
+    } catch {
+      return true;
+    }
+    links.set(
+      url,
+      [links.get(url), attachment.title].filter(Boolean).join("\n"),
+    );
+  }
+  const byUrl = new Set(rows.map((r) => r.canonical_url));
+  const contextText = article.paragraphs?.join("\n") ?? "";
+  for (const [url, title] of links) {
+    if (
+      attachmentEligibility(title, contextText) === "eligible" &&
+      !byUrl.has(url)
+    )
+      return true;
+  }
+  return false;
+}
 
 export class IngestionRunner {
   constructor(
@@ -408,7 +456,7 @@ export class IngestionRunner {
         let task = input.taskId
           ? (
               await lock.query(
-                "SELECT * FROM ingestion_scan_tasks WHERE id=$1 AND source_id=$2 AND channel_id=$3 AND phase=$4",
+                "SELECT *,from_date::text AS from_date,to_date::text AS to_date FROM ingestion_scan_tasks WHERE id=$1 AND source_id=$2 AND channel_id=$3 AND phase=$4",
                 [input.taskId, source.id, channel.id, input.phase],
               )
             ).rows[0]
@@ -472,16 +520,71 @@ export class IngestionRunner {
           }
           if (input.phase === "revisit" || input.phase === "retry") {
             cursor.pages = [];
-            const known = await lock.query(
-              `SELECT n.url,v.article FROM ingestion_notices n JOIN ingestion_notice_channels nc ON nc.notice_id=n.id AND nc.source_id=n.source_id JOIN ingestion_versions v ON v.id=n.latest_version WHERE n.source_id=$1 AND nc.channel_id=$2 AND ($3<>'retry' OR n.health='needs-check') ORDER BY n.fetched_at,n.id LIMIT 150`,
-              [source.id, channel.id, input.phase],
-            );
-            cursor.pending = known.rows.map((row) => ({
-              url: row.url,
-              title: row.article.title,
-              publishedAt: row.article.publishedAt,
-            }));
-            if (input.phase === "retry") {
+            if (input.phase === "revisit") {
+              const scheduled = input.trigger === "scheduled";
+              const nowAt = this.now();
+              let afterFetchedAt: Date | null = null;
+              let afterId = "";
+              while (cursor.pending.length < 150) {
+                const batchRows: {
+                  id: string;
+                  fetched_at: Date;
+                  url: string;
+                  article: { title: string; publishedAt: string | null };
+                }[] = (
+                  await lock.query(
+                    `SELECT n.id,n.fetched_at,n.url,v.article
+                       FROM ingestion_notices n
+                       JOIN ingestion_notice_channels nc ON nc.notice_id=n.id AND nc.source_id=n.source_id
+                       JOIN ingestion_versions v ON v.id=n.latest_version
+                       LEFT JOIN ingestion_candidates c ON c.notice_id=n.id
+                      WHERE n.source_id=$1
+                        AND nc.channel_id=$2
+                        AND (v.article->>'publishedAt' IS NULL OR (v.article->>'publishedAt' >= $3 AND v.article->>'publishedAt' <= $4))
+                        AND (NOT $5::boolean OR (
+                          n.fetched_at < ($6::timestamptz - interval '7 days')
+                          AND (c.notice_id IS NULL OR COALESCE(c.classification_override, c.classification) <> 'non_competition')
+                        ))
+                        AND ($7::timestamptz IS NULL OR (n.fetched_at, n.id) > ($7::timestamptz, $8::text))
+                      ORDER BY n.fetched_at, n.id
+                      LIMIT 150`,
+                    [
+                      source.id,
+                      channel.id,
+                      range.from,
+                      range.to,
+                      scheduled,
+                      nowAt,
+                      afterFetchedAt,
+                      afterId,
+                    ],
+                  )
+                ).rows;
+                if (!batchRows.length) break;
+                for (const row of batchRows) {
+                  if (containsPersonalNameList(row.article.title)) continue;
+                  cursor.pending.push({
+                    url: row.url,
+                    title: row.article.title,
+                    publishedAt: row.article.publishedAt,
+                  });
+                  if (cursor.pending.length >= 150) break;
+                }
+                if (batchRows.length < 150) break;
+                const last = batchRows[batchRows.length - 1]!;
+                afterFetchedAt = last.fetched_at;
+                afterId = last.id;
+              }
+            } else {
+              const known = await lock.query(
+                `SELECT n.url,v.article FROM ingestion_notices n JOIN ingestion_notice_channels nc ON nc.notice_id=n.id AND nc.source_id=n.source_id JOIN ingestion_versions v ON v.id=n.latest_version WHERE n.source_id=$1 AND nc.channel_id=$2 AND n.health='needs-check' ORDER BY n.fetched_at,n.id LIMIT 150`,
+                [source.id, channel.id],
+              );
+              cursor.pending = known.rows.map((row) => ({
+                url: row.url,
+                title: row.article.title,
+                publishedAt: row.article.publishedAt,
+              }));
               const failed = (
                 await lock.query(
                   "SELECT r.cursor FROM ingestion_runs r WHERE r.source_id=$1 AND r.channel_id=$2 AND COALESCE((r.counts->>'failed')::int,0)>0 AND NOT EXISTS(SELECT 1 FROM ingestion_runs child WHERE child.options->>'resume'=r.id) ORDER BY r.started_at,r.id",
@@ -503,6 +606,18 @@ export class IngestionRunner {
                   }
                 }
             }
+            if (
+              input.trigger === "scheduled" &&
+              !input.url &&
+              !cursor.pending.length
+            )
+              return {
+                status: "skipped" as const,
+                reason: "empty-phase" as const,
+                source: source.id,
+                channelId: channel.id,
+                phase: input.phase,
+              };
           }
           if (!input.preview) {
             taskId = randomUUID();
@@ -651,7 +766,34 @@ export class IngestionRunner {
           [source.id],
         );
       }
-      const access = await fetcher.checkRobots();
+      let access: string | null = null;
+      let robotsChecked = false;
+      const ensureRobots = async () => {
+        if (!robotsChecked) {
+          access = await fetcher!.checkRobots();
+          robotsChecked = true;
+        }
+      };
+      const canSkipFreshKnown = async (
+        known:
+          | {
+              id: string;
+              health: string;
+              latest_version: string | null;
+              adapter_version: string | null;
+              article: {
+                paragraphs?: string[];
+                attachments?: { url: string; title: string }[];
+              } | null;
+            }
+          | undefined,
+      ) =>
+        options.phase === "fresh" &&
+        !options.url &&
+        !!known?.latest_version &&
+        known.adapter_version === source.version &&
+        known.health !== "needs-check" &&
+        !(await hasPendingAttachmentObligation(lock, known.id, known.article));
       const checkStopped = async () => {
         if (signal?.aborted) throw new Error("采集已停止");
         if (
@@ -681,6 +823,7 @@ export class IngestionRunner {
         await checkStopped();
         const pageUrl = cursor.pages[0];
         if (cursor.seen.includes(pageUrl)) throw new Error("分页出现循环");
+        await ensureRobots();
         const response = await fetcher.get(pageUrl);
         if (response.status !== 200)
           throw new Error("列表 HTTP " + response.status);
@@ -710,18 +853,29 @@ export class IngestionRunner {
           });
         }
         counts.discovered += page.items.length;
-        const existing = new Set(
-          (
-            await lock.query(
-              "SELECT url FROM ingestion_notices WHERE source_id=$1 AND url=ANY($2::text[])",
-              [source.id, page.items.map((item) => item.url)],
-            )
-          ).rows.map((row) => row.url),
+        const existingRows = (
+          await lock.query<{
+            id: string;
+            url: string;
+            health: string;
+            latest_version: string | null;
+            adapter_version: string | null;
+            article: {
+              paragraphs?: string[];
+              attachments?: { url: string; title: string }[];
+            } | null;
+          }>(
+            "SELECT n.id,n.url,n.health,n.latest_version,v.adapter_version,v.article FROM ingestion_notices n LEFT JOIN ingestion_versions v ON v.id=n.latest_version WHERE n.source_id=$1 AND n.url=ANY($2::text[])",
+            [source.id, page.items.map((item) => item.url)],
+          )
+        ).rows;
+        const existingByUrl = new Map(
+          existingRows.map((row) => [row.url, row]),
         );
-        if (!input.preview && existing.size)
+        if (!input.preview && existingByUrl.size)
           await lock.query(
             "INSERT INTO ingestion_notice_channels(notice_id,source_id,channel_id) SELECT id,source_id,$3 FROM ingestion_notices WHERE source_id=$1 AND url=ANY($2::text[]) ON CONFLICT(notice_id,source_id,channel_id) DO UPDATE SET last_discovered_at=now()",
-            [source.id, [...existing], channel.id],
+            [source.id, [...existingByUrl.keys()], channel.id],
           );
         const fresh: ListItem[] = [];
         for (const item of page.items)
@@ -730,9 +884,21 @@ export class IngestionRunner {
               (item.publishedAt >= options.from &&
                 item.publishedAt <= options.to)) &&
             !cursor.pending.some((p) => p.url === item.url)
-          )
-            if (existing.has(item.url)) cursor.pending.push(item);
-            else fresh.push(item);
+          ) {
+            const known = existingByUrl.get(item.url);
+            if (known) {
+              if (
+                !containsPersonalNameList(item.title) &&
+                (await canSkipFreshKnown(known))
+              ) {
+                counts.unchanged++;
+                if (!input.preview)
+                  await transaction(this.pool, (client) =>
+                    refreshExtraction(client, known.id),
+                  );
+              } else cursor.pending.push(item);
+            } else fresh.push(item);
+          }
         cursor.pending.splice(freshCount, 0, ...fresh);
         freshCount += fresh.length;
         cursor.seen.push(pageUrl);
@@ -790,16 +956,32 @@ export class IngestionRunner {
           }
           const known = (
             await lock.query(
-              "SELECT n.*,v.adapter_version FROM ingestion_notices n LEFT JOIN ingestion_versions v ON v.id=n.latest_version WHERE n.source_id=$1 AND n.url=$2",
+              "SELECT n.*,v.adapter_version,v.article FROM ingestion_notices n LEFT JOIN ingestion_versions v ON v.id=n.latest_version WHERE n.source_id=$1 AND n.url=$2",
               [source.id, item.url],
             )
           ).rows[0];
+          if (await canSkipFreshKnown(known)) {
+            counts.unchanged++;
+            if (!input.preview) {
+              await transaction(this.pool, (client) =>
+                refreshExtraction(client, known.id),
+              );
+              await lock.query(
+                "INSERT INTO ingestion_notice_channels(notice_id,source_id,channel_id) VALUES($1,$2,$3) ON CONFLICT(notice_id,source_id,channel_id) DO UPDATE SET last_discovered_at=now()",
+                [known.id, source.id, channel.id],
+              );
+            }
+            cursor.pending.shift();
+            await checkpoint();
+            continue;
+          }
           const headers: Record<string, string> = {};
           if (known?.adapter_version === source.version) {
             if (known.etag) headers["If-None-Match"] = known.etag;
             if (known.last_modified)
               headers["If-Modified-Since"] = known.last_modified;
           }
+          await ensureRobots();
           const response = await fetcher.get(item.url, headers);
           if (
             !new RegExp(channel.noticePath).test(new URL(response.url).pathname)
