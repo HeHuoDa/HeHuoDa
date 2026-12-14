@@ -47,3 +47,9 @@
 选择在原 PostgreSQL 锁／runner 上增加任务与调度轮，而非引入另一个抓取池、队列或 Redis。新通知首页检查按轮独立留痕，旧 fresh 积压与固定的一年 backfill、已知通知快照 revisit、失败 URL retry 独立保存；新一轮检查不能反复重写旧任务的范围。代价是保留多个历史任务与范围，但可以区分新发现机会、部分完成和实际遍历，预算和故障也不会由首个学院永久独占。
 
 任务保存完整静态配置指纹，变更导致旧游标不安全时要求显式重建并关联唯一前驱，而不自动迁移游标到新规则。旧运行、游标与审核文件继续保留兼容读取，默认栏目与兼容触发器允许应用回退后继续原调用；数据库新增结构不因回退自动删除。27 院候选核验元数据与执行注册表分离，pending 清单不表示开放采集；扩大正式范围仍依 #173／#178 验收。详细操作、指标与验证边界见[共享包文档](../sicau-connectors.md#多栏目底座与持续扫描174)。
+
+## 2026-12-14：fresh 收敛、revisit 冷却与调度预算护栏
+
+- **阶段职责收敛（`fresh` 专职新发现）**：无显式 `url` 的 `fresh` 扫描在列表入队与游标消费两处，对已存在且满足 `latest_version IS NOT NULL`、适配版本与当前栏目一致、`health <> 'needs-check'` 且无未完成附件恢复义务的通知跳过详情 HTTP 请求，不更新 `ingestion_notices.fetched_at`，保留 `ingestion_notice_channels.last_discovered_at` 刷新并在非预览下触发幂等 `refreshExtraction`；仅在显式 `url`、适配器升级、`needs-check` 或开启附件且存在 `pending`/`stale`/未落库合格附件时才发网复抓。`fetcher.checkRobots()` 改为首次真实列表/详情请求前惰性执行，使历史 `partial fresh` 已知游标可零网络请求清退且不误标当日首页为 `checked`。
+- **`revisit` 7 天冷却、防饥饿与锁内空任务跳过**：定时调度（`trigger = 'scheduled'`）新建 `revisit` 任务按可控时钟 `this.now()` 强制 `fetched_at < now - 7 days` 冷却，排除有效非赛事（`c.notice_id IS NULL OR COALESCE(c.classification_override, c.classification) <> 'non_competition'`），并将 90 天窗口与个人名单排除前置到分批截取 `LIMIT 150` 之前，避免超范围旧通知或名单阻塞活跃赛事；管理员手动 `revisit` 不受 7 天冷却拦截。定时新建 `revisit`/`retry` 在合并历史失败叶运行游标后若仍为空，则在锁内直接返回 `skipped`（`empty-phase`），不写入任务/运行记录、不请求 `robots.txt`、不推进 `rotation_seq`。
+- **调度轮护栏、轮转与收尾补标**：维持全轮 200 请求／15 分钟硬上限不变；常规片门槛为 `Math.min(2, slice, requestLimit)`，`stale` 附件轮转门槛为 `Math.min(3, slice, requestLimit)` 并在循环内复读最新 `backoff_until`；开启附件时若共享日窗口 200 额度耗尽则及时中止轮次。`rotation_seq` 仅在非 `locked`、非 `skipped` 且非零进展预算耗尽时推进，错误退避（`failed > 0`）仍正常让出队首。Phase 2 `attempted` 同时对 `taskId` 与 `sourceId/channelId/phase` 去重，收尾补标校验实际抓页记录（`pages > 0`）与非空 `fresh_check_status`，避免将无任务缺席栏目误标为已补齐。
