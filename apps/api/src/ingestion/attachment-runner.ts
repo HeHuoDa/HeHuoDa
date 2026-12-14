@@ -4,7 +4,6 @@ import {
   defaultLimits,
   sourceById,
   normalizeAttachmentUrl,
-  attachmentEligibility,
   classifyAttachment,
   attachmentExtractorVersion,
   AttachmentParseError,
@@ -20,7 +19,7 @@ import {
   markAttachmentNeedsReview,
   readAttachmentVersionForReparse,
   persistAttachmentReparseRevision,
-  canonicalAttachmentUrl,
+  resolveArticleAttachmentPlan,
 } from "./attachment-store.js";
 import type { IsolatedAttachmentResult } from "./attachment-parser.js";
 
@@ -48,22 +47,12 @@ export async function checkNoticeAttachments(
   if (!row) throw new Error("附件来源通知不存在");
   const article = row.article as Article;
   const known = await readAttachmentPlan(pool, { noticeId, limit: 1000 });
-  const links = new Map<string, string>();
-  for (const attachment of article.attachments) {
-    const url = canonicalAttachmentUrl(attachment.url);
-    links.set(
-      url,
-      [links.get(url), attachment.title].filter(Boolean).join("\n"),
-    );
-  }
-  for (const a of known)
-    if (!links.has(a.url)) links.set(a.url, "赛事规则附件");
-  for (const [url, title] of links) {
+  const plan = resolveArticleAttachmentPlan(
+    article,
+    known.map((a) => a.url),
+  );
+  for (const { url, eligibility } of plan) {
     if (onlyUrl && url !== onlyUrl) continue;
-    const eligibility = attachmentEligibility(
-      title,
-      article.paragraphs.join("\n"),
-    );
     // No remote bytes or personal list summaries are retained on a denied title/context.
     if (eligibility !== "eligible") {
       if (known.some((a) => a.url === url))

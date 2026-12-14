@@ -14,8 +14,9 @@ import {
   publishesApplicantList,
   parseCandidate,
   classifyNotice,
-  attachmentEligibility,
+  publishedDate,
   sourceById,
+  type Article,
   type ListItem,
   NoticeParseError,
   AttachmentParseError,
@@ -29,7 +30,7 @@ import { channelFingerprint, readChannel } from "./channel-store.js";
 import { checkNoticeAttachments } from "./attachment-runner.js";
 import { parseAttachmentIsolated } from "./attachment-parser.js";
 import { reserveAttachmentNetworkRequest } from "./attachment-budget.js";
-import { canonicalAttachmentUrl } from "./attachment-store.js";
+import { resolveArticleAttachmentPlan } from "./attachment-store.js";
 import { refreshExtraction } from "./extraction-store.js";
 import { presentCandidate } from "./candidate-contract.js";
 
@@ -93,9 +94,26 @@ const errorSummary = (error: unknown) =>
     ? error.message.slice(0, 500)
     : "数据库或网络错误；未输出连接信息";
 
+function normalizeKnownDate(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const parsed = publishedDate(trimmed);
+  if (parsed) return parsed;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const parsedIso = new Date(`${trimmed}T00:00:00.000Z`);
+    return Number.isFinite(parsedIso.getTime()) &&
+      parsedIso.toISOString().slice(0, 10) === trimmed
+      ? trimmed
+      : null;
+  }
+  return null;
+}
+
 async function hasPendingAttachmentObligation(
   queryable: { query: Pool["query"] },
   noticeId: string,
+  latestVersion: string | null,
   article:
     | {
         paragraphs?: string[];
@@ -106,33 +124,39 @@ async function hasPendingAttachmentObligation(
 ): Promise<boolean> {
   if (process.env.INGESTION_ATTACHMENTS_ENABLED !== "true") return false;
   const rows = (
-    await queryable.query<{ canonical_url: string; state: string }>(
-      "SELECT canonical_url, state FROM ingestion_attachments WHERE notice_id=$1",
+    await queryable.query<{
+      canonical_url: string;
+      latest_version: string | null;
+      state: string;
+      latest_notice_version: string | null;
+    }>(
+      `SELECT a.canonical_url, a.latest_version, a.state, v.notice_version AS latest_notice_version
+         FROM ingestion_attachments a
+         LEFT JOIN ingestion_attachment_versions v ON v.id = a.latest_version
+        WHERE a.notice_id = $1`,
       [noticeId],
     )
   ).rows;
   if (rows.some((r) => r.state === "pending" || r.state === "stale"))
     return true;
   if (!article?.attachments?.length) return false;
-  const links = new Map<string, string>();
-  for (const attachment of article.attachments) {
-    let url: string;
-    try {
-      url = canonicalAttachmentUrl(attachment.url);
-    } catch {
-      return true;
-    }
-    links.set(
-      url,
-      [links.get(url), attachment.title].filter(Boolean).join("\n"),
-    );
+  let plan: ReturnType<typeof resolveArticleAttachmentPlan>;
+  try {
+    plan = resolveArticleAttachmentPlan({
+      paragraphs: article.paragraphs ?? [],
+      attachments: article.attachments,
+    } as Pick<Article, "paragraphs" | "attachments">);
+  } catch {
+    return true;
   }
-  const byUrl = new Set(rows.map((r) => r.canonical_url));
-  const contextText = article.paragraphs?.join("\n") ?? "";
-  for (const [url, title] of links) {
+  const byUrl = new Map(rows.map((r) => [r.canonical_url, r]));
+  for (const { url, eligibility } of plan) {
+    if (eligibility !== "eligible") continue;
+    const row = byUrl.get(url);
     if (
-      attachmentEligibility(title, contextText) === "eligible" &&
-      !byUrl.has(url)
+      !row ||
+      !row.latest_version ||
+      (row.state === "blocked" && row.latest_notice_version !== latestVersion)
     )
       return true;
   }
@@ -161,6 +185,8 @@ export class IngestionRunner {
       !["fresh", "backfill", "revisit", "retry"].includes(input.phase)
     )
       throw new Error("未知扫描阶段");
+    if (input.url && (input.resume || input.taskId || input.rebuildTaskId))
+      throw new Error("单通知重跑不能与任务或续跑参数同时指定");
     // 续跑以原运行的栏目/阶段为准；调用方不能重写历史范围。
     if (input.resume) {
       const previous = (
@@ -203,6 +229,7 @@ export class IngestionRunner {
     let fetcher: BoundedFetcher | undefined;
     let pages = 0;
     let sourceFailed = false;
+    let robotsFailedError: unknown = undefined;
     const isSourceFailure = (error: unknown) =>
       !(error instanceof BudgetExhaustedError) &&
       !(
@@ -244,6 +271,7 @@ export class IngestionRunner {
       to: string;
       scheduledPhase?: "fresh" | "resume";
     } = { ...input, ...range, channelId: channel.id };
+    if (input.url) delete options.phase;
     const previews: unknown[] = [];
     const checkpoint = async () => {
       if (runId)
@@ -423,9 +451,25 @@ export class IngestionRunner {
             throw new Error("来源或栏目已停止");
         },
       });
+      const checkStopped = async () => {
+        if (signal?.aborted) throw new Error("采集已停止");
+        if (
+          (
+            await lock.query(
+              "SELECT enabled FROM ingestion_sources WHERE id=$1",
+              [source.id],
+            )
+          ).rows[0]?.enabled === false
+        )
+          throw new Error("来源已停止");
+        if ((await readChannel(lock, source.id, channel.id))?.enabled === false)
+          throw new Error("栏目已停止");
+      };
+      const lockStartedAt = this.now().getTime();
       let resumeId = input.resume;
       let scheduledFresh = true;
-      if (input.phase) {
+      let hasPhaseTask = false;
+      if (input.phase && !input.url) {
         if (!input.preview)
           await lock.query(
             "UPDATE ingestion_scan_tasks t SET status='succeeded',cursor=r.cursor,updated_at=now() FROM ingestion_runs r WHERE t.leaf_run_id=r.id AND t.source_id=$1 AND t.channel_id=$2 AND r.status='succeeded' AND t.status NOT IN ('succeeded','superseded')",
@@ -491,6 +535,7 @@ export class IngestionRunner {
             cursor: task.cursor,
           };
         if (task) {
+          hasPhaseTask = true;
           taskId = input.preview ? null : task.id;
           range = {
             from: String(task.from_date).slice(0, 10),
@@ -523,24 +568,31 @@ export class IngestionRunner {
             if (input.phase === "revisit") {
               const scheduled = input.trigger === "scheduled";
               const nowAt = this.now();
-              let afterFetchedAt: Date | null = null;
+              let afterFetchedCursor: string | null = null;
               let afterId = "";
               while (cursor.pending.length < 150) {
+                await checkStopped();
+                if (this.now().getTime() - lockStartedAt >= settings.durationMs)
+                  throw new BudgetExhaustedError("运行时长预算耗尽");
                 const batchRows: {
                   id: string;
-                  fetched_at: Date;
+                  fetched_cursor: string;
                   url: string;
                   article: { title: string; publishedAt: string | null };
                 }[] = (
                   await lock.query(
-                    `SELECT n.id,n.fetched_at,n.url,v.article
+                    `SELECT n.id,n.fetched_at::text AS fetched_cursor,n.url,v.article
                        FROM ingestion_notices n
                        JOIN ingestion_notice_channels nc ON nc.notice_id=n.id AND nc.source_id=n.source_id
                        JOIN ingestion_versions v ON v.id=n.latest_version
                        LEFT JOIN ingestion_candidates c ON c.notice_id=n.id
                       WHERE n.source_id=$1
                         AND nc.channel_id=$2
-                        AND (v.article->>'publishedAt' IS NULL OR (v.article->>'publishedAt' >= $3 AND v.article->>'publishedAt' <= $4))
+                        AND (
+                          NULLIF(btrim(v.article->>'publishedAt'), '') IS NULL
+                          OR v.article->>'publishedAt' !~ '^(?:\\d{4}-(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|\\d{4}-(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|\\d{4}-02-(?:0[1-9]|[12]\\d))$'
+                          OR (v.article->>'publishedAt' >= $3 AND v.article->>'publishedAt' <= $4)
+                        )
                         AND (NOT $5::boolean OR (
                           n.fetched_at < ($6::timestamptz - interval '7 days')
                           AND (c.notice_id IS NULL OR COALESCE(c.classification_override, c.classification) <> 'non_competition')
@@ -555,7 +607,7 @@ export class IngestionRunner {
                       range.to,
                       scheduled,
                       nowAt,
-                      afterFetchedAt,
+                      afterFetchedCursor,
                       afterId,
                     ],
                   )
@@ -563,16 +615,24 @@ export class IngestionRunner {
                 if (!batchRows.length) break;
                 for (const row of batchRows) {
                   if (containsPersonalNameList(row.article.title)) continue;
+                  const normalizedDate = normalizeKnownDate(
+                    row.article.publishedAt,
+                  );
+                  if (
+                    normalizedDate &&
+                    (normalizedDate < range.from || normalizedDate > range.to)
+                  )
+                    continue;
                   cursor.pending.push({
                     url: row.url,
                     title: row.article.title,
-                    publishedAt: row.article.publishedAt,
+                    publishedAt: normalizedDate,
                   });
                   if (cursor.pending.length >= 150) break;
                 }
                 if (batchRows.length < 150) break;
                 const last = batchRows[batchRows.length - 1]!;
-                afterFetchedAt = last.fetched_at;
+                afterFetchedCursor = last.fetched_cursor;
                 afterId = last.id;
               }
             } else {
@@ -685,6 +745,7 @@ export class IngestionRunner {
           throw new Error("栏目配置已变化或续跑栏目不符，必须重建任务");
         options = {
           ...previous.options,
+          ...(hasPhaseTask ? { phase: input.phase, ...range } : {}),
           preview: input.preview,
           resume: resumeId,
           trigger: input.trigger === "scheduled" ? "scheduled" : "resume",
@@ -769,9 +830,13 @@ export class IngestionRunner {
       let access: string | null = null;
       let robotsChecked = false;
       const ensureRobots = async () => {
-        if (!robotsChecked) {
+        if (robotsChecked) return;
+        try {
           access = await fetcher!.checkRobots();
           robotsChecked = true;
+        } catch (error) {
+          robotsFailedError = error;
+          throw error;
         }
       };
       const canSkipFreshKnown = async (
@@ -793,21 +858,12 @@ export class IngestionRunner {
         !!known?.latest_version &&
         known.adapter_version === source.version &&
         known.health !== "needs-check" &&
-        !(await hasPendingAttachmentObligation(lock, known.id, known.article));
-      const checkStopped = async () => {
-        if (signal?.aborted) throw new Error("采集已停止");
-        if (
-          (
-            await lock.query(
-              "SELECT enabled FROM ingestion_sources WHERE id=$1",
-              [source.id],
-            )
-          ).rows[0]?.enabled === false
-        )
-          throw new Error("来源已停止");
-        if ((await readChannel(lock, source.id, channel.id))?.enabled === false)
-          throw new Error("栏目已停止");
-      };
+        !(await hasPendingAttachmentObligation(
+          lock,
+          known.id,
+          known.latest_version,
+          known.article,
+        ));
       let freshCount = 0;
       while (cursor.pages.length && pages < settings.maxPages) {
         if (
@@ -878,11 +934,11 @@ export class IngestionRunner {
             [source.id, [...existingByUrl.keys()], channel.id],
           );
         const fresh: ListItem[] = [];
-        for (const item of page.items)
+        for (const item of page.items) {
+          const itemDate = normalizeKnownDate(item.publishedAt);
           if (
-            (!item.publishedAt ||
-              (item.publishedAt >= options.from &&
-                item.publishedAt <= options.to)) &&
+            (!itemDate ||
+              (itemDate >= options.from && itemDate <= options.to)) &&
             !cursor.pending.some((p) => p.url === item.url)
           ) {
             const known = existingByUrl.get(item.url);
@@ -899,6 +955,7 @@ export class IngestionRunner {
               } else cursor.pending.push(item);
             } else fresh.push(item);
           }
+        }
         cursor.pending.splice(freshCount, 0, ...fresh);
         freshCount += fresh.length;
         cursor.seen.push(pageUrl);
@@ -932,12 +989,11 @@ export class IngestionRunner {
           // 标题即个人名单（报名者名单、评优或奖助学金公示）时跳过该条并留下原因；
           // 超出日期范围的条目保持静默跳过，避免把正常过滤记成异常。
           const personalList = containsPersonalNameList(item.title);
+          const itemDate = normalizeKnownDate(item.publishedAt);
           if (
             !options.url &&
             options.phase !== "retry" &&
-            ((item.publishedAt &&
-              (item.publishedAt < options.from ||
-                item.publishedAt > options.to)) ||
+            ((itemDate && (itemDate < options.from || itemDate > options.to)) ||
               personalList)
           ) {
             counts.ignored++;
@@ -1106,6 +1162,7 @@ export class IngestionRunner {
           cursor.pending.shift();
           await checkpoint();
         } catch (error) {
+          if (error === robotsFailedError) throw error;
           const skippedPoster =
             error instanceof NoticeParseError &&
             (error.code === "science-academic-poster" ||
@@ -1173,7 +1230,10 @@ export class IngestionRunner {
     } catch (error) {
       sourceFailed ||= isSourceFailure(error);
       errors.push({
-        url: cursor.pages[0] ?? cursor.pending[0]?.url ?? source.listUrl,
+        url:
+          error === robotsFailedError
+            ? `https://${source.host}/robots.txt`
+            : (cursor.pages[0] ?? cursor.pending[0]?.url ?? source.listUrl),
         message: errorSummary(error),
         ...(error instanceof NoticeParseError ? { code: error.code } : {}),
         ...(error instanceof BudgetExhaustedError

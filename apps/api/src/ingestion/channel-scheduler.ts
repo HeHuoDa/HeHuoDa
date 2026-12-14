@@ -102,23 +102,29 @@ export class ChannelRoundRunner {
       let used = 0,
         downloaded = 0;
       let roundBudgetExhausted = false;
+      let sharedRemaining = Number.POSITIVE_INFINITY;
       const minRegularSlice = Math.min(2, slice, requestLimit);
       const minAttachmentSlice = Math.min(3, slice, requestLimit);
-      const hasSharedBudget = async () => {
-        if (process.env.INGESTION_ATTACHMENTS_ENABLED !== "true") return true;
+      const refreshSharedBudget = async () => {
+        if (process.env.INGESTION_ATTACHMENTS_ENABLED !== "true") {
+          sharedRemaining = Number.POSITIVE_INFINITY;
+          return;
+        }
         const shared = (
           await lock.query<{ requests: number }>(
             "SELECT requests FROM ingestion_network_windows WHERE due_at=$1",
             [window.dueAt],
           )
         ).rows[0];
-        if (shared && Number(shared.requests) >= 200) {
-          roundBudgetExhausted = true;
-          return false;
-        }
-        return true;
+        sharedRemaining = Math.max(0, 200 - Number(shared?.requests ?? 0));
+        if (sharedRemaining === 0) roundBudgetExhausted = true;
       };
-      await hasSharedBudget();
+      await refreshSharedBudget();
+      const availableRequests = () =>
+        Math.min(
+          requestLimit - used - (round!.budget_usage.requests ?? 0),
+          sharedRemaining,
+        );
       const required = new Set(round.budget_usage.taskIds ?? []);
       const fresh = round.fresh_check_status;
       const save = async () =>
@@ -141,8 +147,7 @@ export class ChannelRoundRunner {
       const room = (minRequests = minRegularSlice) =>
         !signal?.aborted &&
         !roundBudgetExhausted &&
-        requestLimit - used - (round!.budget_usage.requests ?? 0) >=
-          minRequests &&
+        availableRequests() >= minRequests &&
         this.now().getTime() - started + (round!.budget_usage.elapsedMs ?? 0) <
           duration - 1000;
       const work = async (
@@ -161,9 +166,9 @@ export class ChannelRoundRunner {
             taskId,
             roundId: round!.id,
             trigger: attachmentUrl ? "manual" : "scheduled",
-            workSliceRequests: Math.min(
-              slice,
-              requestLimit - used - (round!.budget_usage.requests ?? 0),
+            workSliceRequests: Math.max(
+              1,
+              Math.min(slice, availableRequests()),
             ),
             workSliceDurationMs: Math.max(
               1000,
@@ -198,12 +203,11 @@ export class ChannelRoundRunner {
             (e) =>
               "kind" in e &&
               e.kind === "budget" &&
-              /共享请求预算耗尽|运行时长预算耗尽/.test(e.message),
+              /共享请求预算耗尽/.test(e.message),
           )
         )
           roundBudgetExhausted = true;
-        else if (runErrors.some((e) => "kind" in e && e.kind === "budget"))
-          await hasSharedBudget();
+        await refreshSharedBudget();
         const pages = Number(row?.budget_usage?.pages ?? 0);
         const counts = row?.counts ?? {};
         const zeroBudgetOnlyProgress =
@@ -364,7 +368,8 @@ export class ChannelRoundRunner {
             const pending = tasks.find(
               (t) =>
                 !["succeeded", "superseded"].includes(t.status) &&
-                !attempted.has(t.id),
+                !attempted.has(t.id) &&
+                !attempted.has(`${c.source_id}/${c.id}/${t.phase}`),
             );
             if (pending) {
               attempted.add(pending.id);
@@ -397,7 +402,6 @@ export class ChannelRoundRunner {
             if (next) break;
           }
           if (!next) break;
-          if (next.taskId) attempted.add(next.taskId);
           const { result, row } = await work(
             next.sourceId,
             next.channelId,
@@ -409,21 +413,33 @@ export class ChannelRoundRunner {
         }
       }
       // 核对明确任务范围；失败/积压保留partial，不用“调度函数结束”冒充本轮完成。
-      for (const value of Object.values(fresh)) {
-        if (
-          typeof value.taskId === "string" &&
-          value.taskId.length > 0 &&
-          !["checked", "backoff"].includes(value.status) &&
-          (
-            await lock.query(
-              `SELECT 1 FROM ingestion_scan_tasks t
-                WHERE t.id=$1 AND t.status='succeeded'
-                  AND EXISTS(SELECT 1 FROM ingestion_runs r WHERE r.task_id=t.id AND COALESCE((r.budget_usage->>'pages')::int,0)>0)`,
-              [value.taskId],
-            )
-          ).rowCount
+      const pendingFreshTaskIds = Object.values(fresh)
+        .filter(
+          (value): value is FreshCheck & { taskId: string } =>
+            typeof value.taskId === "string" &&
+            value.taskId.length > 0 &&
+            !["checked", "backoff"].includes(value.status),
         )
-          value.status = "checked";
+        .map((value) => value.taskId);
+      if (pendingFreshTaskIds.length) {
+        const completedFresh = new Set(
+          (
+            await lock.query<{ id: string }>(
+              `SELECT t.id FROM ingestion_scan_tasks t
+                WHERE t.id=ANY($1::text[]) AND t.status='succeeded'
+                  AND EXISTS(SELECT 1 FROM ingestion_runs r WHERE r.task_id=t.id AND COALESCE((r.budget_usage->>'pages')::int,0)>0)`,
+              [pendingFreshTaskIds],
+            )
+          ).rows.map((r) => r.id),
+        );
+        for (const value of Object.values(fresh)) {
+          if (
+            value.taskId &&
+            !["checked", "backoff"].includes(value.status) &&
+            completedFresh.has(value.taskId)
+          )
+            value.status = "checked";
+        }
       }
       const incomplete = required.size
         ? (
@@ -455,7 +471,46 @@ export class ChannelRoundRunner {
       // 后续轮完成旧任务时补记旧轮真实完成时刻，保留是否逾期的证据。
       if (!pendingAttachments)
         await lock.query(
-          `UPDATE ingestion_rounds r SET status='succeeded',finished_at=$1,fresh_check_status=COALESCE((SELECT jsonb_object_agg(f.key,CASE WHEN f.value->>'status' NOT IN ('checked','backoff') AND NULLIF(f.value->>'taskId','') IS NOT NULL AND EXISTS(SELECT 1 FROM ingestion_scan_tasks t WHERE t.id=f.value->>'taskId' AND t.status='succeeded' AND EXISTS(SELECT 1 FROM ingestion_runs r2 WHERE r2.task_id=t.id AND COALESCE((r2.budget_usage->>'pages')::int,0)>0)) THEN f.value || '{"status":"checked"}'::jsonb ELSE f.value END) FROM jsonb_each(r.fresh_check_status) f),'{}'::jsonb) WHERE r.id<>$2 AND r.finished_at IS NULL AND r.fresh_check_status <> '{}'::jsonb AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(COALESCE(r.budget_usage->'taskIds','[]')) j JOIN ingestion_scan_tasks t ON t.id=j#>>'{}' WHERE t.status NOT IN ('succeeded','superseded')) AND NOT EXISTS(SELECT 1 FROM jsonb_each(r.fresh_check_status) f WHERE f.value->>'status' NOT IN ('checked','backoff') AND NOT (NULLIF(f.value->>'taskId','') IS NOT NULL AND EXISTS(SELECT 1 FROM ingestion_scan_tasks t WHERE t.id=f.value->>'taskId' AND t.status='succeeded' AND EXISTS(SELECT 1 FROM ingestion_runs r2 WHERE r2.task_id=t.id AND COALESCE((r2.budget_usage->>'pages')::int,0)>0))))`,
+          `WITH qualified_tasks AS (
+             SELECT t.id
+               FROM ingestion_scan_tasks t
+              WHERE t.status='succeeded'
+                AND EXISTS(
+                  SELECT 1 FROM ingestion_runs r2
+                   WHERE r2.task_id=t.id
+                     AND COALESCE((r2.budget_usage->>'pages')::int,0)>0
+                )
+           )
+           UPDATE ingestion_rounds r
+              SET status='succeeded',
+                  finished_at=$1,
+                  fresh_check_status=COALESCE((
+                    SELECT jsonb_object_agg(
+                      f.key,
+                      CASE
+                        WHEN f.value->>'status' NOT IN ('checked','backoff')
+                         AND EXISTS(SELECT 1 FROM qualified_tasks qt WHERE qt.id=NULLIF(f.value->>'taskId',''))
+                        THEN f.value || '{"status":"checked"}'::jsonb
+                        ELSE f.value
+                      END
+                    )
+                    FROM jsonb_each(r.fresh_check_status) f
+                  ),'{}'::jsonb)
+            WHERE r.id<>$2
+              AND r.finished_at IS NULL
+              AND r.fresh_check_status <> '{}'::jsonb
+              AND NOT EXISTS(
+                SELECT 1
+                  FROM jsonb_array_elements(COALESCE(r.budget_usage->'taskIds','[]')) j
+                  JOIN ingestion_scan_tasks t ON t.id=j#>>'{}'
+                 WHERE t.status NOT IN ('succeeded','superseded')
+              )
+              AND NOT EXISTS(
+                SELECT 1
+                  FROM jsonb_each(r.fresh_check_status) f
+                 WHERE f.value->>'status' NOT IN ('checked','backoff')
+                   AND NOT EXISTS(SELECT 1 FROM qualified_tasks qt WHERE qt.id=NULLIF(f.value->>'taskId',''))
+              )`,
           [this.now(), round.id],
         );
       return {
