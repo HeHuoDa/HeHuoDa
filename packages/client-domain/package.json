@@ -8,6 +8,8 @@
     "./college-selection": "./src/college-selection.ts",
     "./query": "./src/query.ts",
     "./competition-discovery": "./src/competition-discovery.ts",
+    "./competition-response": "./src/competition-response.ts",
+    "./competition-response": "./src/competition-response.ts",
     "./profile": "./src/profile.ts",
     "./team": "./src/team.ts",
     "./team-session": "./src/team-session.ts"
