@@ -4,6 +4,7 @@ import { request } from "node:https";
 import { gunzipSync, inflateSync, brotliDecompressSync } from "node:zlib";
 import { sources } from "./sources.js";
 import type { Source } from "./sources.js";
+import { AttachmentParseError } from "./attachment.js";
 
 export interface HttpResponse {
   status: number;
@@ -406,7 +407,11 @@ export class BoundedFetcher {
       }
       if (res.body.byteLength > byteLimit) throw new Error("响应体超过上限");
       if ([301, 302, 303, 307, 308].includes(res.status)) {
-        if (staticEmbeddedPdf) throw new Error("静态内嵌 PDF 禁止重定向");
+        if (staticEmbeddedPdf)
+          throw new AttachmentParseError(
+            "unapproved-attachment-url",
+            "静态内嵌 PDF 禁止重定向",
+          );
         if (++redirects > 3 || !res.headers.location)
           throw new Error("异常重定向");
         url = safeUrl(

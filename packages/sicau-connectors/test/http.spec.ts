@@ -360,7 +360,7 @@ describe("有边界的 HTTP 采集", () => {
     await staticFetcher.checkRobots();
     await expect(
       staticFetcher.getAttachment(valid, { staticEmbeddedPdf: true }),
-    ).rejects.toThrow("重定向");
+    ).rejects.toMatchObject({ code: "unapproved-attachment-url" });
     expect(requested).toEqual(["https://jjxy.sicau.edu.cn/robots.txt", valid]);
     expect(requested.some((u) => u.includes("download.jsp"))).toBe(false);
   });

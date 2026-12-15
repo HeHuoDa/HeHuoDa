@@ -24,8 +24,10 @@ import {
   resolveArticleAttachmentPlan,
   attachmentFetchMode,
   usesSharedAttachmentWindow,
-  isAttachmentAutoFetchItem,
+  shouldProcessAttachmentPlanItem,
+  isAttachmentItemUnfinished,
   assertAttachmentRecheckAllowed,
+  TRANSIENT_ATTACHMENT_ERROR_CODE,
   type AttachmentPlanRow,
 } from "./attachment-store.js";
 import type { IsolatedAttachmentResult } from "./attachment-parser.js";
@@ -63,26 +65,6 @@ async function recordAttachmentReview(
   });
 }
 
-function isAttachmentItemUnfinished(
-  existing: AttachmentPlanRow | undefined,
-  latestVersion: string,
-): boolean {
-  if (!existing) return true;
-  if (existing.status === "pending" || existing.status === "stale") return true;
-  if (existing.status === "blocked")
-    return existing.latestAttachmentVersionId
-      ? existing.latestNoticeVersion !== latestVersion
-      : existing.discoveredVersion !== latestVersion;
-  if (existing.status === "needs-review")
-    return (
-      existing.errorCode === "attachment-verification-required" ||
-      existing.lastCheckedAt === null ||
-      (existing.discoveredVersion !== latestVersion &&
-        existing.latestNoticeVersion !== latestVersion)
-    );
-  return !existing.latestAttachmentVersionId;
-}
-
 /** Called only while the scanner owns the global network lock and shared fetcher. */
 export async function checkNoticeAttachments(
   pool: Pool,
@@ -101,28 +83,41 @@ export async function checkNoticeAttachments(
   ).rows[0];
   if (!row) throw new Error("附件来源通知不存在");
   const article = row.article as Article;
-  const known = await readAttachmentPlan(pool, { noticeId, limit: 1000 });
+  const known = await readAttachmentPlan(pool, {
+    noticeId,
+    limit: 1000,
+    includeBlocked: true,
+  });
   const knownByUrl = new Map(known.map((a) => [a.url, a]));
   const plan = resolveArticleAttachmentPlan(
     article,
-    mode === "full" ? known.map((a) => a.url) : [],
+    mode === "full"
+      ? known.filter((a) => a.status !== "blocked").map((a) => a.url)
+      : [],
   );
   const candidates = plan.filter((item) => {
     if (onlyUrl && item.url !== onlyUrl) return false;
-    if (mode === "full") return true;
-    if (item.eligibility === "blocked") return knownByUrl.has(item.url);
-    return isAttachmentAutoFetchItem(fetcher.source, item);
+    return shouldProcessAttachmentPlanItem(
+      fetcher.source,
+      item,
+      knownByUrl.has(item.url),
+    );
   });
   const hasUnfinished =
     !onlyUrl &&
     candidates.some((item) =>
-      isAttachmentItemUnfinished(knownByUrl.get(item.url), row.latest_version),
+      isAttachmentItemUnfinished(
+        knownByUrl.get(item.url),
+        row.latest_version,
+        item.eligibility,
+      ),
     );
   const ordered = hasUnfinished
     ? candidates.filter((item) =>
         isAttachmentItemUnfinished(
           knownByUrl.get(item.url),
           row.latest_version,
+          item.eligibility,
         ),
       )
     : candidates;
@@ -210,17 +205,30 @@ export async function checkNoticeAttachments(
         persistContent: result.status === "extracted",
       });
     } catch (error) {
-      if (error instanceof Error && /预算|时长|采集已停止/.test(error.message))
+      if (
+        (error instanceof AttachmentParseError &&
+          error.code === "parse-cancelled") ||
+        (error instanceof Error &&
+          /预算|时长|采集已停止|附件解析已停止/.test(error.message))
+      )
         throw error;
+      const isTransient =
+        error instanceof Error && /限流|临时服务错误|超时/.test(error.message);
+      const isPolicyStop =
+        error instanceof Error &&
+        /停止来源|拒绝|危险|白名单|robots/.test(error.message);
+      const shouldRethrow = isTransient || isPolicyStop;
       const code =
         error &&
         typeof error === "object" &&
         "code" in error &&
         typeof error.code === "string"
           ? error.code
-          : error instanceof Error && error.message.includes("重定向")
-            ? "unapproved-attachment-url"
-            : "attachment-fetch-or-parse-failed";
+          : isTransient
+            ? TRANSIENT_ATTACHMENT_ERROR_CODE
+            : error instanceof Error && /危险|白名单|robots/.test(error.message)
+              ? "unapproved-attachment-url"
+              : "attachment-fetch-or-parse-failed";
       await recordAttachmentReview(
         pool,
         knownByUrl.get(canonical) ?? knownByUrl.get(url),
@@ -229,14 +237,8 @@ export async function checkNoticeAttachments(
         canonical,
         code,
       );
-      // Budget exhaustion must leave the scanner's notice cursor pending for recovery.
-      if (
-        error instanceof Error &&
-        /预算|时长|采集已停止|停止来源|拒绝|危险|白名单|robots|限流/.test(
-          error.message,
-        )
-      )
-        throw error;
+      // Budget exhaustion or transient source failure must leave the notice obligation pending for recovery.
+      if (shouldRethrow) throw error;
     }
   }
 }

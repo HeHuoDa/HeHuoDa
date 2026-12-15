@@ -33,8 +33,9 @@ import { parseAttachmentIsolated } from "./attachment-parser.js";
 import { reserveAttachmentNetworkRequest } from "./attachment-budget.js";
 import {
   attachmentFetchMode,
-  isAttachmentAutoFetchItem,
+  isAttachmentItemUnfinished,
   resolveArticleAttachmentPlan,
+  shouldProcessAttachmentPlanItem,
   syncNoticeAttachmentsBeforeDownload,
   usesSharedAttachmentWindow,
 } from "./attachment-store.js";
@@ -167,34 +168,25 @@ async function hasPendingAttachmentObligation(
   }
   const byUrl = new Map(rows.map((r) => [r.canonical_url, r]));
   for (const item of plan) {
-    if (
-      !isAttachmentAutoFetchItem(source, item) ||
-      item.eligibility !== "eligible"
-    )
-      continue;
     const row = byUrl.get(item.url);
-    if (!row) return true;
-    if (row.state === "pending" || row.state === "stale") return true;
-    if (row.state === "blocked") {
-      if (
-        row.latest_version
-          ? row.latest_notice_version !== latestVersion
-          : row.discovered_version !== latestVersion
+    if (!shouldProcessAttachmentPlanItem(source, item, Boolean(row))) continue;
+    if (
+      isAttachmentItemUnfinished(
+        row
+          ? {
+              status: row.state,
+              latestAttachmentVersionId: row.latest_version,
+              errorCode: row.error_code,
+              lastCheckedAt: row.last_checked_at,
+              discoveredVersion: row.discovered_version,
+              latestNoticeVersion: row.latest_notice_version,
+            }
+          : undefined,
+        latestVersion,
+        item.eligibility,
       )
-        return true;
-      continue;
-    }
-    if (row.state === "needs-review") {
-      if (
-        row.error_code === "attachment-verification-required" ||
-        row.last_checked_at === null ||
-        (row.discovered_version !== latestVersion &&
-          row.latest_notice_version !== latestVersion)
-      )
-        return true;
-      continue;
-    }
-    if (!row.latest_version) return true;
+    )
+      return true;
   }
   return false;
 }

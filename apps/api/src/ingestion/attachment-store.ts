@@ -501,6 +501,69 @@ export function attachmentRegistrationUrls(
     .map((item) => item.url);
 }
 
+export const TRANSIENT_ATTACHMENT_ERROR_CODE =
+  "attachment-transient-fetch-failed";
+
+export interface AttachmentPlanStateSnapshot {
+  status: string;
+  latestAttachmentVersionId: string | null;
+  errorCode: string | null;
+  lastCheckedAt: Date | null;
+  discoveredVersion: string;
+  latestNoticeVersion: string | null;
+}
+
+export function shouldProcessAttachmentPlanItem(
+  source: Source,
+  item: Pick<ArticleAttachmentPlanItem, "url" | "embedded" | "eligibility">,
+  hasExistingRow: boolean,
+): boolean {
+  const mode = attachmentFetchMode(source);
+  if (mode === "off") return false;
+  if (mode === "full") return true;
+  if (item.eligibility === "blocked") return hasExistingRow;
+  return isAttachmentAutoFetchItem(source, item);
+}
+
+export function isAttachmentItemUnfinished(
+  existing: AttachmentPlanStateSnapshot | undefined,
+  latestVersion: string | null,
+  expectedEligibility?: AttachmentEligibility,
+): boolean {
+  if (!existing) return true;
+  if (existing.status === "pending" || existing.status === "stale") return true;
+  if (expectedEligibility === "blocked" && existing.status !== "blocked")
+    return true;
+  if (existing.status === "blocked") {
+    return (
+      existing.discoveredVersion !== latestVersion &&
+      existing.latestNoticeVersion !== latestVersion
+    );
+  }
+  if (existing.status === "needs-review") {
+    return (
+      existing.errorCode === "attachment-verification-required" ||
+      existing.errorCode === TRANSIENT_ATTACHMENT_ERROR_CODE ||
+      existing.lastCheckedAt === null ||
+      (existing.discoveredVersion !== latestVersion &&
+        existing.latestNoticeVersion !== latestVersion)
+    );
+  }
+  return !existing.latestAttachmentVersionId;
+}
+
+function isStaticAutoFetchPlanMatch(
+  source: Source,
+  canonicalUrl: string,
+  article: Pick<Article, "paragraphs" | "attachments"> | null | undefined,
+): boolean {
+  if (!article || !isStaticEmbeddedPdfUrl(canonicalUrl, source)) return false;
+  return resolveArticleAttachmentPlan(article).some(
+    (item) =>
+      item.url === canonicalUrl && isAttachmentAutoFetchItem(source, item),
+  );
+}
+
 export function isRecoverableStaleAttachment(
   source: Source,
   canonicalUrl: string,
@@ -509,10 +572,12 @@ export function isRecoverableStaleAttachment(
   const mode = attachmentFetchMode(source);
   if (mode === "off") return false;
   if (mode === "full") return true;
-  if (!article || !isStaticEmbeddedPdfUrl(canonicalUrl, source)) return false;
+  if (!article) return false;
   return resolveArticleAttachmentPlan(article).some(
     (item) =>
-      item.url === canonicalUrl && isAttachmentAutoFetchItem(source, item),
+      item.url === canonicalUrl &&
+      (item.eligibility === "blocked" ||
+        isAttachmentAutoFetchItem(source, item)),
   );
 }
 
@@ -525,7 +590,7 @@ export function assertAttachmentRecheckAllowed(
   if (mode === "off") throw new Error("附件提取已关闭");
   if (
     mode === "static-embedded-pdf" &&
-    !isRecoverableStaleAttachment(source, canonicalUrl, article)
+    !isStaticAutoFetchPlanMatch(source, canonicalUrl, article)
   )
     throw new Error("当前仅允许重查已激活的同源静态内嵌赛事 PDF");
   return mode;
@@ -562,7 +627,12 @@ export async function syncNoticeAttachmentsBeforeDownload(
 
 export async function readAttachmentPlan(
   pool: Pool,
-  options: { noticeId?: string; dueBefore?: Date; limit?: number } = {},
+  options: {
+    noticeId?: string;
+    dueBefore?: Date;
+    limit?: number;
+    includeBlocked?: boolean;
+  } = {},
 ): Promise<AttachmentPlanRow[]> {
   const limit = options.limit ?? 100;
   if (!Number.isInteger(limit) || limit < 1 || limit > 1000)
@@ -575,12 +645,17 @@ export async function readAttachmentPlan(
        FROM ingestion_attachments a
        JOIN ingestion_notices n ON n.id=a.notice_id
        LEFT JOIN ingestion_attachment_versions v ON v.id=a.latest_version
-      WHERE a.state <> 'blocked'
+      WHERE ($4::boolean OR a.state <> 'blocked')
         AND ($1::text IS NULL OR a.notice_id=$1)
         AND ($2::timestamptz IS NULL OR a.last_checked_at IS NULL OR a.last_checked_at <= $2)
       ORDER BY a.last_checked_at NULLS FIRST,a.id
       LIMIT $3`,
-    [options.noticeId ?? null, options.dueBefore ?? null, limit],
+    [
+      options.noticeId ?? null,
+      options.dueBefore ?? null,
+      limit,
+      options.includeBlocked === true,
+    ],
   );
   return result.rows.map((row) => ({
     attachmentId: row.attachment_id,
@@ -988,49 +1063,57 @@ export async function markAttachmentNeedsReview(
   if (!/^[a-z0-9-]{1,80}$/.test(code)) throw new Error("附件安全状态码无效");
   const effectiveState = code === "applicant-list" ? "blocked" : state;
   return transaction(pool, async (client) => {
-    const attachment = await client.query<{
-      notice_id: string;
-      state: string;
-      error_code: string | null;
-      discovered_version: string;
-      last_checked_at: Date | null;
+    const target = await client.query<{ notice_id: string }>(
+      "SELECT notice_id FROM ingestion_attachments WHERE id=$1",
+      [attachmentId],
+    );
+    if (!target.rowCount) throw new Error("附件不存在");
+    const noticeId = target.rows[0]!.notice_id;
+    const notice = await client.query<{
       latest_version: string;
       evidence_revision: number;
       evidence_state: string;
     }>(
-      `SELECT a.notice_id,a.state,a.error_code,a.discovered_version,a.last_checked_at,
-              n.latest_version,n.evidence_revision,n.evidence_state
-         FROM ingestion_attachments a
-         JOIN ingestion_notices n ON n.id=a.notice_id
-        WHERE a.id=$1 FOR UPDATE OF n,a`,
-      [attachmentId],
+      "SELECT latest_version,evidence_revision,evidence_state FROM ingestion_notices WHERE id=$1 FOR UPDATE",
+      [noticeId],
     );
-    if (!attachment.rowCount) throw new Error("附件不存在");
-    const row = attachment.rows[0]!;
-    const noticeId = row.notice_id;
+    if (!notice.rowCount) throw new Error("附件来源通知不存在");
     await client.query(
       "SELECT id FROM ingestion_candidates WHERE notice_id=$1 FOR UPDATE",
       [noticeId],
     );
+    const attachment = await client.query<{
+      state: string;
+      error_code: string | null;
+      discovered_version: string;
+      last_checked_at: Date | null;
+    }>(
+      "SELECT state,error_code,discovered_version,last_checked_at FROM ingestion_attachments WHERE id=$1 FOR UPDATE",
+      [attachmentId],
+    );
+    if (!attachment.rowCount) throw new Error("附件不存在");
+    const noticeRow = notice.rows[0]!;
+    const row = attachment.rows[0]!;
     const alreadySameTerminal =
       row.state === effectiveState &&
       row.error_code === code &&
-      row.discovered_version === row.latest_version &&
+      (row.discovered_version === noticeRow.latest_version ||
+        (effectiveState === "blocked" && code === "applicant-list")) &&
       row.last_checked_at !== null &&
-      (effectiveState !== "blocked" || row.evidence_state === "blocked");
+      (effectiveState !== "blocked" || noticeRow.evidence_state === "blocked");
     if (alreadySameTerminal) {
       await client.query(
-        "UPDATE ingestion_attachments SET last_checked_at=now() WHERE id=$1",
-        [attachmentId],
+        "UPDATE ingestion_attachments SET last_checked_at=now(),discovered_version=COALESCE($2,discovered_version) WHERE id=$1",
+        [attachmentId, noticeRow.latest_version],
       );
       return {
         noticeId,
-        evidenceRevision: Number(row.evidence_revision),
+        evidenceRevision: Number(noticeRow.evidence_revision),
       };
     }
     const updated = await client.query(
       "UPDATE ingestion_attachments SET state=$2,last_checked_at=now(),error_code=$3,discovered_version=$4 WHERE id=$1",
-      [attachmentId, effectiveState, code, row.latest_version],
+      [attachmentId, effectiveState, code, noticeRow.latest_version],
     );
     if (updated.rowCount === 0) throw new Error("附件状态更新失败");
     const aggregate = await client.query<{ any_blocked: boolean }>(

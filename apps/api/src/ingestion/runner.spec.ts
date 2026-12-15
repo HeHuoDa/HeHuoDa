@@ -1,9 +1,14 @@
 import { sourceById } from "@hehuoda/sicau-connectors/notices";
 import { dateRange } from "./runner.js";
 import {
+  TRANSIENT_ATTACHMENT_ERROR_CODE,
+  assertAttachmentRecheckAllowed,
   attachmentFetchMode,
   isAttachmentAutoFetchItem,
+  isAttachmentItemUnfinished,
+  isRecoverableStaleAttachment,
   resolveArticleAttachmentPlan,
+  shouldProcessAttachmentPlanItem,
   usesSharedAttachmentWindow,
 } from "./attachment-store.js";
 
@@ -118,5 +123,89 @@ describe("附件自动抓取模式单一真源策略", () => {
     expect(
       plan.map((item) => isAttachmentAutoFetchItem(economics, item)),
     ).toEqual([true, false, false, false, false]);
+  });
+
+  it("静态模式共享判定覆盖 blocked 恢复、recheck 拦截与瞬态错误未完成义务", () => {
+    delete process.env.INGESTION_ATTACHMENTS_ENABLED;
+    delete process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED;
+    const blockedUrl = `https://${economics.host}/__local/A/BB/CC/blocked.pdf`;
+    const blockedArticle = {
+      paragraphs: [],
+      attachments: [
+        { title: "小班辩论赛通知", url: blockedUrl, embedded: true },
+        { title: "报名名单.pdf", url: blockedUrl },
+      ],
+    };
+    const [blockedItem] = resolveArticleAttachmentPlan(blockedArticle);
+    expect(blockedItem!.eligibility).toBe("blocked");
+    expect(
+      shouldProcessAttachmentPlanItem(economics, blockedItem!, false),
+    ).toBe(false);
+    expect(shouldProcessAttachmentPlanItem(economics, blockedItem!, true)).toBe(
+      true,
+    );
+    expect(
+      isRecoverableStaleAttachment(economics, blockedUrl, blockedArticle),
+    ).toBe(true);
+    expect(() =>
+      assertAttachmentRecheckAllowed(economics, blockedUrl, blockedArticle),
+    ).toThrow("静态内嵌赛事 PDF");
+
+    expect(
+      isAttachmentItemUnfinished(
+        {
+          status: "extracted",
+          latestAttachmentVersionId: "att-v1",
+          errorCode: null,
+          lastCheckedAt: new Date("2026-10-28T00:00:00Z"),
+          discoveredVersion: "v1",
+          latestNoticeVersion: "v1",
+        },
+        "v2",
+        "blocked",
+      ),
+    ).toBe(true);
+    expect(
+      isAttachmentItemUnfinished(
+        {
+          status: "blocked",
+          latestAttachmentVersionId: "att-v1",
+          errorCode: "applicant-list",
+          lastCheckedAt: new Date("2026-10-28T00:00:00Z"),
+          discoveredVersion: "v2",
+          latestNoticeVersion: "v1",
+        },
+        "v2",
+        "blocked",
+      ),
+    ).toBe(false);
+    expect(
+      isAttachmentItemUnfinished(
+        {
+          status: "needs-review",
+          latestAttachmentVersionId: null,
+          errorCode: TRANSIENT_ATTACHMENT_ERROR_CODE,
+          lastCheckedAt: new Date("2026-10-28T00:00:00Z"),
+          discoveredVersion: "v2",
+          latestNoticeVersion: null,
+        },
+        "v2",
+        "eligible",
+      ),
+    ).toBe(true);
+    expect(
+      isAttachmentItemUnfinished(
+        {
+          status: "needs-review",
+          latestAttachmentVersionId: null,
+          errorCode: "sandbox-unavailable",
+          lastCheckedAt: new Date("2026-10-28T00:00:00Z"),
+          discoveredVersion: "v2",
+          latestNoticeVersion: null,
+        },
+        "v2",
+        "eligible",
+      ),
+    ).toBe(false);
   });
 });

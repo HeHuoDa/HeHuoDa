@@ -15,9 +15,6 @@ import {
 } from "./attachment-store.js";
 import { scheduledWindow } from "./schedule-window.js";
 
-const STATIC_PDF_CANONICAL_URL_REGEX =
-  "^https://[^/]+/__local/[0-9A-F]/[0-9A-F]{2}/[0-9A-F]{2}/[A-Za-z0-9_]+\\.pdf$";
-
 async function findNextRecoverableStaleNotice(
   lock: PoolClient,
   sourceId: string,
@@ -28,17 +25,18 @@ async function findNextRecoverableStaleNotice(
   const source = sourceById(sourceId);
   const mode = attachmentFetchMode(source);
   if (mode === "off") return null;
-  const staticOnly = mode === "static-embedded-pdf";
   let afterNoticeId = "";
+  let afterAttachmentId = "";
   while (true) {
     const rows = (
       await lock.query<{
         id: string;
+        attachment_id: string;
         url: string;
         canonical_url: string;
         article: Article | null;
       }>(
-        `SELECT n.id,n.url,a.canonical_url,v.article
+        `SELECT n.id,a.id::text AS attachment_id,n.url,a.canonical_url,v.article
            FROM ingestion_attachments a
            JOIN ingestion_notices n ON n.id=a.notice_id
            LEFT JOIN ingestion_versions v ON v.id=n.latest_version
@@ -49,17 +47,15 @@ async function findNextRecoverableStaleNotice(
             AND c.enabled AND s.enabled
             AND (c.backoff_until IS NULL OR c.backoff_until<=$4)
             AND NOT (n.id=ANY($3::text[]))
-            AND n.id > $5
-            AND ($6::boolean = false OR a.canonical_url ~ $7)
-          ORDER BY n.id,a.id LIMIT 50`,
+            AND (n.id, a.id::text) > ($5, $6)
+          ORDER BY n.id,a.id::text LIMIT 50`,
         [
           sourceId,
           channelId,
           attemptedIds,
           now,
           afterNoticeId,
-          staticOnly,
-          STATIC_PDF_CANONICAL_URL_REGEX,
+          afterAttachmentId,
         ],
       )
     ).rows;
@@ -69,11 +65,13 @@ async function findNextRecoverableStaleNotice(
         return { id: row.id, url: row.url };
     }
     if (rows.length < 50) return null;
-    afterNoticeId = rows[rows.length - 1]!.id;
+    const last = rows[rows.length - 1]!;
+    afterNoticeId = last.id;
+    afterAttachmentId = last.attachment_id;
   }
 }
 
-async function countRecoverableStaleAttachments(
+export async function countRecoverableStaleAttachments(
   lock: PoolClient,
 ): Promise<number> {
   if (usesSharedAttachmentWindow()) {
@@ -104,11 +102,10 @@ async function countRecoverableStaleAttachments(
            LEFT JOIN ingestion_versions v ON v.id=n.latest_version
           WHERE a.state='stale'
             AND n.source_id=ANY($1::text[])
-            AND a.canonical_url ~ $2
-            AND a.id::text > $3
+            AND a.id::text > $2
             AND EXISTS(SELECT 1 FROM ingestion_notice_channels nc JOIN ingestion_channels c ON c.source_id=nc.source_id AND c.id=nc.channel_id JOIN ingestion_sources s ON s.id=c.source_id WHERE nc.notice_id=n.id AND c.enabled AND s.enabled)
           ORDER BY a.id::text LIMIT 100`,
-        [staticSources, STATIC_PDF_CANONICAL_URL_REGEX, afterAttachmentId],
+        [staticSources, afterAttachmentId],
       )
     ).rows;
     if (!rows.length) break;

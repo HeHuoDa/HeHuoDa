@@ -3112,4 +3112,433 @@ describe("多栏目任务、全局预算与公平持续扫描", () => {
       else process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED = prevStatic;
     }
   });
+
+  it("静态模式 stale 轮转支持跨50行多附件分页游标并完成已激活转blocked脱敏", async () => {
+    const prevFull = process.env.INGESTION_ATTACHMENTS_ENABLED;
+    const prevStatic = process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED;
+    delete process.env.INGESTION_ATTACHMENTS_ENABLED;
+    delete process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED;
+    try {
+      const { persistAttachment } =
+        await import("../src/ingestion/attachment-store.js");
+      const { extractArticle, parseCandidate, sourceById } =
+        await import("@hehuoda/sicau-connectors/notices");
+      const economics = sourceById("economics");
+
+      await db.pool.query("UPDATE ingestion_sources SET enabled=(id=$1)", [
+        economics.id,
+      ]);
+      await db.pool.query(
+        "UPDATE ingestion_channels SET enabled=(source_id=$1),verification_status='verified',activated_on='2026-10-28' WHERE source_id=$1",
+        [economics.id],
+      );
+
+      // 1. 多附件通知跨 LIMIT 50 边界：前 50 行为非内嵌 manual 链接，第 51 行为可恢复静态 PDF
+      const pageNoticeId = "00000000-0000-4000-8000-000000000010";
+      const pageVerId = "00000000-0000-4000-8000-000000000011";
+      const pageNoticeUrl = `https://${economics.host}/info/1074/201.htm`;
+      const manualAnchors = Array.from(
+        { length: 50 },
+        (_, i) =>
+          `<li><a href="/__local/A/BB/CC/manual_${String(i + 1).padStart(2, "0")}.pdf">附件${i + 1}.pdf</a></li>`,
+      ).join("");
+      const recoverablePdfUrl = `https://${economics.host}/__local/A/BB/CC/recoverable_51.pdf`;
+      const pageHtml = `<form name="_newscontent_fromname"><div><h1>2026年小班辩论赛分页通知</h1><p>2026-10-27</p></div><div id="vsb_content"><div class="v_news_content"><script>showVsbpdfIframe("/__local/A/BB/CC/recoverable_51.pdf","800","1000");</script></div></div><ul>${manualAnchors}</ul></form>`;
+      const pageArt = extractArticle(pageHtml, pageNoticeUrl, economics);
+      const pageParsed = parseCandidate(pageArt, pageNoticeUrl, []);
+
+      await db.pool.query(
+        "INSERT INTO ingestion_notices(id,source_id,url,final_url,fetched_at,health,evidence_state) VALUES($1,$2,$3,$3,'2026-10-28T01:00:00Z','available','review-required')",
+        [pageNoticeId, economics.id, pageNoticeUrl],
+      );
+      await db.pool.query(
+        "INSERT INTO ingestion_versions(id,notice_id,revision,body_hash,adapter_version,fetched_at,article,extracted,raw_response,response_headers) VALUES($1,$2,1,'hp1',$3,'2026-10-28T01:00:00Z',$4::jsonb,$5::jsonb,'\\x'::bytea,'{}'::jsonb)",
+        [
+          pageVerId,
+          pageNoticeId,
+          economics.version,
+          JSON.stringify(pageArt),
+          JSON.stringify(pageParsed),
+        ],
+      );
+      await db.pool.query(
+        "UPDATE ingestion_notices SET latest_version=$2 WHERE id=$1",
+        [pageNoticeId, pageVerId],
+      );
+      await db.pool.query(
+        "INSERT INTO ingestion_notice_channels(notice_id,source_id,channel_id) VALUES($1,$2,'default')",
+        [pageNoticeId, economics.id],
+      );
+      const manualAttIds = Array.from(
+        { length: 50 },
+        (_, i) => `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+      );
+      const manualUrls = Array.from(
+        { length: 50 },
+        (_, i) =>
+          `https://${economics.host}/__local/A/BB/CC/manual_${String(i + 1).padStart(2, "0")}.pdf`,
+      );
+      await db.pool.query(
+        `INSERT INTO ingestion_attachments(id,notice_id,canonical_url,discovered_version,state)
+         SELECT id::uuid,$1,u,$2,'stale' FROM unnest($3::text[],$4::text[]) AS t(id,u)`,
+        [pageNoticeId, pageVerId, manualAttIds, manualUrls],
+      );
+      const recoverableAttId = "ffffffff-ffff-4fff-8fff-fffffffffff9";
+      await db.pool.query(
+        "INSERT INTO ingestion_attachments(id,notice_id,canonical_url,discovered_version,state) VALUES($1::uuid,$2,$3,$4,'stale')",
+        [recoverableAttId, pageNoticeId, recoverablePdfUrl, pageVerId],
+      );
+
+      // 2. 已提取静态 PDF 在 v2 新增名单锚点变 blocked 并标 stale，轮转须脱敏转 blocked 且零 PDF 下载
+      const blkNoticeId = "00000000-0000-4000-8000-000000000020";
+      const blkVerId1 = "00000000-0000-4000-8000-000000000021";
+      const blkVerId2 = "00000000-0000-4000-8000-000000000022";
+      const blkNoticeUrl = `https://${economics.host}/info/1074/202.htm`;
+      const blkPdfUrl = `https://${economics.host}/__local/A/BB/CC/round_blocked.pdf`;
+      const blkHtml1 = `<form name="_newscontent_fromname"><div><h1>2026年小班辩论赛脱敏通知</h1><p>2026-10-27</p></div><div id="vsb_content"><div class="v_news_content"><script>showVsbpdfIframe("/__local/A/BB/CC/round_blocked.pdf","800","1000");</script></div></div></form>`;
+      const blkHtml2 = `<form name="_newscontent_fromname"><div><h1>2026年小班辩论赛脱敏通知</h1><p>2026-10-27</p></div><div id="vsb_content"><div class="v_news_content"><script>showVsbpdfIframe("/__local/A/BB/CC/round_blocked.pdf","800","1000");</script></div></div><ul><li><a href="/__local/A/BB/CC/round_blocked.pdf">参赛名单.pdf</a></li></ul></form>`;
+      const blkArt2 = extractArticle(blkHtml2, blkNoticeUrl, economics);
+      const blkParsed2 = parseCandidate(blkArt2, blkNoticeUrl, []);
+
+      await db.pool.query(
+        "INSERT INTO ingestion_notices(id,source_id,url,final_url,fetched_at,health,evidence_state) VALUES($1,$2,$3,$3,'2026-10-28T01:00:00Z','available','review-required')",
+        [blkNoticeId, economics.id, blkNoticeUrl],
+      );
+      await db.pool.query(
+        "INSERT INTO ingestion_versions(id,notice_id,revision,body_hash,adapter_version,fetched_at,article,extracted,raw_response,response_headers) VALUES($1,$2,1,'hb1',$3,'2026-10-28T01:00:00Z',$4::jsonb,$5::jsonb,'\\x'::bytea,'{}'::jsonb)",
+        [
+          blkVerId1,
+          blkNoticeId,
+          economics.version,
+          JSON.stringify(extractArticle(blkHtml1, blkNoticeUrl, economics)),
+          JSON.stringify(blkParsed2),
+        ],
+      );
+      await db.pool.query(
+        "UPDATE ingestion_notices SET latest_version=$2 WHERE id=$1",
+        [blkNoticeId, blkVerId1],
+      );
+      await persistAttachment(db.pool, {
+        noticeId: blkNoticeId,
+        noticeVersion: blkVerId1,
+        url: blkPdfUrl,
+        mediaType: "application/pdf",
+        extractorVersion: "test/1",
+        status: "extracted",
+        segments: [{ kind: "page", index: 1, text: "敏感旧正文" }],
+        body: Buffer.from("%PDF-1.7\nsecret"),
+        fetchedAt: new Date("2026-10-28T01:00:00Z"),
+      });
+      await db.pool.query(
+        "INSERT INTO ingestion_versions(id,notice_id,revision,body_hash,adapter_version,fetched_at,article,extracted,raw_response,response_headers) VALUES($1,$2,2,'hb2',$3,'2026-10-28T02:00:00Z',$4::jsonb,$5::jsonb,'\\x'::bytea,'{}'::jsonb)",
+        [
+          blkVerId2,
+          blkNoticeId,
+          economics.version,
+          JSON.stringify(blkArt2),
+          JSON.stringify(blkParsed2),
+        ],
+      );
+      await db.pool.query(
+        "UPDATE ingestion_notices SET latest_version=$2 WHERE id=$1",
+        [blkNoticeId, blkVerId2],
+      );
+      await db.pool.query(
+        "UPDATE ingestion_attachments SET state='stale',error_code='notice-version-changed' WHERE notice_id=$1",
+        [blkNoticeId],
+      );
+      await db.pool.query(
+        "INSERT INTO ingestion_notice_channels(notice_id,source_id,channel_id) VALUES($1,$2,'default')",
+        [blkNoticeId, economics.id],
+      );
+
+      const freshUrl = `https://${economics.host}/info/1074/200.htm`;
+      const freshHtml = `<form name="_newscontent_fromname"><div><h1>2026年常规新闻通知</h1><p>2026-10-29</p></div><div id="vsb_content"><div class="v_news_content"><p>各位同学：本周五下午学院召开常规教学与行政办公例会，请各教研室与年级辅导员提前做好会议记录及工作安排汇总。</p></div></div></form>`;
+      const econList = `<ul><li id="line_u9_0"><span>2026-10-29</span><a href="../../info/1074/200.htm">2026年常规新闻通知</a></li></ul><span class="p_pages"></span>`;
+      clock = Date.parse("2026-10-29T04:05:00Z");
+      const requests: string[] = [];
+      const roundRunner = new ChannelRoundRunner(
+        db.pool,
+        new IngestionRunner(
+          db.pool,
+          (s, l) =>
+            new BoundedFetcher(
+              s,
+              l,
+              async (u): Promise<HttpResponse> => {
+                requests.push(u.toString());
+                if (u.pathname === "/robots.txt")
+                  return { status: 404, headers: {}, body: new Uint8Array() };
+                if (u.toString() === recoverablePdfUrl)
+                  return {
+                    status: 200,
+                    headers: { "content-type": "application/pdf" },
+                    body: Buffer.from("%PDF-1.7\nrec51"),
+                  };
+                return {
+                  status: 200,
+                  headers: { "content-type": "text/html" },
+                  body: Buffer.from(
+                    u.toString() === economics.listUrl
+                      ? econList
+                      : u.toString() === freshUrl
+                        ? freshHtml
+                        : u.toString() === pageNoticeUrl
+                          ? pageHtml
+                          : blkHtml2,
+                  ),
+                };
+              },
+              () => clock,
+              async (ms) => {
+                clock += ms;
+              },
+            ),
+          () => new Date(clock),
+          async (_bytes, mediaType) => ({
+            mediaType,
+            extractorVersion: "test/1",
+            status: "extracted",
+            segments: [{ kind: "page", index: 1, text: "跨页恢复规则" }],
+          }),
+        ),
+        () => new Date(clock),
+      );
+
+      const roundResult = await roundRunner.run({
+        requests: 50,
+        sliceRequests: 10,
+      });
+      expect(requests).toContain(recoverablePdfUrl);
+      expect(requests).not.toContain(blkPdfUrl);
+      expect(requests.some((u) => u.includes("manual_"))).toBe(false);
+      expect(
+        (
+          await db.pool.query<{ state: string }>(
+            "SELECT state FROM ingestion_attachments WHERE id=$1::uuid",
+            [recoverableAttId],
+          )
+        ).rows[0]!.state,
+      ).toBe("extracted");
+      expect(
+        (
+          await db.pool.query<{
+            state: string;
+            error_code: string;
+            body: Buffer | null;
+          }>(
+            `SELECT a.state, a.error_code, v.body
+               FROM ingestion_attachments a
+               LEFT JOIN ingestion_attachment_versions v ON v.id=a.latest_version
+              WHERE a.notice_id=$1`,
+            [blkNoticeId],
+          )
+        ).rows[0],
+      ).toEqual({
+        state: "blocked",
+        error_code: "applicant-list",
+        body: null,
+      });
+      expect(
+        (
+          await db.pool.query(
+            "SELECT phase, status FROM ingestion_scan_tasks WHERE status NOT IN ('succeeded','superseded')",
+          )
+        ).rows,
+      ).toEqual([]);
+      expect(roundResult.status).toBe("succeeded");
+    } finally {
+      if (prevFull === undefined)
+        delete process.env.INGESTION_ATTACHMENTS_ENABLED;
+      else process.env.INGESTION_ATTACHMENTS_ENABLED = prevFull;
+      if (prevStatic === undefined)
+        delete process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED;
+      else process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED = prevStatic;
+    }
+  });
+
+  it("静态模式先到期 stale 的 download.jsp 后改稿变 blocked 时，仍计入可恢复计数并由轮转零下载脱敏", async () => {
+    const prevFull = process.env.INGESTION_ATTACHMENTS_ENABLED;
+    const prevStatic = process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED;
+    delete process.env.INGESTION_ATTACHMENTS_ENABLED;
+    delete process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED;
+    try {
+      const { persistAttachment, queueDueAttachments } =
+        await import("../src/ingestion/attachment-store.js");
+      const { countRecoverableStaleAttachments } =
+        await import("../src/ingestion/channel-scheduler.js");
+      const { persistArticle } = await import("../src/ingestion/store.js");
+      const { extractArticle, parseCandidate, sourceById } =
+        await import("@hehuoda/sicau-connectors/notices");
+      const economics = sourceById("economics");
+
+      await db.pool.query("UPDATE ingestion_sources SET enabled=(id=$1)", [
+        economics.id,
+      ]);
+      await db.pool.query(
+        "UPDATE ingestion_channels SET enabled=(source_id=$1),verification_status='verified',activated_on='2026-10-28' WHERE source_id=$1",
+        [economics.id],
+      );
+
+      const noticeUrl = `https://${economics.host}/info/1074/203.htm`;
+      const jspUrl = `https://${economics.host}/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=1&wbfileid=9001`;
+      const htmlV1 = `<form name="_newscontent_fromname"><div><h1>2026年小班辩论赛通知</h1><p>2026-10-27</p></div><div id="vsb_content"><div class="v_news_content"><p>参赛对象：全校学生。报名截止：2026年11月1日。请各学院同学按要求提交竞赛报名材料。</p></div></div><ul><li><a href="/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=1&wbfileid=9001">竞赛规则.pdf</a></li></ul></form>`;
+      const htmlV2 = `<form name="_newscontent_fromname"><div><h1>2026年小班辩论赛通知</h1><p>2026-10-27</p></div><div id="vsb_content"><div class="v_news_content"><p>参赛对象：全校学生。报名截止：2026年11月1日。请各学院同学按要求提交竞赛报名材料。</p></div></div><ul><li><a href="/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=1&wbfileid=9001">参赛名单.pdf</a></li></ul></form>`;
+      const artV1 = extractArticle(htmlV1, noticeUrl, economics);
+      const savedV1 = await persistArticle(
+        db.pool,
+        economics,
+        noticeUrl,
+        {
+          status: 200,
+          headers: {},
+          body: Buffer.from(htmlV1),
+          html: htmlV1,
+          url: noticeUrl,
+        },
+        artV1,
+        parseCandidate(artV1, noticeUrl, []),
+        "default",
+      );
+      const v1VersionId = (
+        await db.pool.query<{ latest_version: string }>(
+          "SELECT latest_version FROM ingestion_notices WHERE id=$1",
+          [savedV1.noticeId],
+        )
+      ).rows[0]!.latest_version;
+      await persistAttachment(db.pool, {
+        noticeId: savedV1.noticeId,
+        noticeVersion: v1VersionId,
+        url: jspUrl,
+        mediaType: "application/pdf",
+        extractorVersion: "test/1",
+        status: "extracted",
+        segments: [{ kind: "page", index: 1, text: "敏感旧规则" }],
+        body: Buffer.from("%PDF-1.7\njsp-secret"),
+        fetchedAt: new Date("2026-10-27T01:00:00Z"),
+      });
+
+      // 先于 12:00 到期置 stale（error_code 仍为 NULL）
+      await queueDueAttachments(db.pool, new Date("2026-10-28T04:00:00Z"));
+      expect(
+        (
+          await db.pool.query<{ state: string; error_code: string | null }>(
+            "SELECT state, error_code FROM ingestion_attachments WHERE notice_id=$1",
+            [savedV1.noticeId],
+          )
+        ).rows[0],
+      ).toEqual({ state: "stale", error_code: null });
+
+      // 再改稿为名单锚点（blocked）；因先前已是 stale，error_code 仍非 notice-version-changed
+      const artV2 = extractArticle(htmlV2, noticeUrl, economics);
+      await persistArticle(
+        db.pool,
+        economics,
+        noticeUrl,
+        {
+          status: 200,
+          headers: {},
+          body: Buffer.from(htmlV2),
+          html: htmlV2,
+          url: noticeUrl,
+        },
+        artV2,
+        parseCandidate(artV2, noticeUrl, []),
+        "default",
+      );
+      expect(
+        (
+          await db.pool.query<{ state: string; error_code: string | null }>(
+            "SELECT state, error_code FROM ingestion_attachments WHERE notice_id=$1",
+            [savedV1.noticeId],
+          )
+        ).rows[0],
+      ).toEqual({ state: "stale", error_code: null });
+
+      const countClient = await db.pool.connect();
+      try {
+        expect(await countRecoverableStaleAttachments(countClient)).toBe(1);
+      } finally {
+        countClient.release();
+      }
+
+      const freshUrl = `https://${economics.host}/info/1074/204.htm`;
+      const freshHtml = `<form name="_newscontent_fromname"><div><h1>2026年常规教学会议通知</h1><p>2026-10-29</p></div><div id="vsb_content"><div class="v_news_content"><p>各位同学：本周五下午学院召开常规教学与行政办公例会，请各教研室与年级辅导员提前做好会议记录及工作安排汇总。</p></div></div></form>`;
+      const econList = `<ul><li id="line_u9_0"><span>2026-10-29</span><a href="../../info/1074/204.htm">2026年常规教学会议通知</a></li></ul><span class="p_pages"></span>`;
+      clock = Date.parse("2026-10-29T04:05:00Z");
+      const requests: string[] = [];
+      const roundRunner = new ChannelRoundRunner(
+        db.pool,
+        new IngestionRunner(
+          db.pool,
+          (s, l) =>
+            new BoundedFetcher(
+              s,
+              l,
+              async (u): Promise<HttpResponse> => {
+                requests.push(u.toString());
+                if (u.pathname === "/robots.txt")
+                  return { status: 404, headers: {}, body: new Uint8Array() };
+                return {
+                  status: 200,
+                  headers: { "content-type": "text/html" },
+                  body: Buffer.from(
+                    u.toString() === economics.listUrl
+                      ? econList
+                      : u.toString() === freshUrl
+                        ? freshHtml
+                        : htmlV2,
+                  ),
+                };
+              },
+              () => clock,
+              async (ms) => {
+                clock += ms;
+              },
+            ),
+          () => new Date(clock),
+        ),
+        () => new Date(clock),
+      );
+
+      const roundResult = await roundRunner.run({
+        requests: 50,
+        sliceRequests: 10,
+      });
+      expect(roundResult.status).toBe("succeeded");
+      expect(requests.some((u) => u.includes("download.jsp"))).toBe(false);
+      expect(
+        (
+          await db.pool.query<{
+            state: string;
+            error_code: string;
+            body: Buffer | null;
+          }>(
+            `SELECT a.state, a.error_code, v.body
+               FROM ingestion_attachments a
+               LEFT JOIN ingestion_attachment_versions v ON v.id=a.latest_version
+              WHERE a.notice_id=$1`,
+            [savedV1.noticeId],
+          )
+        ).rows[0],
+      ).toEqual({
+        state: "blocked",
+        error_code: "applicant-list",
+        body: null,
+      });
+      const afterClient = await db.pool.connect();
+      try {
+        expect(await countRecoverableStaleAttachments(afterClient)).toBe(0);
+      } finally {
+        afterClient.release();
+      }
+    } finally {
+      if (prevFull === undefined)
+        delete process.env.INGESTION_ATTACHMENTS_ENABLED;
+      else process.env.INGESTION_ATTACHMENTS_ENABLED = prevFull;
+      if (prevStatic === undefined)
+        delete process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED;
+      else process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED = prevStatic;
+    }
+  });
 });
