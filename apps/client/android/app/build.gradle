@@ -14,7 +14,7 @@ android {
     defaultConfig {
         applicationId "app.hehuoda.preview"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
+        versionCode = providers.gradleProperty("previewVersionCode").orElse("1").get().toInteger()
         versionName "0.1.0"
         targetSdkVersion rootProject.ext.targetSdkVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
