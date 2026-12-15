@@ -1,0 +1,159 @@
+@import "tailwindcss" source("./");
+
+/* 旧 WebView 可能忽略整层样式，核心排版和重置保留在层外。 */
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+p,
+ol {
+  margin: 0;
+}
+body {
+  color: #243d32;
+  background: #f7f8f4;
+  font:
+    14px/1.6 system-ui,
+    sans-serif;
+}
+.shell {
+  max-width: 480px;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: auto;
+  padding: env(safe-area-inset-top, 0px) 16px env(safe-area-inset-bottom, 0px);
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+header,
+.heading,
+.meta,
+.stage,
+footer,
+button,
+a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+header {
+  padding: 18px 0;
+  font-size: 18px;
+  color: #27644b;
+}
+header img {
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+}
+.preview {
+  font-size: 12px;
+  font-weight: 600;
+  background: #f8edcc;
+  color: #735513;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+main {
+  flex: 1;
+}
+.heading,
+.meta,
+footer {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.heading {
+  margin: 6px 0;
+}
+h1 {
+  font-size: 24px;
+  font-weight: 700;
+}
+h2 {
+  font-size: 18px;
+  line-height: 1.45;
+  font-weight: 650;
+  margin: 8px 0 4px;
+}
+p,
+.meta,
+footer {
+  color: #566b60;
+  font-size: 13px;
+}
+ol {
+  list-style: none;
+  padding: 0;
+}
+li {
+  margin-top: 12px;
+}
+article,
+.message {
+  background: white;
+  border: 1px solid #e1e9df;
+  border-radius: 16px;
+  padding: 16px;
+}
+.badge {
+  font-size: 12px;
+  border-radius: 8px;
+  padding: 3px 8px;
+  background: #f2f4ef;
+}
+.open {
+  color: #27644b;
+  background: #eaf2e9;
+}
+.stage {
+  border-top: 1px solid #e7ebe3;
+  padding-top: 10px;
+  margin-top: 12px;
+  font-size: 13px;
+}
+svg {
+  flex-shrink: 0;
+  color: #27644b;
+}
+button,
+a {
+  min-height: 44px;
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  color: #27644b;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.65;
+}
+.message,
+[role="status"],
+[role="alert"] {
+  margin-top: 24px;
+  padding: 40px 16px;
+  text-align: center;
+}
+.message svg {
+  margin: auto;
+  display: block;
+}
+footer {
+  padding: 12px 0;
+  margin-top: 16px;
+}
+@media (max-width: 359px) {
+  article {
+    padding: 14px;
+  }
+  h2 {
+    font-size: 17px;
+  }
+}
