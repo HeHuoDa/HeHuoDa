@@ -1,6 +1,19 @@
 @import "tailwindcss" source("./");
 
 /* 旧 WebView 可能忽略整层样式，核心排版和重置保留在层外。 */
+:root {
+  --hhr-color-brand: #27644b;
+  --hhr-color-brand-soft: #eaf2e9;
+  --hhr-color-ink: #243d32;
+  --hhr-color-muted: #5e6d63;
+  --hhr-color-page: #f7f8f4;
+  --hhr-color-surface: #fff;
+  --hhr-color-line: #e7ebe3;
+  --hhr-color-accent-soft: #fff4d9;
+  --hhr-color-status-amber: #725114;
+  --hhr-font-body:
+    "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
+}
 * {
   box-sizing: border-box;
 }
@@ -12,11 +25,9 @@ ol {
   margin: 0;
 }
 body {
-  color: #243d32;
-  background: #f7f8f4;
-  font:
-    14px/1.6 system-ui,
-    sans-serif;
+  color: var(--hhr-color-ink);
+  background: var(--hhr-color-page);
+  font: 14px/1.6 var(--hhr-font-body);
 }
 .shell {
   max-width: 480px;
@@ -42,7 +53,7 @@ a {
 header {
   padding: 18px 0;
   font-size: 18px;
-  color: #27644b;
+  color: var(--hhr-color-brand);
 }
 header img {
   width: 36px;
@@ -52,8 +63,8 @@ header img {
 .preview {
   font-size: 12px;
   font-weight: 600;
-  background: #f8edcc;
-  color: #735513;
+  background: var(--hhr-color-accent-soft);
+  color: var(--hhr-color-status-amber);
   padding: 2px 8px;
   border-radius: 6px;
 }
@@ -82,7 +93,7 @@ h2 {
 p,
 .meta,
 footer {
-  color: #566b60;
+  color: var(--hhr-color-muted);
   font-size: 13px;
 }
 ol {
@@ -94,8 +105,8 @@ li {
 }
 article,
 .message {
-  background: white;
-  border: 1px solid #e1e9df;
+  background: var(--hhr-color-surface);
+  border: 1px solid var(--hhr-color-line);
   border-radius: 16px;
   padding: 16px;
 }
@@ -103,21 +114,21 @@ article,
   font-size: 12px;
   border-radius: 8px;
   padding: 3px 8px;
-  background: #f2f4ef;
+  background: var(--hhr-color-page);
 }
 .open {
-  color: #27644b;
-  background: #eaf2e9;
+  color: var(--hhr-color-brand);
+  background: var(--hhr-color-brand-soft);
 }
 .stage {
-  border-top: 1px solid #e7ebe3;
+  border-top: 1px solid var(--hhr-color-line);
   padding-top: 10px;
   margin-top: 12px;
   font-size: 13px;
 }
 svg {
   flex-shrink: 0;
-  color: #27644b;
+  color: var(--hhr-color-brand);
 }
 button,
 a {
@@ -125,7 +136,7 @@ a {
   padding: 0 8px;
   border: none;
   background: transparent;
-  color: #27644b;
+  color: var(--hhr-color-brand);
   font: inherit;
   font-weight: 600;
   text-decoration: none;

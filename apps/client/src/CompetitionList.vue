@@ -12,11 +12,16 @@ import logo from "../resources/drawable-nodpi/brand.png";
 const list = useCompetitions();
 const top = useTemplateRef<HTMLElement>("top");
 void list.load();
+
+async function backToTop() {
+  await window.scrollTo({ top: 0 });
+  top.value?.focus({ preventScroll: true });
+}
 </script>
 
 <template>
   <div class="shell">
-    <header id="top" ref="top" tabindex="-1" class="flex items-center">
+    <header id="top" ref="top" tabindex="-1">
       <img :src="logo" width="36" height="36" alt="" />
       <strong>禾伙搭</strong>
       <span class="preview">预览版</span>
@@ -80,11 +85,11 @@ void list.load();
     </main>
     <footer>
       <span>{{
-        list.page
+        list.page && !list.loading && !list.failed && !list.disconnected
           ? "更新于 " + formatEvaluatedAt(list.page.evaluatedAt)
           : "禾伙搭 · 比赛信息"
       }}</span>
-      <a href="#top" @click.prevent="top?.focus()"
+      <a href="#top" @click.prevent="backToTop"
         ><ArrowUp :size="15" aria-hidden="true" />回到顶部</a
       >
     </footer>

@@ -8,6 +8,8 @@ const path = "/competitions/grouped?page=1&pageSize=" + GROUPED_PAGE_SIZE;
 const timeout = 5000;
 
 async function readList(): Promise<unknown> {
+  let status: number;
+  let data: unknown;
   if (import.meta.env.MODE === "android") {
     const base = import.meta.env.VITE_PREVIEW_API_BASE;
     if (!base) throw new Error("未配置测试服务");
@@ -19,23 +21,25 @@ async function readList(): Promise<unknown> {
       readTimeout: timeout,
       responseType: "json",
     });
-    if (response.status !== 200) throw new Error("读取失败");
-    return response.data;
+    status = response.status;
+    data = response.data;
+  } else {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    try {
+      const response = await fetch("/api/v1" + path, {
+        credentials: "omit",
+        redirect: "error",
+        signal: controller.signal,
+      });
+      status = response.status;
+      data = status === 200 ? await response.json() : null;
+    } finally {
+      clearTimeout(timer);
+    }
   }
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeout);
-  try {
-    const response = await fetch("/api/v1" + path, {
-      credentials: "omit",
-      redirect: "error",
-      signal: controller.signal,
-    });
-    if (response.status !== 200) throw new Error("读取失败");
-    return await response.json();
-  } finally {
-    clearTimeout(timer);
-  }
+  if (status !== 200) throw new Error("读取失败");
+  return data;
 }
 
 export const useCompetitions = defineStore("competitions", () => {
