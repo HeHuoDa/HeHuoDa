@@ -4,6 +4,7 @@ import { passwordHash } from "../src/admin/admin-security.js";
 import {
   BoundedFetcher,
   sources,
+  sourceById,
   type HttpResponse,
   type Transport,
   extractAttachmentText,
@@ -13,7 +14,10 @@ import {
 import { AdminIngestionService } from "../src/ingestion/admin-ingestion.service.js";
 import { IngestionRunner } from "../src/ingestion/runner.js";
 import { initializeSources, persistArticle } from "../src/ingestion/store.js";
+import { queueDueAttachments } from "../src/ingestion/attachment-store.js";
+import { importBatch } from "../src/competitions/import.js";
 import { authTestApp, type AuthTestApp } from "./auth-fixture.js";
+import { correctedReview } from "./ingestion-fixture.js";
 import { informationArticle, informationList } from "./notice-fixtures.js";
 
 jest.setTimeout(60_000);
@@ -1181,5 +1185,316 @@ describe("管理员采集运行 API", () => {
       { cookie },
     );
     expect(run.json().status).toBe("interrupted");
+  });
+
+  it("静态模式混合证据全链路：详情→批准→导入预览→导入→发布预览→发布，证据变化使旧材料失效而正式内容不变，并拒绝download.jsp重查", async () => {
+    const prevFull = process.env.INGESTION_ATTACHMENTS_ENABLED;
+    const prevStatic = process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED;
+    delete process.env.INGESTION_ATTACHMENTS_ENABLED;
+    delete process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED;
+    const economics = sourceById("economics");
+    const noticeUrl = `https://${economics.host}/info/1074/25512.htm`;
+    const staticPdfUrl = `https://${economics.host}/__local/A/BB/CC/econ_flow.pdf`;
+    const jspUrl = `https://${economics.host}/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=1`;
+    const noticeHtml = `<form name="_newscontent_fromname"><div><h1>2026年经济学院小班辩论赛通知</h1><p>2026-10-01</p></div><div id="vsb_content"><div class="v_news_content"><script>showVsbpdfIframe("/__local/A/BB/CC/econ_flow.pdf","800","1000");</script></div></div><ul><li><a href="/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=1">报名表.docx</a></li></ul></form>`;
+    const stream = "BT /F1 12 Tf 10 100 Td (Economics debate rules) Tj ET";
+    const objects = [
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+      `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    ];
+    let pdf = "%PDF-1.4\n";
+    const offsets = [0];
+    objects.forEach((object, i) => {
+      offsets.push(Buffer.byteLength(pdf));
+      pdf += `${i + 1} 0 obj\n${object}\nendobj\n`;
+    });
+    const xref = Buffer.byteLength(pdf);
+    pdf += `xref\n0 6\n0000000000 65535 f \n${offsets
+      .slice(1)
+      .map((offset) => String(offset).padStart(10, "0") + " 00000 n \n")
+      .join("")}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+
+    try {
+      await importBatch(test.pool, {
+        colleges: [{ id: "economics", name: "经济学院", order: 0 }],
+      });
+      await test.pool.query(
+        "UPDATE ingestion_sources SET enabled=true WHERE id=$1",
+        [economics.id],
+      );
+      await test.pool.query(
+        "UPDATE ingestion_channels SET enabled=true,verification_status='verified',activated_on='2026-10-31' WHERE source_id=$1",
+        [economics.id],
+      );
+
+      const requested: string[] = [];
+      installTransport(
+        async (url): Promise<HttpResponse> => {
+          requested.push(url.toString());
+          if (url.pathname === "/robots.txt")
+            return { status: 404, headers: {}, body: new Uint8Array() };
+          if (url.toString() === staticPdfUrl)
+            return {
+              status: 200,
+              headers: { "content-type": "application/pdf" },
+              body: Buffer.from(pdf),
+            };
+          return {
+            status: 200,
+            headers: { "content-type": "text/html; charset=utf-8" },
+            body: Buffer.from(noticeHtml),
+          };
+        },
+        (bytes, mediaType) => extractAttachmentText(bytes, mediaType),
+      );
+
+      const accepted = await submitScan({
+        sourceId: economics.id,
+        url: noticeUrl,
+      });
+      expect(accepted.statusCode).toBe(202);
+      const reqResult = await waitForRequest(accepted.json().requestId);
+      expect(reqResult.status).toBe("completed");
+      expect(requested.some((u) => u.includes("download.jsp"))).toBe(false);
+      expect(requested).toContain(staticPdfUrl);
+
+      const queue = (
+        await test.request("GET", "admin/ingestion/candidates", undefined, {
+          cookie,
+        })
+      ).json();
+      const cand = queue.items.find(
+        (entry: { article: { title: string } }) =>
+          entry.article.title === "2026年经济学院小班辩论赛通知",
+      );
+      expect(cand).toBeDefined();
+
+      const detailRes = await test.request(
+        "GET",
+        `admin/ingestion/candidates/${cand.candidateId}`,
+        undefined,
+        { cookie },
+      );
+      expect(detailRes.statusCode).toBe(200);
+      const noticeId = detailRes.json().noticeId as string;
+
+      const attList = (
+        await test.request(
+          "GET",
+          `admin/ingestion/notices/${noticeId}/attachments`,
+          undefined,
+          { cookie },
+        )
+      ).json();
+      expect(attList.items).toHaveLength(1);
+      expect(attList.items[0]).toMatchObject({
+        url: staticPdfUrl,
+        state: "extracted",
+      });
+
+      // 在静态模式下，历史 download.jsp 附件入队 recheck 直接 409 拒绝且不发任何网络请求
+      const jspAttId = (
+        await test.pool.query<{ id: string }>(
+          `INSERT INTO ingestion_attachments(id,notice_id,canonical_url,discovered_version,state)
+           VALUES(gen_random_uuid(),$1,$2,(SELECT latest_version FROM ingestion_notices WHERE id=$1),'stale') RETURNING id`,
+          [noticeId, jspUrl],
+        )
+      ).rows[0]!.id;
+      const jspRecheck = await test.request(
+        "POST",
+        `admin/ingestion/attachments/${jspAttId}/recheck`,
+        {
+          operationId: randomUUID(),
+          reason: "测试拒绝JSP重查",
+          baseline: attList.evidenceRevision,
+        },
+        authHeaders(),
+      );
+      expect(jspRecheck.statusCode).toBe(409);
+      await test.pool.query("DELETE FROM ingestion_attachments WHERE id=$1", [
+        jspAttId,
+      ]);
+      // 重新校准 notice evidence_state='current' 供后续审批链路
+      const reviewRes = await test.request(
+        "GET",
+        `admin/ingestion/candidates/${cand.candidateId}/review`,
+        undefined,
+        { cookie },
+      );
+      expect(reviewRes.statusCode).toBe(200);
+      const reviewFile = reviewRes.json();
+      const baseChecked = correctedReview(reviewFile, {
+        name: "经济学院小班辩论赛",
+        organizer: "经济学院",
+      });
+      const checked = {
+        ...baseChecked,
+        batch: {
+          competitions: [
+            {
+              ...baseChecked.batch.competitions![0],
+              stages: [
+                {
+                  ...baseChecked.batch.competitions![0].stages![0],
+                  hosts: ["economics"],
+                },
+              ],
+            },
+          ],
+        },
+      };
+      const saveRes = await test.request(
+        "PUT",
+        `admin/ingestion/candidates/${cand.candidateId}/review`,
+        {
+          operationId: randomUUID(),
+          reason: "保存经济学院审核修订",
+          review: checked,
+        },
+        authHeaders(),
+      );
+      expect(saveRes.statusCode).toBe(200);
+      const revisedReview = saveRes.json().review;
+
+      const approveRes = await test.request(
+        "POST",
+        `admin/ingestion/candidates/${cand.candidateId}/approve`,
+        {
+          operationId: randomUUID(),
+          reason: "批准经济学院混合证据候选",
+          review: revisedReview,
+        },
+        authHeaders(),
+      );
+      expect(approveRes.statusCode).toBe(200);
+
+      const importPreviewRes = await test.request(
+        "POST",
+        `admin/ingestion/candidates/${cand.candidateId}/import-preview`,
+        {
+          operationId: randomUUID(),
+          reason: "导入预览",
+          review: revisedReview,
+        },
+        authHeaders(),
+      );
+      expect(importPreviewRes.statusCode).toBe(200);
+
+      const importRes = await test.request(
+        "POST",
+        `admin/ingestion/candidates/${cand.candidateId}/import`,
+        {
+          operationId: randomUUID(),
+          reason: "执行导入",
+          previewId: importPreviewRes.json().previewId,
+          review: revisedReview,
+        },
+        authHeaders(),
+      );
+      expect(importRes.statusCode).toBe(200);
+
+      const pubReview = (
+        await test.request(
+          "GET",
+          `admin/ingestion/candidates/${cand.candidateId}/review`,
+          undefined,
+          { cookie },
+        )
+      ).json();
+      const pubPreview = await test.request(
+        "POST",
+        `admin/ingestion/candidates/${cand.candidateId}/publish-preview`,
+        {
+          operationId: randomUUID(),
+          reason: "发布预览",
+          sourceVersion: pubReview.sourceVersion,
+          candidateRevision: pubReview.candidateRevision,
+          baseline: pubReview.baseline,
+        },
+        authHeaders(),
+      );
+      expect(pubPreview.statusCode).toBe(200);
+
+      const publishRes = await test.request(
+        "POST",
+        `admin/ingestion/candidates/${cand.candidateId}/publish`,
+        {
+          operationId: randomUUID(),
+          reason: "正式发布",
+          sourceVersion: pubReview.sourceVersion,
+          candidateRevision: pubReview.candidateRevision,
+          baseline: pubReview.baseline,
+          previewId: pubPreview.json().previewId,
+          confirm: true,
+        },
+        authHeaders(),
+      );
+      expect(publishRes.statusCode).toBe(200);
+
+      const publishedBefore = (
+        await test.request("GET", `competitions/${revisedReview.targetId}`)
+      ).json();
+      expect(publishedBefore.name).toBe("经济学院小班辩论赛");
+
+      // 证据到期变化后：旧材料/预览失效（候选回到pending且旧材料与重新批准均被409拒绝），正式已发布内容保持不变
+      await queueDueAttachments(test.pool, new Date(Date.now() + 60_000));
+      const staleDetail = (
+        await test.request(
+          "GET",
+          `admin/ingestion/candidates/${cand.candidateId}`,
+          undefined,
+          { cookie },
+        )
+      ).json();
+      expect(staleDetail.status).toBe("pending");
+      const freshStaleReview = (
+        await test.request(
+          "GET",
+          `admin/ingestion/candidates/${cand.candidateId}/review`,
+          undefined,
+          { cookie },
+        )
+      ).json();
+      const staleApprove = await test.request(
+        "POST",
+        `admin/ingestion/candidates/${cand.candidateId}/approve`,
+        {
+          operationId: randomUUID(),
+          reason: "尝试绕过证据变化重新批准",
+          review: correctedReview(freshStaleReview, {
+            name: "经济学院小班辩论赛",
+            organizer: "经济学院",
+          }),
+        },
+        authHeaders(),
+      );
+      expect(staleApprove.statusCode).toBe(409);
+      const staleImport = await test.request(
+        "POST",
+        `admin/ingestion/candidates/${cand.candidateId}/import`,
+        {
+          operationId: randomUUID(),
+          reason: "尝试复用旧导入预览",
+          previewId: importPreviewRes.json().previewId,
+          review: revisedReview,
+        },
+        authHeaders(),
+      );
+      expect(staleImport.statusCode).toBe(409);
+      const publishedAfter = (
+        await test.request("GET", `competitions/${revisedReview.targetId}`)
+      ).json();
+      expect(publishedAfter.name).toBe("经济学院小班辩论赛");
+    } finally {
+      if (prevFull === undefined)
+        delete process.env.INGESTION_ATTACHMENTS_ENABLED;
+      else process.env.INGESTION_ATTACHMENTS_ENABLED = prevFull;
+      if (prevStatic === undefined)
+        delete process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED;
+      else process.env.INGESTION_EMBEDDED_STATIC_PDF_ENABLED = prevStatic;
+    }
   });
 });

@@ -1,7 +1,12 @@
 import { load } from "cheerio";
 import type { Article, Page } from "./types.js";
 import { channelById, type Source } from "./sources.js";
-import { normalizeUrl, normalizeAttachmentUrl, safeUrl } from "./http.js";
+import {
+  normalizeUrl,
+  normalizeAttachmentUrl,
+  safeUrl,
+  stripTrackingParams,
+} from "./http.js";
 
 export function publishedDate(value: string, pattern?: string): string | null {
   const match = (
@@ -514,7 +519,7 @@ export function extractArticle(
           source,
         );
         if (/\.pdf$/i.test(new URL(link).pathname))
-          embeddedPdfs.push({ title, url: link });
+          embeddedPdfs.push({ title, url: link, embedded: true });
       } catch {
         // 未核准地址不能让空白正文被当作有效通知。
       }
@@ -567,15 +572,33 @@ export function extractArticle(
         });
     }
   });
+  const mergedAttachments = new Map<string, Article["attachments"][number]>();
+  for (const item of [...attachments, ...embeddedPdfs]) {
+    const key = stripTrackingParams(new URL(item.url)).toString();
+    const existing = mergedAttachments.get(key);
+    if (!existing) {
+      mergedAttachments.set(key, item);
+      continue;
+    }
+    const titles = [
+      ...new Set(
+        [existing.title, item.title]
+          .flatMap((part) => part.split("\n"))
+          .map((part) => part.trim())
+          .filter(Boolean),
+      ),
+    ];
+    mergedAttachments.set(key, {
+      title: titles.join("\n") || existing.title,
+      url: item.embedded ? item.url : existing.url,
+      ...(existing.embedded || item.embedded ? { embedded: true } : {}),
+    });
+  }
   return {
     title,
     publishedAt: publishedDate(meta, datePattern),
     text,
     paragraphs,
-    attachments: [
-      ...new Map(
-        [...attachments, ...embeddedPdfs].map((a) => [a.url, a]),
-      ).values(),
-    ],
+    attachments: [...mergedAttachments.values()],
   };
 }

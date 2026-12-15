@@ -1,9 +1,129 @@
 import { randomUUID } from "node:crypto";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
+import {
+  sourceById,
+  sources,
+  type Article,
+} from "@hehuoda/sicau-connectors/notices";
 import { initializeSources } from "./store.js";
 import { IngestionRunner, type ScanPhase } from "./runner.js";
-import { queueDueAttachments } from "./attachment-store.js";
+import {
+  attachmentFetchMode,
+  isRecoverableStaleAttachment,
+  queueDueAttachments,
+  usesSharedAttachmentWindow,
+} from "./attachment-store.js";
 import { scheduledWindow } from "./schedule-window.js";
+
+async function findNextRecoverableStaleNotice(
+  lock: PoolClient,
+  sourceId: string,
+  channelId: string,
+  attemptedIds: string[],
+  now: Date,
+): Promise<{ id: string; url: string } | null> {
+  const source = sourceById(sourceId);
+  const mode = attachmentFetchMode(source);
+  if (mode === "off") return null;
+  let afterNoticeId = "";
+  let afterAttachmentId = "";
+  while (true) {
+    const rows = (
+      await lock.query<{
+        id: string;
+        attachment_id: string;
+        url: string;
+        canonical_url: string;
+        article: Article | null;
+      }>(
+        `SELECT n.id,a.id::text AS attachment_id,n.url,a.canonical_url,v.article
+           FROM ingestion_attachments a
+           JOIN ingestion_notices n ON n.id=a.notice_id
+           LEFT JOIN ingestion_versions v ON v.id=n.latest_version
+           JOIN ingestion_notice_channels nc ON nc.notice_id=n.id
+           JOIN ingestion_channels c ON c.source_id=nc.source_id AND c.id=nc.channel_id
+           JOIN ingestion_sources s ON s.id=c.source_id
+          WHERE n.source_id=$1 AND nc.channel_id=$2 AND a.state='stale'
+            AND c.enabled AND s.enabled
+            AND (c.backoff_until IS NULL OR c.backoff_until<=$4)
+            AND NOT (n.id=ANY($3::text[]))
+            AND (n.id, a.id::text) > ($5, $6)
+          ORDER BY n.id,a.id::text LIMIT 50`,
+        [
+          sourceId,
+          channelId,
+          attemptedIds,
+          now,
+          afterNoticeId,
+          afterAttachmentId,
+        ],
+      )
+    ).rows;
+    if (!rows.length) return null;
+    for (const row of rows) {
+      if (isRecoverableStaleAttachment(source, row.canonical_url, row.article))
+        return { id: row.id, url: row.url };
+    }
+    if (rows.length < 50) return null;
+    const last = rows[rows.length - 1]!;
+    afterNoticeId = last.id;
+    afterAttachmentId = last.attachment_id;
+  }
+}
+
+export async function countRecoverableStaleAttachments(
+  lock: PoolClient,
+): Promise<number> {
+  if (usesSharedAttachmentWindow()) {
+    return (
+      await lock.query<{ count: number }>(
+        `SELECT count(*)::int AS count FROM ingestion_attachments a JOIN ingestion_notices n ON n.id=a.notice_id
+         WHERE a.state='stale' AND EXISTS(SELECT 1 FROM ingestion_notice_channels nc JOIN ingestion_channels c ON c.source_id=nc.source_id AND c.id=nc.channel_id JOIN ingestion_sources s ON s.id=c.source_id WHERE nc.notice_id=n.id AND c.enabled AND s.enabled)`,
+      )
+    ).rows[0]!.count;
+  }
+  const staticSources = sources
+    .filter((s) => attachmentFetchMode(s) === "static-embedded-pdf")
+    .map((s) => s.id);
+  if (!staticSources.length) return 0;
+  let total = 0;
+  let afterAttachmentId = "";
+  while (true) {
+    const rows = (
+      await lock.query<{
+        attachment_id: string;
+        source_id: string;
+        canonical_url: string;
+        article: Article | null;
+      }>(
+        `SELECT a.id::text AS attachment_id,n.source_id,a.canonical_url,v.article
+           FROM ingestion_attachments a
+           JOIN ingestion_notices n ON n.id=a.notice_id
+           LEFT JOIN ingestion_versions v ON v.id=n.latest_version
+          WHERE a.state='stale'
+            AND n.source_id=ANY($1::text[])
+            AND a.id::text > $2
+            AND EXISTS(SELECT 1 FROM ingestion_notice_channels nc JOIN ingestion_channels c ON c.source_id=nc.source_id AND c.id=nc.channel_id JOIN ingestion_sources s ON s.id=c.source_id WHERE nc.notice_id=n.id AND c.enabled AND s.enabled)
+          ORDER BY a.id::text LIMIT 100`,
+        [staticSources, afterAttachmentId],
+      )
+    ).rows;
+    if (!rows.length) break;
+    for (const row of rows) {
+      if (
+        isRecoverableStaleAttachment(
+          sourceById(row.source_id),
+          row.canonical_url,
+          row.article,
+        )
+      )
+        total++;
+    }
+    if (rows.length < 100) break;
+    afterAttachmentId = rows[rows.length - 1]!.attachment_id;
+  }
+  return total;
+}
 
 interface FreshCheck {
   status: string;
@@ -107,7 +227,7 @@ export class ChannelRoundRunner {
       const minRegularSlice = Math.min(2, slice, requestLimit);
       const minAttachmentSlice = Math.min(3, slice, requestLimit);
       const refreshSharedBudget = async () => {
-        if (process.env.INGESTION_ATTACHMENTS_ENABLED !== "true") {
+        if (!usesSharedAttachmentWindow()) {
           sharedRemaining = Number.POSITIVE_INFINITY;
           return;
         }
@@ -309,7 +429,11 @@ export class ChannelRoundRunner {
         await save();
       }
       // 附件积压按栏目轮转；不让历史补抓占满预算，也不因 HTML 304 跳过附件。
-      if (process.env.INGESTION_ATTACHMENTS_ENABLED === "true") {
+      if (
+        channels.some(
+          (c) => attachmentFetchMode(sourceById(c.source_id)) !== "off",
+        )
+      ) {
         const attemptedAttachments = new Set<string>();
         let progressed = true;
         while (room(minAttachmentSlice) && progressed) {
@@ -317,20 +441,13 @@ export class ChannelRoundRunner {
           for (const c of channels) {
             if (!room(minAttachmentSlice)) break;
             if (localDurationExhausted.has(`${c.source_id}/${c.id}`)) continue;
-            const next = (
-              await lock.query(
-                `SELECT DISTINCT n.id,n.url FROM ingestion_attachments a
-               JOIN ingestion_notices n ON n.id=a.notice_id
-               JOIN ingestion_notice_channels nc ON nc.notice_id=n.id
-               JOIN ingestion_channels c ON c.source_id=nc.source_id AND c.id=nc.channel_id
-               JOIN ingestion_sources s ON s.id=c.source_id
-               WHERE n.source_id=$1 AND nc.channel_id=$2 AND a.state='stale'
-                 AND c.enabled AND s.enabled
-                 AND (c.backoff_until IS NULL OR c.backoff_until<=$4)
-                 AND NOT (n.id=ANY($3::text[])) ORDER BY n.id LIMIT 1`,
-                [c.source_id, c.id, [...attemptedAttachments], this.now()],
-              )
-            ).rows[0];
+            const next = await findNextRecoverableStaleNotice(
+              lock,
+              c.source_id,
+              c.id,
+              [...attemptedAttachments],
+              this.now(),
+            );
             if (!next) continue;
             attemptedAttachments.add(next.id);
             progressed = true;
@@ -467,12 +584,7 @@ export class ChannelRoundRunner {
             )
           ).rows[0].count
         : 0;
-      const pendingAttachments = (
-        await lock.query(
-          `SELECT count(*)::int AS count FROM ingestion_attachments a JOIN ingestion_notices n ON n.id=a.notice_id
-         WHERE a.state='stale' AND EXISTS(SELECT 1 FROM ingestion_notice_channels nc JOIN ingestion_channels c ON c.source_id=nc.source_id AND c.id=nc.channel_id JOIN ingestion_sources s ON s.id=c.source_id WHERE nc.notice_id=n.id AND c.enabled AND s.enabled)`,
-        )
-      ).rows[0].count;
+      const pendingAttachments = await countRecoverableStaleAttachments(lock);
       const complete =
         !pendingAttachments &&
         !incomplete &&

@@ -159,7 +159,7 @@ API 继续负责数据库锁、任务调度、游标和恢复链、运行记录�
 
 ### 多栏目底座与持续扫描（#174）
 
-`Source` 增加目录 `collegeId`、`defaultChannelId` 和只读 `channels`。稳定来源 ID、旧 `listUrl`、适配版本和 Article 返回结构保持兼容：`life-sciences` 仍是来源 ID，对应目录学院 `life-science`。不传栏目时，`extractList`／`extractArticle` 使用默认栏目；第四个参数可选择该来源已注册的栏目 ID。当前正式注册为四院试点、批次一至批次四：原两院默认栏目，理学院（`science`）、艺术与传媒学院（`arts-media`），批次一的农学院（`agriculture`）、动物科技学院（`animal-science`）、动物医学院（`veterinary-medicine`）、草业科技学院（`grassland-science`）、水产学院（`fisheries`）、林学院（`forestry`），批次二的园艺学院（`horticulture`）、风景园林学院（`landscape-architecture`）、资源学院（`resources`）、环境学院（`environment`）、管理学院（`management`），批次三的农业工程学院（`agricultural-engineering`）、食品学院（`food-science`）、机电学院（`mechanical-electrical`）、水利水电学院（`water-conservancy`）、人文学院（`humanities`）、公共管理学院（`public-administration`），批次四的法学院（`law`）、体育学院（`sports`）、建筑与城乡规划学院（`architecture-planning`）、土木工程学院（`civil-engineering`）、商旅学院（`business-tourism`），各一个默认栏目。批次三的栏目模板与前面各批不同：农业工程、机电的标题在 `header` 内且日期在 `time`；食品列表行无 id、标题与日期同在一个 `a` 内；水利水电列表带摘要、日期在 `.meta-date`；人文列表行是 `div.title`、日期在同级无 class 的 `div`，正文标题用自定义标签 `p2`／`p3`；公共管理学院学生类栏目沿用旧版表格分页，没有 `.p_pages`。批次四同样不复用前批模板：法学院列表行带摘要和「快速链接」重复入口、日期与两个链接同在一个 `span`，正文标题是 `form` 直属 `h3`；体育学院的栏目入口是 `qtlm/tzgg.htm`，列表沿用旧版表格分页，正文标题在 `form` 内的 `h1`、附件同时出现在正文段落与文末列表；建筑与城乡规划学院列表日期拆成「日」与「年-月」两块，正文标题在 `.art-tit` 的 `h3`；土木工程学院列表行是 `ul.box_news_listR` 下的 `li`、日期在 `span.time`，正文标题为 `form` 直属 `h1`；商旅学院栏目只有一页、「下页」是不可点文本，正文沿用 `#newsconttitle` 模板。经济学院（`economics`）登记学生通知栏目 `/sylm/tzgg/xsl.htm`，默认停用；至此目录 27 院都有来源配置，但不表示 27 院已启用或覆盖验收完成。内嵌 `showVsbpdfIframe` 只读取静态同源 PDF 参数，复用逐站核准的附件下载路径和既有受限解析器；信息工程、体育、经济和食品学院（`food-science` 升级至 `version: "2"`）允许符合各自白名单的 `/__local/` PDF。HTML 正文为空时不伪造段落，关闭全局附件采集时仍保留疑似候选与附件链接供人工复核而不自动下载；PDF 文字和页码在开启附件解析后通过附件证据表达。动态拼接、跨域和未核准路径不能使空白正文通过；名单、扫描件及其他人工处理状态仍按原规则保留。新增来源不带 `legacyDefaultEnabled`，默认停用，须在管理端登记栏目核验后才能启用；同站第二栏目的支持通过最小离线样例验证。
+`Source` 增加目录 `collegeId`、`defaultChannelId` 和只读 `channels`。稳定来源 ID、旧 `listUrl`、适配版本和 Article 返回结构保持兼容：`life-sciences` 仍是来源 ID，对应目录学院 `life-science`。不传栏目时，`extractList`／`extractArticle` 使用默认栏目；第四个参数可选择该来源已注册的栏目 ID。当前正式注册为四院试点、批次一至批次四：原两院默认栏目，理学院（`science`）、艺术与传媒学院（`arts-media`），批次一的农学院（`agriculture`）、动物科技学院（`animal-science`）、动物医学院（`veterinary-medicine`）、草业科技学院（`grassland-science`）、水产学院（`fisheries`）、林学院（`forestry`），批次二的园艺学院（`horticulture`）、风景园林学院（`landscape-architecture`）、资源学院（`resources`）、环境学院（`environment`）、管理学院（`management`），批次三的农业工程学院（`agricultural-engineering`）、食品学院（`food-science`）、机电学院（`mechanical-electrical`）、水利水电学院（`water-conservancy`）、人文学院（`humanities`）、公共管理学院（`public-administration`），批次四的法学院（`law`）、体育学院（`sports`）、建筑与城乡规划学院（`architecture-planning`）、土木工程学院（`civil-engineering`）、商旅学院（`business-tourism`），各一个默认栏目。批次三的栏目模板与前面各批不同：农业工程、机电的标题在 `header` 内且日期在 `time`；食品列表行无 id、标题与日期同在一个 `a` 内；水利水电列表带摘要、日期在 `.meta-date`；人文列表行是 `div.title`、日期在同级无 class 的 `div`，正文标题用自定义标签 `p2`／`p3`；公共管理学院学生类栏目沿用旧版表格分页，没有 `.p_pages`。批次四同样不复用前批模板：法学院列表行带摘要和「快速链接」重复入口、日期与两个链接同在一个 `span`，正文标题是 `form` 直属 `h3`；体育学院的栏目入口是 `qtlm/tzgg.htm`，列表沿用旧版表格分页，正文标题在 `form` 内的 `h1`、附件同时出现在正文段落与文末列表；建筑与城乡规划学院列表日期拆成「日」与「年-月」两块，正文标题在 `.art-tit` 的 `h3`；土木工程学院列表行是 `ul.box_news_listR` 下的 `li`、日期在 `span.time`，正文标题为 `form` 直属 `h1`；商旅学院栏目只有一页、「下页」是不可点文本，正文沿用 `#newsconttitle` 模板。经济学院（`economics`，适配版本升至 `"2"`）登记学生通知栏目 `/sylm/tzgg/xsl.htm`，默认停用，并作为首期唯一开启 `embeddedStaticPdfAutoFetch: true` 的学院；至此目录 27 院都有来源配置，但不表示 27 院已启用或覆盖验收完成。内嵌 `showVsbpdfIframe` 只读取静态同源 PDF 参数并标记 `embedded: true`（同规范 URL 锚点与内嵌合并时保留所有标题与名单拒绝信号，旧快照无标记时不凭标题猜测），复用逐站核准的附件下载路径和既有受限解析器；`information-engineering`、`sports`、`food-science` 保持未开启 `embeddedStaticPdfAutoFetch`，不随经济学院静态模式自动抓取。HTML 正文为空时不伪造段落；未激活的 `manual` 与 `download.jsp` 保持零身份行、零网络、零证据副作用；PDF 文字和页码在自动提取后通过附件证据表达。动态拼接、跨域、非追踪查询串、重定向（禁止 302 跳往 `download.jsp`）和未核准路径均拒绝抓取，非 `application/pdf` 签名（含 DOCX/HTML 伪 PDF）不进入沙箱；名单、扫描件及其他人工处理状态仍按原规则保留。新增来源不带 `legacyDefaultEnabled`，默认停用，须在管理端登记栏目核验后才能启用；同站第二栏目的支持通过最小离线样例验证。
 
 `vsb-selectors` 适配器以仓库中的选择器、通知路径、分页路径和日期规则解析页面，不再按学院名称分支。默认使用 next-link；可配置 `pagination.mode=numbered`（从两个明确选择器读取当前／总页数再生成路径或查询参数），或对明确适用的既定单页栏目配置 `pagination.mode=single-page`（当前仅 `horticulture/default` 与 `business-tourism/default`）。`datePattern` 的前三个捕获组分别为完整年、月、日，缺年份仍未知。配置在模块载入时校验；新增配置必须经代码审阅，管理写接口不能修改主机、选择器、路径和适配器。管理来源查询的 OpenAPI 同步声明这些只读定义。
 
@@ -262,7 +262,7 @@ Issue #129 不实现 `/auth`、学校登录、管理 HTTP 路由或数据库迁�
 
 ## 附件文字证据（#175）
 
-`INGESTION_ATTACHMENTS_ENABLED` 默认关闭；仅设为 `true` 时受控获取附件。关闭获取不解除已经激活的附件证据基线校验。原两院仅允许同源 `/system/_content/download.jsp`，文件标识查询参数保留；其他下载路径和主机仍转人工，须经代码审阅后才能开放。附件与 HTML 共用同一个全局网络锁、robots、逐跳 DNS/TLS 检查、重试及调度预算。
+`INGESTION_ATTACHMENTS_ENABLED` 默认关闭；设为 `true` 时进入全量附件模式（最高优先），覆盖所有来源白名单附件并共享每日 200 请求窗。未开启全量时，若 `INGESTION_EMBEDDED_STATIC_PDF_ENABLED !== "false"` 且来源显式声明 `embeddedStaticPdfAutoFetch: true`（首期仅 `economics`；`food-science`、`information-engineering`、`sports` 保持未开启），进入**同源静态内嵌正文 PDF 模式**；`INGESTION_EMBEDDED_STATIC_PDF_ENABLED=false` 可独立关闭静态模式（但不解除已激活附件的证据基线、旧证据失效或审批校验，回滚/停用不会自动放行旧批准）。静态模式下仅对当前确认 `embedded === true`、`eligibility === "eligible"` 且符合全锚定 `/__local/[0-9A-F]/[0-9A-F]{2}/[0-9A-F]{2}/[A-Za-z0-9_]+\.pdf$`（无非追踪查询串）的同源 PDF 建 `pending` 行并禁用跳转下载（严禁 302 到 `download.jsp`），只向沙箱送入签名识别为 `application/pdf` 的字节。未激活的 `manual` 与 `download.jsp` 保留零身份行、零网络与零证据副作用；每日 12:00 `queueDueAttachments` 到期撤批不变，调度轮 `stale` 轮转与收尾计数仅消费及统计当前模式可自动恢复行，跳过历史 `download.jsp` 行以免饿死后续静态 PDF。非预算／非验证码终态失败（含 `sandbox-unavailable`、HTTP 非 200、非 PDF）保留 `markAttachmentNeedsReview` 并绑定当前 `discovered_version` 与 `last_checked_at` 使同版 `fresh` 跳过，多 PDF 恢复片优先未完成项。原两院全量模式下允许同源 `/system/_content/download.jsp`，文件标识查询参数保留；其他下载路径和主机仍转人工，须经代码审阅后才能开放。附件与 HTML 共用同一个全局网络锁、robots、逐跳 DNS/TLS 检查、重试及轮次预算。
 
 附件最大 5 MiB、PDF 最多 100 页、DOCX 累计实际解压 20 MiB、最多 256 成员、文本及 IPC 输出各 1 MiB，子进程最长 30 秒。PDF 使用随包本地字体及 CMap，不渲染或执行动作；DOCX 仅使用 buffer 纯文本入口，表格单元格已用样本验证按段落顺序提取；页眉、页脚和附注等未覆盖部件或解析警告明确转人工，不标为完整。名单风险先按标题与上下文排除，解析后再次筛除；命中时不保存字节或全文。扫描件、旧 DOC、加密、损坏、超限与不支持环境均保留人工状态，不能视为完整提取。
 
@@ -280,7 +280,21 @@ Linux 运行镜像编译 `attachment-sandbox`，使用无特权 seccomp 禁止�
 - Node 调用示例：`import { sources, BoundedFetcher, extractArticle, parseCandidate } from "@hehuoda/sicau-connectors/notices"`。先核对 robots，再按原有请求预算抓取；参数、返回类型见构建声明。
 - 关闭调度后可回退至兼容的 API／包版本，不清空通知、候选、游标、版本或正式比赛。前端只使用原平台 API，没有本包的服务端依赖。H5／Android 交互、真机和生产未因此获得新增验收证据。
 
-附件提取启用时，HTML 与附件的所有 API／CLI／定时网络尝试还共用每个北京时间 12:00 至次日 12:00 时段最多 200 次的持久请求预算（含 robots、跳转与重试）；进程重启和手动重查不会重置，较小的单次来源／调度预算仍继续生效。运行统计的 globalRequests 表示时段共享用量。历史附件版本也可本地重解析；新提取修订只追加到历史记录，不将旧字节提升为当前证据。
+仅在全量附件模式（`INGESTION_ATTACHMENTS_ENABLED=true`）启用时，HTML 与附件的所有 API／CLI／定时网络尝试共用每个北京时间 12:00 至次日 12:00 时段最多 200 次的持久请求预算 `ingestion_network_windows`（含 robots、跳转与重试）；进程重启和手动重查不会重置，较小的单次来源／调度预算仍继续生效，运行统计的 `globalRequests` 表示时段共享用量。静态内嵌 PDF 模式不读扣该每日 200 共享窗，但仍受轮次 200 请求／15 分钟上限、手动扫描独立运行、全局锁、来源启用、`robots.txt`、DNS/TLS、限流、5 MiB 字节上限以及 `recheck` 独立 10 请求上限约束；手工 `recheck` 在入队与 `checkRobots()` 前拒绝静态模式下的禁抓链接（如 `download.jsp`），避免空跳或先发 `robots.txt`。历史附件版本也可本地 `reparse` 离线重解析，不扣网络请求、不将旧字节提升为当前证据或把 `stale` 变新鲜。
+
+生产宿主机启用静态内嵌 PDF 解析前，须使用待部署 API 同 digest 镜像执行零业务写入 Landlock 探针（无网络、无数据库变量、无卷、只读标准输入核准样本）：
+
+```sh
+docker run --rm -i --network none --user node --entrypoint node "$API_IMAGE_DIGEST" --input-type=module -e '
+import {readFileSync} from "node:fs";
+import {createHash} from "node:crypto";
+import {parseAttachmentIsolated} from "/app/dist/ingestion/attachment-parser.js";
+const bytes = readFileSync(0);
+const r = await parseAttachmentIsolated(bytes, "application/pdf");
+if (r.status !== "extracted" || !r.segments.some(s => s.kind === "page" && s.text.trim())) process.exit(1);
+console.log(JSON.stringify({sha256:createHash("sha256").update(bytes).digest("hex"),status:r.status,segments:r.segments.length,version:r.extractorVersion}));
+' < "$PDF_FILE"
+```
 
 审核导出的 evidenceReferences 明确区分 HTML/PDF/DOCX，保留不可变通知版本、附件版本、页/段落、字段和摘录；每附件仅取前100条定位摘要、每条最多500字符，全文和全部定位由附件版本分页接口返回。敏感/禁止内容不保存字节、文本或内容摘要。
 

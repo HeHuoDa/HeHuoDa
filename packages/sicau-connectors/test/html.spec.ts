@@ -1306,4 +1306,32 @@ describe("来源适配器的离线页面", () => {
       ),
     ).toThrow();
   });
+  it("首期仅经济学院开启静态内嵌PDF自动提取，同规范URL锚点与内嵌合并保留全部标题和embedded标记", () => {
+    const economics = sources.find((s) => s.id === "economics")!;
+    expect(economics.embeddedStaticPdfAutoFetch).toBe(true);
+    for (const otherId of [
+      "food-science",
+      "information-engineering",
+      "sports",
+    ]) {
+      const other = sources.find((s) => s.id === otherId)!;
+      expect(other.embeddedStaticPdfAutoFetch).not.toBe(true);
+    }
+    const article = extractArticle(
+      `<form name="_newscontent_fromname"><div><h1>辩论赛通知</h1><p>2026-09-08</p></div><div id="vsb_content"><div class="v_news_content"><script>showVsbpdfIframe("/__local/A/BB/CC/rules.pdf","800","1000");</script></div></div><ul><li><a href="/__local/A/BB/CC/rules.pdf?utm_source=anchor">参赛名单.pdf</a></li><li><a href="/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=1&wbfileid=9">附件2.pdf</a></li></ul></form>`,
+      "https://jjxy.sicau.edu.cn/info/1074/25512.htm",
+      economics,
+    );
+    expect(article.attachments).toEqual([
+      {
+        title: "参赛名单.pdf\n辩论赛通知",
+        url: "https://jjxy.sicau.edu.cn/__local/A/BB/CC/rules.pdf",
+        embedded: true,
+      },
+      {
+        title: "附件2.pdf",
+        url: "https://jjxy.sicau.edu.cn/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=1&wbfileid=9",
+      },
+    ]);
+  });
 });

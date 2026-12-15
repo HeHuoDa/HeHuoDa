@@ -15,10 +15,7 @@ import type { ParsedCandidate } from "./types.js";
 import { digestInput } from "./types.js";
 import { initializeChannels } from "./channel-store.js";
 import { refreshExtraction } from "./extraction-store.js";
-import {
-  registerAttachments,
-  invalidateNoticeAttachments,
-} from "./attachment-store.js";
+import { syncNoticeAttachmentsBeforeDownload } from "./attachment-store.js";
 
 export const hash = (value: unknown) =>
   createHash("sha256").update(digestInput(value)).digest("hex");
@@ -202,6 +199,15 @@ export async function persistArticle(
       previous?.body_hash === bodyHash &&
       previous?.adapter_version === source.version
     ) {
+      if (previous.latest_version)
+        await syncNoticeAttachmentsBeforeDownload(
+          client,
+          source,
+          noticeId,
+          previous.latest_version,
+          article,
+          { invalidateOnVersionChange: false },
+        );
       await refreshExtraction(client, noticeId);
       return { action: "unchanged", noticeId, candidateId: null };
     }
@@ -247,31 +253,14 @@ export async function persistArticle(
       [randomUUID(), noticeId, versionId, parsed],
     );
     await refreshExtraction(client, noticeId, undefined, true);
-    const storageReady = (
-      await client.query(
-        "SELECT to_regclass('ingestion_attachments') IS NOT NULL AS ready",
-      )
-    ).rows[0].ready;
-    if (!storageReady && process.env.INGESTION_ATTACHMENTS_ENABLED === "true")
-      throw new Error("附件存储迁移尚未完成");
-    const activeAttachments = storageReady
-      ? await client.query(
-          "SELECT 1 FROM ingestion_attachments WHERE notice_id=$1 LIMIT 1",
-          [noticeId],
-        )
-      : { rowCount: 0 };
-    if (
-      process.env.INGESTION_ATTACHMENTS_ENABLED === "true" ||
-      activeAttachments.rowCount
-    ) {
-      await registerAttachments(
-        client,
-        noticeId,
-        versionId,
-        article.attachments.map((a) => a.url),
-      );
-      await invalidateNoticeAttachments(client, noticeId);
-    }
+    await syncNoticeAttachmentsBeforeDownload(
+      client,
+      source,
+      noticeId,
+      versionId,
+      article,
+      { invalidateOnVersionChange: true },
+    );
     return {
       action: previous ? "changed" : "new",
       noticeId,
