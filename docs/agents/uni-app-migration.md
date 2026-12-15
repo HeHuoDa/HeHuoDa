@@ -1,6 +1,6 @@
 # uni-app 跨端适配提醒与集中待办
 
-新客户端按 [R0 清单](../client-migration-r0.md)隔离验证。[R1 构建与设备检查](../../apps/client/README.md)覆盖 H5 同源只读入口和独立 Android 预览包。两台真机的联网列表、旧 WebView 与升级检查需分别留证，原端生产构建和回退入口继续保留。
+新客户端按[迁移计划 v2.1](../android-capacitor-session-plan.md)、[R0 清单](../client-migration-r0.md)与 [R1 执行说明](../../apps/client/README.md)验证。H5 先本机同源。Android R1、R3 联网仅限低频公开只读。R2 本地通过后由维护者本人少量在线验证正常登录、续期与退出，资料编辑和故障注入仅本地。双机分别留证，保留原端生产构建和回退入口，切换另批。
 
 ## 当前迁移与平台收敛状态（2026-11-18）
 
