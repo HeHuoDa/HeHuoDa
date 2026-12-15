@@ -10,11 +10,14 @@ export default defineConfig(({ mode }) => {
   };
   return {
     plugins: [vue(), tailwindcss()],
-    define: {
-      "import.meta.env.VITE_PREVIEW_API_BASE": JSON.stringify(
-        android ? previewBase(process.env.R1_TEST_API_BASE) : "",
-      ),
-    },
+    define:
+      mode === "test"
+        ? undefined
+        : {
+            "import.meta.env.VITE_PREVIEW_API_BASE": JSON.stringify(
+              android ? previewBase(process.env.R1_TEST_API_BASE) : "",
+            ),
+          },
     server: { proxy },
     preview: { proxy },
     build: {
