@@ -4,6 +4,7 @@ import { RequestError } from "./http";
 export const H5_COORD_KEY = "hehuoda.auth.h5.coord.v1";
 export const H5_LOCK_NAME = "hehuoda:auth:h5";
 export const H5_CHANNEL_NAME = "hehuoda.auth.h5.v1";
+const SERVICE_RETRY_GUARD_MS = 5_000;
 
 export type H5CoordStatus =
   | "idle"
@@ -245,16 +246,20 @@ function classifyRefreshError(
   if (error.statusCode === 403 && error.code === "ACCOUNT_RESTRICTED") {
     return { outcome: "restricted", errorCode: error.code };
   }
-  if (error.statusCode === 401 || error.statusCode === 403) {
+  if (error.statusCode === 401) {
     return { outcome: "failed", errorCode: error.code ?? undefined };
   }
   if (
     error.statusCode === 503 &&
     error.code === "WECHAT_LOGIN_UNAVAILABLE"
   ) {
-    return { outcome: "service_unavailable", errorCode: error.code };
+    return {
+      outcome: "service_unavailable",
+      retryUntil: now + SERVICE_RETRY_GUARD_MS,
+      errorCode: error.code,
+    };
   }
-  if (error.statusCode === 429) {
+  if (error.statusCode === 429 && error.code === "TOO_MANY_REQUESTS") {
     const rawSec = error.details?.retryAfterSeconds;
     const waitMs =
       typeof rawSec === "number" && Number.isFinite(rawSec) && rawSec > 0
@@ -356,7 +361,7 @@ export function createH5TabSync(
         return;
       }
       if (msg.seq <= lastLogoutSeq) return;
-      if (msg.kind === "refresh-result") {
+      if (msg.kind === "refresh-result" || msg.kind === "login-succeeded") {
         receivedResults.set(msg.roundId, msg);
         resolveRoundWaiters(msg.roundId, msg);
       }
@@ -407,6 +412,7 @@ export function createH5TabSync(
     options: {
       reason: "restore" | "retry";
       failedAccessToken?: string | null;
+      forceRetry?: boolean;
     },
   ): Promise<CoordinateRefreshResult> {
     if (!supported || !locks) {
@@ -433,7 +439,12 @@ export function createH5TabSync(
       if (waitStart.status === "logged_out") return { kind: "logged-out" };
       if (waitStart.status === "restricted") return { kind: "restricted" };
       if (waitStart.status === "failed") return { kind: "failed" };
-      if (waitStart.status === "service_unavailable") {
+      if (
+        waitStart.status === "service_unavailable" &&
+        !options.forceRetry &&
+        waitStart.retryUntil !== undefined &&
+        now() < waitStart.retryUntil
+      ) {
         return { kind: "service-unavailable" };
       }
       if (waitStart.status === "unknown") return { kind: "unknown" };
@@ -477,9 +488,9 @@ export function createH5TabSync(
           }
           if (
             msg &&
-            msg.kind === "refresh-result" &&
-            msg.outcome === "succeeded" &&
-            msg.seq > effectiveLogoutSeq
+            msg.seq > effectiveLogoutSeq &&
+            ((msg.kind === "refresh-result" && msg.outcome === "succeeded") ||
+              msg.kind === "login-succeeded")
           ) {
             return { kind: "adopted", credential: msg.credential };
           }

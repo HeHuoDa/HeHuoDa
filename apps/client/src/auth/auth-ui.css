@@ -673,6 +673,13 @@ dialog.hhr-dialog::backdrop {
   font-weight: 600;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .hhr-tabbar__item,
+  .hhr-btn {
+    transition: none;
+  }
+}
+
 @media (max-width: 359px) {
   .hhr-auth-main,
   .hhr-profile-shell {
@@ -680,7 +687,8 @@ dialog.hhr-dialog::backdrop {
   }
 
   .hhr-auth-card,
-  .hhr-profile-card {
+  .hhr-profile-card,
+  .hhr-profile-card[role="status"] {
     padding: 16px 14px;
   }
 }

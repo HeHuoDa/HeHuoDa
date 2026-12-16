@@ -462,6 +462,23 @@ public class AuthStorageEngineTest {
     }
 
     @Test
+    public void unknownAbortWithoutMatchingInflightRecordIsRejectedAsStale() throws Exception {
+        InMemoryFaultyBackend backend = new InMemoryFaultyBackend();
+        AuthStorageEngine engine = new AuthStorageEngine(backend);
+        assertTrue(engine.writeSync("rt_K1", "w1", 1).ok);
+
+        // 同代次下不存在匹配的 inflightRecord（如误调或已提交后迟到）绝不能删除有效密文
+        AuthStorageEngine.StorageResult rejected = engine.abortRefresh("missing-round", true, "a1", 1, null).get(3, TimeUnit.SECONDS);
+        assertEquals("stale", rejected.phase);
+        assertFalse(rejected.ok);
+
+        AuthStorageEngine.StorageResult stillPresent = engine.readSync("r1", 1);
+        assertTrue(stillPresent.ok);
+        assertEquals("rt_K1", stillPresent.value);
+        engine.shutdown();
+    }
+
+    @Test
     public void logoutFlagWriteFailureReportsUnconfirmed() throws Exception {
         InMemoryFaultyBackend backend = new InMemoryFaultyBackend();
         AuthStorageEngine engine = new AuthStorageEngine(backend);

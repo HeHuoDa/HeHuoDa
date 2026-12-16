@@ -37,7 +37,7 @@ export function createClientAuthRuntime(authBridge: HttpClientAuth) {
   const baseUrl = resolvePreviewApiBase();
   const configured = !android || baseUrl.length > 0;
   const timeout = 5000;
-  const refreshTimeoutMs = resolveRefreshTimeoutMs();
+  const refreshTimeoutMs = android ? resolveRefreshTimeoutMs() : timeout;
 
   const getConfig = (): ApiRuntimeConfig => {
     if (!baseUrl) {

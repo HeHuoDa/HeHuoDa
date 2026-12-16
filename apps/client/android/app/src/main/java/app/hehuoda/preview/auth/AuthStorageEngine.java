@@ -501,6 +501,9 @@ public final class AuthStorageEngine {
                 return StorageResult.stale("abortRefresh", requestId, generation);
             }
             if (resultUnknown) {
+                if (!expectedRecord.equals(existingRecord)) {
+                    return StorageResult.stale("abortRefresh", requestId, generation);
+                }
                 CleanupOutcome cleanup = cleanupCipherAndKey();
                 if (!cleanup.cleared) {
                     return StorageResult.failure(

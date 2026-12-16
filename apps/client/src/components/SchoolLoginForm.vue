@@ -39,7 +39,6 @@ const router = useRouter();
 const auth = useAuthStore();
 const state = reactive(initialSchoolLoginState());
 const showPassword = ref(false);
-const policyModalOpen = ref(false);
 const policyDialog = useTemplateRef<HTMLDialogElement>("policyDialog");
 const accountInput = useTemplateRef<HTMLInputElement>("accountInput");
 const phoneInput = useTemplateRef<HTMLInputElement>("phoneInput");
@@ -201,13 +200,11 @@ async function onMethodTabKeydown(
 
 function openPolicyModal() {
   if (!state.policy) return;
-  policyModalOpen.value = true;
   void nextTick(() => openModalDialog(policyDialog.value));
 }
 
 function closePolicyModal() {
   closeModalDialog(policyDialog.value);
-  policyModalOpen.value = false;
 }
 
 async function sendSms() {
@@ -832,7 +829,6 @@ onBeforeUnmount(() => {
       ref="policyDialog"
       class="hhr-dialog"
       aria-labelledby="school-policy-dialog-title"
-      @close="policyModalOpen = false"
     >
       <div class="hhr-dialog__head">
         <h2 id="school-policy-dialog-title" class="hhr-dialog__title">

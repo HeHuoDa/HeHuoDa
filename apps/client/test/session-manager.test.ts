@@ -40,6 +40,7 @@ function createTestableStorage(disk: PersistentDisk = {
     read?: StorageReadResult;
     writeFail?: AuthStorageErrorCode;
     beginRefreshFail?: AuthStorageErrorCode;
+    abortFail?: AuthStorageErrorCode;
     commitFail?: AuthStorageErrorCode;
     beginLogoutFail?: AuthStorageErrorCode;
     completeLogoutFail?: AuthStorageErrorCode;
@@ -137,6 +138,9 @@ function createTestableStorage(disk: PersistentDisk = {
       counts.abortRefresh += 1;
       if (generation < latestGen) {
         return failAction("STALE_GENERATION", true);
+      }
+      if (faults.abortFail) {
+        return failAction(faults.abortFail);
       }
       if (resultUnknown) {
         disk.token = null;
@@ -784,5 +788,163 @@ describe("统一异步 SessionManager", () => {
     await expect(loginA).rejects.toMatchObject({ kind: "cancelled" });
     expect(switchDisk.token).toBe("rt-B");
     expect(switchManager.accessToken()).toBe("at-B");
+
+    // 429 后 abortRefresh 失败 -> 进入 waiting(storage) 且保留磁盘在途记录
+    const abortFailDisk: PersistentDisk = {
+      token: "rt-1",
+      pendingLogout: false,
+      inflightRound: null,
+    };
+    const abortFailEnv = buildEnv(
+      async (req) => {
+        if (req.url.endsWith("/auth/refresh")) {
+          return {
+            statusCode: 429,
+            data: {
+              code: "TOO_MANY_REQUESTS",
+              details: { retryAfterSeconds: 30 },
+            },
+          };
+        }
+        return { statusCode: 200, data: profile() };
+      },
+      { disk: abortFailDisk },
+    );
+    abortFailEnv.faults.abortFail = "STORAGE_IO_FAILED";
+    await abortFailEnv.manager.restore();
+    expect(abortFailEnv.state.primaryState).toBe("waiting");
+    expect(abortFailEnv.state.waitingReason).toBe("storage");
+    expect(abortFailDisk.inflightRound).not.toBeNull();
+
+    // H5：503 轮换前进入 waiting(service) 后点击 retry 可恢复，且 restoring 期间 logout 触发远端撤销与跨标签广播
+    const posted: unknown[] = [];
+    const locks = {
+      request: async <T>(_name: string, cb: () => Promise<T>) => cb(),
+    };
+    const createChannel = () => ({
+      onmessage: null,
+      postMessage: (m: unknown) => posted.push(m),
+      close: () => {},
+    });
+    let h5RefreshCount = 0;
+    let releaseRestoringRefresh!: () => void;
+    let h5LogoutCount = 0;
+    const h5Coord: { rec: unknown } = { rec: null };
+    const h5Transport: HttpTransport = async (opt) => {
+      if (opt.url.endsWith("/auth/refresh")) {
+        h5RefreshCount += 1;
+        if (h5RefreshCount === 1) {
+          return {
+            statusCode: 503,
+            data: { code: "WECHAT_LOGIN_UNAVAILABLE", message: "维护" },
+          };
+        }
+        if (h5RefreshCount === 2) {
+          return {
+            statusCode: 200,
+            data: {
+              kind: "active",
+              user: profile().user,
+              accessToken: "at-h5-ok",
+              accessExpiresAt: "2099-01-01T00:15:00.000Z",
+              sessionExpiresAt: "2099-02-01T00:00:00.000Z",
+            },
+          };
+        }
+        await new Promise<void>((res) => {
+          releaseRestoringRefresh = res;
+        });
+        return { statusCode: 401, data: { code: "INVALID_REFRESH_TOKEN" } };
+      }
+      if (opt.url.endsWith("/auth/logout")) {
+        h5LogoutCount += 1;
+        return { statusCode: 204, data: null };
+      }
+      return { statusCode: 200, data: profile() };
+    };
+    const h5State = initialSessionState();
+    const h5Http = createAuthHttpClient(
+      h5Transport,
+      () => ({ baseUrl: "/api/v1", timeout: 5000 }),
+    );
+    const h5Manager = createSessionManager(
+      h5State,
+      createAuthApi(h5Http, h5Http, { h5: true }),
+      createTestableStorage().storage,
+      () => 1_000,
+      {
+        h5: true,
+        tabSyncEnv: {
+          isSecureContext: true,
+          locks,
+          createChannel,
+          coordStorage: {
+            read: () =>
+              h5Coord.rec as ReturnType<
+                NonNullable<
+                  Parameters<typeof createSessionManager>[4]
+                >["tabSyncEnv"] extends { coordStorage?: infer S }
+                  ? S extends { read(): infer R }
+                    ? () => R
+                    : never
+                  : never
+              >,
+            write: (r) => {
+              h5Coord.rec = r;
+            },
+          },
+        },
+      },
+    );
+    await h5Manager.restore();
+    expect(h5State.primaryState).toBe("waiting");
+    expect(h5State.waitingReason).toBe("service");
+    await h5Manager.resumePendingRestore();
+    expect(h5State.primaryState).toBe("authenticated");
+    expect(h5Manager.accessToken()).toBe("at-h5-ok");
+
+    // 冷启动处于 restoring 态中途点击退出 -> 触发 H5 远端撤销与 logout 广播
+    h5Coord.rec = null;
+    const restoringState = initialSessionState();
+    const restoringManager = createSessionManager(
+      restoringState,
+      createAuthApi(h5Http, h5Http, { h5: true }),
+      createTestableStorage().storage,
+      () => 1_000,
+      {
+        h5: true,
+        tabSyncEnv: {
+          isSecureContext: true,
+          locks,
+          createChannel,
+          coordStorage: {
+            read: () =>
+              h5Coord.rec as ReturnType<
+                NonNullable<
+                  Parameters<typeof createSessionManager>[4]
+                >["tabSyncEnv"] extends { coordStorage?: infer S }
+                  ? S extends { read(): infer R }
+                    ? () => R
+                    : never
+                  : never
+              >,
+            write: (r) => {
+              h5Coord.rec = r;
+            },
+          },
+        },
+      },
+    );
+    const restoringPromise = restoringManager.restore();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(restoringState.primaryState).toBe("restoring");
+    const logoutDuringRestore = await restoringManager.logout();
+    expect(logoutDuringRestore.remoteRevoked).toBe(true);
+    expect(h5LogoutCount).toBe(1);
+    expect(posted.some((m) => (m as { kind?: string }).kind === "logout")).toBe(
+      true,
+    );
+    releaseRestoringRefresh();
+    await restoringPromise;
   });
 });

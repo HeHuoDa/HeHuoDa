@@ -46,13 +46,17 @@ export interface SecureAuthStoragePluginApi {
   }): Promise<unknown>;
 }
 
-let cachedNativePlugin: SecureAuthStoragePluginApi | null = null;
+// 用普通对象包裹 Capacitor Proxy，避免 async 函数把 proxy.then 当作 Thenable 调用导致永久挂起
+let cachedNativePlugin: { api: SecureAuthStoragePluginApi } | null = null;
 
-async function resolveNativePlugin(): Promise<SecureAuthStoragePluginApi> {
+async function resolveNativePlugin(): Promise<{
+  api: SecureAuthStoragePluginApi;
+}> {
   if (cachedNativePlugin) return cachedNativePlugin;
   const { registerPlugin } = await import("@capacitor/core");
-  cachedNativePlugin =
-    registerPlugin<SecureAuthStoragePluginApi>("SecureAuthStorage");
+  cachedNativePlugin = {
+    api: registerPlugin<SecureAuthStoragePluginApi>("SecureAuthStorage"),
+  };
   return cachedNativePlugin;
 }
 
@@ -118,8 +122,8 @@ export function createAndroidAsyncAuthStorage(
   plugin?: SecureAuthStoragePluginApi,
   createId: () => string = nextRequestId,
 ): AsyncAuthStorage {
-  const getPlugin = async (): Promise<SecureAuthStoragePluginApi> =>
-    plugin ?? (await resolveNativePlugin());
+  const getPluginBox = async (): Promise<{ api: SecureAuthStoragePluginApi }> =>
+    plugin ? { api: plugin } : await resolveNativePlugin();
 
   async function callAction(
     operation: Exclude<StorageOperation, "read">,
@@ -131,7 +135,7 @@ export function createAndroidAsyncAuthStorage(
   ): Promise<StorageActionResult> {
     const requestId = createId();
     try {
-      const nativePlugin = await getPlugin();
+      const { api: nativePlugin } = await getPluginBox();
       const raw = await invoke(nativePlugin, requestId);
       return toActionResult(
         verifyBridgeResponse(raw, operation, requestId, generation),
@@ -147,7 +151,7 @@ export function createAndroidAsyncAuthStorage(
       const requestId = createId();
       let raw: unknown;
       try {
-        const nativePlugin = await getPlugin();
+        const { api: nativePlugin } = await getPluginBox();
         raw = await nativePlugin.readToken({ requestId, generation });
       } catch {
         return {

@@ -280,4 +280,122 @@ describe("页面四态、登录组件与主导航壳", () => {
     formComp.unmount();
     shell.unmount();
   });
+
+  it("短信发送遇 CAMPUS_CAPTCHA_FAILED 自动刷图期保留表单挂载，Android 端不显示无效重试按钮", async () => {
+    let challengeSeq = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/campus-verification/policy")) {
+          return Response.json({ version: 2, content: "说明" });
+        }
+        if (url.endsWith("/auth/school/challenges")) {
+          challengeSeq += 1;
+          return Response.json(
+            {
+              id: `tx-${challengeSeq}`,
+              status: "waiting",
+              expiresAt: "2099-01-01T00:10:00.000Z",
+              reason: null,
+              holderToken: "holder-1",
+              challenge: {
+                version: `c${challengeSeq}`,
+                imageDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+                expiresAt: "2099-01-01T00:05:00.000Z",
+              },
+            },
+            { status: 201 },
+          );
+        }
+        if (url.includes("/sms/send")) {
+          return Response.json(
+            { code: "CAMPUS_CAPTCHA_FAILED", message: "验证码错误" },
+            { status: 400 },
+          );
+        }
+        if (url.includes("/captcha")) {
+          // 保持 Promise 在微任务后完成，验证刷新期 form 不卸载
+          await new Promise((r) => setTimeout(r, 15));
+          return Response.json({
+            id: "tx-1",
+            status: "waiting",
+            expiresAt: "2099-01-01T00:10:00.000Z",
+            reason: null,
+            holderToken: "holder-1",
+            challenge: {
+              version: "c2",
+              imageDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+              expiresAt: "2099-01-01T00:05:00.000Z",
+            },
+          });
+        }
+        if (url.endsWith("/auth/me")) {
+          return Response.json({
+            user: { id: "u1", nickname: "安端同学", status: "active" },
+            campus: {
+              status: "valid",
+              termId: "2026-fall",
+              verifiedAt: "2026-10-01T00:00:00.000Z",
+              validUntil: "2099-02-01T00:00:00.000Z",
+            },
+            availability: { teaming: false },
+          });
+        }
+        return new Response(null, { status: 404 });
+      }),
+    );
+
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const router = createClientRouter(createMemoryHistory());
+    await router.push("/login");
+    await router.isReady();
+
+    const form = mount(SchoolLoginForm, { global: { plugins: [pinia, router] } });
+    await flushPromises();
+    await form.get("#school-tab-sms").trigger("click");
+    await form.get("#school-phone").setValue("13800138000");
+    await form.get("#school-captcha").setValue("WRNG");
+    await form.get("#school-consent").setValue(true);
+
+    const originalFormEl = form.get("#school-login-form-panel").element;
+    const smsBtn = form
+      .findAll("button")
+      .find((b) => b.text().includes("获取验证码"));
+    await smsBtn!.trigger("click");
+    await new Promise((r) => setTimeout(r, 5));
+    // 刷图进行中，表单 DOM 节点保持同一实例不卸载
+    expect(form.find("#school-login-form-panel").exists()).toBe(true);
+    expect(form.get("#school-login-form-panel").element).toBe(originalFormEl);
+    await flushPromises();
+    await new Promise((r) => setTimeout(r, 25));
+    await flushPromises();
+    expect(form.find("#school-login-form-panel").exists()).toBe(true);
+    form.unmount();
+
+    // Android 模式下退出远端撤销未确认，ProfilePage 不渲染无效的「重试撤销远端会话」按钮
+    vi.stubEnv("MODE", "android");
+    vi.stubEnv("VITE_PREVIEW_API_BASE", "https://api.example/api/v1");
+    const androidPinia = createPinia();
+    setActivePinia(androidPinia);
+    const authAndroid = useAuthStore();
+    expect(authAndroid.isH5).toBe(false);
+    await authAndroid.applySchoolLogin({
+      kind: "active",
+      user: { id: "u1", nickname: "安端同学", status: "active" },
+      accessToken: "at-1",
+      refreshToken: "rt-1",
+      accessExpiresAt: "2099-01-01T00:15:00.000Z",
+      sessionExpiresAt: "2099-02-01T00:00:00.000Z",
+    });
+    await authAndroid.logout();
+    const profilePage = mount(ProfilePage, {
+      global: { plugins: [androidPinia, router] },
+    });
+    await flushPromises();
+    expect(authAndroid.logoutNotice).toBeTruthy();
+    expect(profilePage.text()).not.toContain("重试撤销远端会话");
+    profilePage.unmount();
+  });
 });

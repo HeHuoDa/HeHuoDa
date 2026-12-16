@@ -503,6 +503,46 @@ export function createSessionManager(
     );
   }
 
+  function applyInvalidatedStorage(
+    errorCode: "DECRYPT_FAILED" | "PENDING_ROTATION_INTERRUPTED",
+    diagnostic: string | null,
+  ) {
+    const isInterrupted = errorCode === "PENDING_ROTATION_INTERRUPTED";
+    state.storageDegraded = errorCode === "DECRYPT_FAILED";
+    state.storageErrorCode =
+      errorCode === "DECRYPT_FAILED" ? "DECRYPT_FAILED" : null;
+    state.storageDiagnostic = diagnostic;
+    enterGuest(
+      isInterrupted ? "pending_rotation" : "relogin_required",
+      isInterrupted
+        ? "上次刷新过程中应用意外中断，为防止凭据重放，请重新登录。"
+        : RELOGIN_MESSAGE,
+    );
+  }
+
+  function assertAbortCleared(
+    at: number,
+    abortRes: {
+      ok: boolean;
+      stale?: boolean;
+      errorCode: AuthStorageErrorCode | null;
+      diagnostic: string | null;
+    },
+  ) {
+    if (at !== state.generation || abortRes.stale) {
+      throw new RequestError("cancelled", "登录状态已变化。");
+    }
+    if (!abortRes.ok) {
+      enterWaiting("storage", STORAGE_RETRY_MESSAGE, {
+        storageErrorCode: abortRes.errorCode ?? "STORAGE_IO_FAILED",
+        storageDiagnostic: abortRes.diagnostic,
+      });
+      throw new RequestError("config", STORAGE_RETRY_MESSAGE, {
+        code: abortRes.errorCode ?? "STORAGE_IO_FAILED",
+      });
+    }
+  }
+
   async function runNativeRefresh(
     at: number,
     prefetchedToken?: string,
@@ -526,18 +566,7 @@ export function createSessionManager(
         });
       }
       if (readRes.status === "invalidated") {
-        const isInterrupted =
-          readRes.errorCode === "PENDING_ROTATION_INTERRUPTED";
-        state.storageDegraded = readRes.errorCode === "DECRYPT_FAILED";
-        state.storageErrorCode =
-          readRes.errorCode === "DECRYPT_FAILED" ? "DECRYPT_FAILED" : null;
-        state.storageDiagnostic = readRes.diagnostic;
-        enterGuest(
-          isInterrupted ? "pending_rotation" : "relogin_required",
-          isInterrupted
-            ? "上次刷新过程中应用意外中断，为防止凭据重放，请重新登录。"
-            : RELOGIN_MESSAGE,
-        );
+        applyInvalidatedStorage(readRes.errorCode, readRes.diagnostic);
         throw new RequestError("http", RELOGIN_MESSAGE, {
           statusCode: 401,
           code: "INVALID_REFRESH_TOKEN",
@@ -601,18 +630,7 @@ export function createSessionManager(
       if (error instanceof RequestError && error.kind === "http") {
         if (error.statusCode === 429 && error.code === "TOO_MANY_REQUESTS") {
           const abortRes = await storage.abortRefresh(roundId, false, at);
-          if (at !== state.generation || abortRes.stale) {
-            throw new RequestError("cancelled", "登录状态已变化。");
-          }
-          if (!abortRes.ok) {
-            enterWaiting("storage", STORAGE_RETRY_MESSAGE, {
-              storageErrorCode: abortRes.errorCode ?? "STORAGE_IO_FAILED",
-              storageDiagnostic: abortRes.diagnostic,
-            });
-            throw new RequestError("config", STORAGE_RETRY_MESSAGE, {
-              code: abortRes.errorCode ?? "STORAGE_IO_FAILED",
-            });
-          }
+          assertAbortCleared(at, abortRes);
           const seconds = detailNumber(error, "retryAfterSeconds") ?? 30;
           enterWaiting(
             "rate_limit",
@@ -629,18 +647,7 @@ export function createSessionManager(
           error.code === "WECHAT_LOGIN_UNAVAILABLE"
         ) {
           const abortRes = await storage.abortRefresh(roundId, false, at);
-          if (at !== state.generation || abortRes.stale) {
-            throw new RequestError("cancelled", "登录状态已变化。");
-          }
-          if (!abortRes.ok) {
-            enterWaiting("storage", STORAGE_RETRY_MESSAGE, {
-              storageErrorCode: abortRes.errorCode ?? "STORAGE_IO_FAILED",
-              storageDiagnostic: abortRes.diagnostic,
-            });
-            throw new RequestError("config", STORAGE_RETRY_MESSAGE, {
-              code: abortRes.errorCode ?? "STORAGE_IO_FAILED",
-            });
-          }
+          assertAbortCleared(at, abortRes);
           enterWaiting("service", "登录服务暂时不可用，请稍后重试。");
           throw error;
         }
@@ -790,7 +797,7 @@ export function createSessionManager(
     }
   }
 
-  async function performRestore(): Promise<void> {
+  async function performRestore(forceRetry = false): Promise<void> {
     if (state.primaryState === "authenticated") return;
     const startedAt = now();
     const at = advance();
@@ -810,7 +817,7 @@ export function createSessionManager(
       try {
         const result = await tabSync.coordinateRefresh(
           () => api.refresh().promise as Promise<H5CredentialResponse>,
-          { reason: "restore" },
+          { reason: "restore", forceRetry },
         );
         if (at !== state.generation) return;
         if (result.kind === "refreshed" || result.kind === "adopted") {
@@ -881,18 +888,7 @@ export function createSessionManager(
       return;
     }
     if (readRes.status === "invalidated") {
-      const isInterrupted =
-        readRes.errorCode === "PENDING_ROTATION_INTERRUPTED";
-      state.storageDegraded = readRes.errorCode === "DECRYPT_FAILED";
-      state.storageErrorCode =
-        readRes.errorCode === "DECRYPT_FAILED" ? "DECRYPT_FAILED" : null;
-      state.storageDiagnostic = readRes.diagnostic;
-      enterGuest(
-        isInterrupted ? "pending_rotation" : "relogin_required",
-        isInterrupted
-          ? "上次刷新过程中应用意外中断，为防止凭据重放，请重新登录。"
-          : RELOGIN_MESSAGE,
-      );
+      applyInvalidatedStorage(readRes.errorCode, readRes.diagnostic);
       emitDiagnostic("startup", startedAt, readRes.errorCode, at);
       return;
     }
@@ -913,9 +909,9 @@ export function createSessionManager(
     }
   }
 
-  function restore(): Promise<void> {
+  function restore(forceRetry = false): Promise<void> {
     if (inflightRestore) return inflightRestore;
-    const p = performRestore().finally(() => {
+    const p = performRestore(forceRetry).finally(() => {
       if (inflightRestore === p) {
         inflightRestore = null;
       }
@@ -941,7 +937,7 @@ export function createSessionManager(
       state.errorMessage = `请求过于频繁，请 ${remaining} 秒后再试。`;
       return;
     }
-    await restore();
+    await restore(true);
   }
 
   async function executeH5RemoteLogout(): Promise<{

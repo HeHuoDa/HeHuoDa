@@ -212,11 +212,29 @@ describe("Android 安全存储 TS 桥接契约", () => {
         value: "rt_K1",
       })
       .mockResolvedValueOnce({
+        ok: true,
+        operation: "read",
+        phase: "completed",
+        status: "empty",
+        requestId: "r2",
+        generation: 1,
+        hadPendingLogout: false,
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        operation: "read",
+        phase: "completed",
+        status: "empty",
+        requestId: "r3",
+        generation: 1,
+        hadPendingLogout: true,
+      })
+      .mockResolvedValueOnce({
         ok: false,
         operation: "read",
         phase: "failed",
         status: "unavailable",
-        requestId: "r2",
+        requestId: "r4",
         generation: 1,
         errorCode: "KEYSTORE_UNAVAILABLE",
         diagnostic: "tee-busy",
@@ -226,7 +244,7 @@ describe("Android 安全存储 TS 桥接契约", () => {
         operation: "read",
         phase: "failed",
         status: "invalidated",
-        requestId: "r3",
+        requestId: "r5",
         generation: 1,
         errorCode: "DECRYPT_FAILED",
       })
@@ -235,7 +253,7 @@ describe("Android 安全存储 TS 桥接契约", () => {
         operation: "read",
         phase: "stale",
         status: "stale",
-        requestId: "r4",
+        requestId: "r6",
         generation: 1,
         errorCode: "STALE_GENERATION",
       });
@@ -248,6 +266,14 @@ describe("Android 安全存储 TS 桥接契约", () => {
     expect(await storage.read(1)).toEqual({
       status: "available",
       token: "rt_K1",
+    });
+    expect(await storage.read(1)).toEqual({
+      status: "empty",
+      hadPendingLogout: false,
+    });
+    expect(await storage.read(1)).toEqual({
+      status: "empty",
+      hadPendingLogout: true,
     });
     expect(await storage.read(1)).toEqual({
       status: "unavailable",

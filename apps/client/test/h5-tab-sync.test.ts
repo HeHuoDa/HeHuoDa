@@ -240,7 +240,8 @@ describe("H5 多标签会话协调", () => {
       ).kind,
     ).toBe("unsupported");
 
-    // 429 与轮换前 503 真实写入 coordStorage 且后续标签页正确识别等待原因
+    // 429 与轮换前 503 写入 coordStorage：第二标签并发/短窗内直接识别等待态，forceRetry 与超时后可重新尝试恢复
+    let fakeNow = 10_000;
     const rateBus = createTestBus();
     const rateTab1 = createH5TabSync(
       {
@@ -255,8 +256,25 @@ describe("H5 多标签会话协调", () => {
         locks: rateBus.locks,
         createChannel: rateBus.createChannel,
         coordStorage: rateBus.coordStorage,
-        now: () => 10_000,
+        now: () => fakeNow,
         tabId: "rate-1",
+      },
+    );
+    const rateTab2 = createH5TabSync(
+      {
+        currentAccessToken: () => "at-old",
+        onRemoteRefresh: vi.fn(),
+        onRemoteLogin: vi.fn(),
+        onRemoteLogout: vi.fn(),
+        onRemoteInvalidated: vi.fn(),
+      },
+      {
+        isSecureContext: true,
+        locks: rateBus.locks,
+        createChannel: rateBus.createChannel,
+        coordStorage: rateBus.coordStorage,
+        now: () => fakeNow,
+        tabId: "rate-2",
       },
     );
     const rateRes = await rateTab1.coordinateRefresh(
@@ -272,9 +290,23 @@ describe("H5 多标签会话协调", () => {
     expect(rateRes.kind).toBe("rate-limited");
     expect(rateBus.getStored()?.status).toBe("rate_limited");
     expect(rateBus.getStored()?.retryUntil).toBe(30_000);
+    // 第二标签在限流窗内 restore 不发请求直接返回 rate-limited
+    let tab2Calls = 0;
+    const tab2Rate = await rateTab2.coordinateRefresh(
+      async () => {
+        tab2Calls += 1;
+        return h5Cred();
+      },
+      { reason: "restore" },
+    );
+    expect(tab2Rate.kind).toBe("rate-limited");
+    expect(tab2Calls).toBe(0);
 
+    // 轮换前 503 + WECHAT_LOGIN_UNAVAILABLE：并发短窗内拦截，forceRetry 或冷却到期后恢复执行刷新
+    let svcCalls = 0;
     const svcRes = await rateTab1.coordinateRefresh(
       async () => {
+        svcCalls += 1;
         throw new RequestError("http", "维护", {
           statusCode: 503,
           code: "WECHAT_LOGIN_UNAVAILABLE",
@@ -284,6 +316,117 @@ describe("H5 多标签会话协调", () => {
     );
     expect(svcRes.kind).toBe("service-unavailable");
     expect(rateBus.getStored()?.status).toBe("service_unavailable");
+    const tab2Svc = await rateTab2.coordinateRefresh(
+      async () => {
+        svcCalls += 1;
+        return h5Cred("at-should-not-run");
+      },
+      { reason: "restore" },
+    );
+    expect(tab2Svc.kind).toBe("service-unavailable");
+    expect(svcCalls).toBe(1);
+
+    // 点击重试恢复（forceRetry: true）与自然冷却到期（fakeNow += 6000）都必须真正重发刷新并成功恢复
+    const recoveredSvc = await rateTab1.coordinateRefresh(
+      async () => {
+        svcCalls += 1;
+        return h5Cred("at-recovered");
+      },
+      { reason: "restore", forceRetry: true },
+    );
+    expect(svcCalls).toBe(2);
+    expect(recoveredSvc.kind).toBe("refreshed");
+    expect(rateBus.getStored()?.status).toBe("succeeded");
+
+    await rateTab1.coordinateRefresh(
+      async () => {
+        svcCalls += 1;
+        throw new RequestError("http", "维护", {
+          statusCode: 503,
+          code: "WECHAT_LOGIN_UNAVAILABLE",
+        });
+      },
+      { reason: "retry", failedAccessToken: "at-old" },
+    );
+    fakeNow += 6_000;
+    const cooledDownSvc = await rateTab2.coordinateRefresh(
+      async () => {
+        svcCalls += 1;
+        return h5Cred("at-cooled");
+      },
+      { reason: "restore" },
+    );
+    expect(cooledDownSvc.kind).toBe("refreshed");
+    expect(svcCalls).toBe(4);
+
+    // 通用 403（非 ACCOUNT_RESTRICTED）归类为 unknown，而非 failed
+    const forbiddenRes = await rateTab1.coordinateRefresh(
+      async () => {
+        throw new RequestError("http", "禁止访问", {
+          statusCode: 403,
+          code: "FORBIDDEN",
+        });
+      },
+      { reason: "retry", failedAccessToken: "at-old" },
+    );
+    expect(forbiddenRes.kind).toBe("unknown");
+
+    // restore 等锁期间遇其他标签 notifyLogin：应直接采用新登录凭据，绝不将 coordStorage 写回 unknown
+    const loginBus = createTestBus();
+    const loginTabA = createH5TabSync(
+      {
+        currentAccessToken: () => null,
+        onRemoteRefresh: vi.fn(),
+        onRemoteLogin: vi.fn(),
+        onRemoteLogout: vi.fn(),
+        onRemoteInvalidated: vi.fn(),
+      },
+      {
+        isSecureContext: true,
+        locks: loginBus.locks,
+        createChannel: loginBus.createChannel,
+        coordStorage: loginBus.coordStorage,
+        tabId: "login-A",
+      },
+    );
+    const loginTabB = createH5TabSync(
+      {
+        currentAccessToken: () => null,
+        onRemoteRefresh: vi.fn(),
+        onRemoteLogin: vi.fn(),
+        onRemoteLogout: vi.fn(),
+        onRemoteInvalidated: vi.fn(),
+      },
+      {
+        isSecureContext: true,
+        locks: loginBus.locks,
+        createChannel: loginBus.createChannel,
+        coordStorage: loginBus.coordStorage,
+        graceMs: 30,
+        tabId: "login-B",
+      },
+    );
+    let releaseBlocker!: () => void;
+    const blockerDone = loginBus.locks.request("hehuoda:auth:h5", async () => {
+      await new Promise<void>((res) => {
+        releaseBlocker = res;
+      });
+    });
+    const tabBRestorePromise = loginTabB.coordinateRefresh(
+      async () => h5Cred("at-unused"),
+      { reason: "restore" },
+    );
+    await new Promise((r) => setTimeout(r, 5));
+    loginTabA.notifyLogin(h5Cred("at-fresh-login"));
+    releaseBlocker();
+    await blockerDone;
+    const adoptedRes = await tabBRestorePromise;
+    expect(adoptedRes.kind).toBe("adopted");
+    expect(loginBus.getStored()?.status).toBe("succeeded");
+
+    loginTabA.dispose();
+    loginTabB.dispose();
+    rateTab2.dispose();
 
     // 主标签广播迟到超时（另一个标签持锁期间完成并把 succeeded 写入 coordStorage，但 BroadcastChannel 迟到超过 graceMs）-> 返回 unknown
     const graceBus = createTestBus();

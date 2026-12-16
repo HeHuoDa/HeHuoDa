@@ -13,7 +13,7 @@ import java.util.concurrent.RejectedExecutionException;
 @CapacitorPlugin(name = "SecureAuthStorage")
 public class SecureAuthStoragePlugin extends Plugin {
 
-    private AuthStorageEngine engine;
+    private volatile AuthStorageEngine engine;
 
     @Override
     public void load() {
