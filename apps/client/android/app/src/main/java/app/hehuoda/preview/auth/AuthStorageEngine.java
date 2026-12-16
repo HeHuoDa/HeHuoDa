@@ -238,11 +238,7 @@ public final class AuthStorageEngine {
                         cleanup.diagnostic
                     );
                 }
-                try {
-                    backend.deleteInflightRefreshRecordAndVerify();
-                } catch (AuthStorageBackend.BackendException ignored) {
-                    // 退出清理优先保证密文与密钥已不可恢复
-                }
+                backend.deleteInflightRefreshRecordAndVerify();
                 try {
                     backend.deletePendingLogoutFlagAndVerify();
                 } catch (AuthStorageBackend.BackendException e) {
@@ -347,12 +343,6 @@ public final class AuthStorageEngine {
         }
 
         try {
-            backend.deleteInflightRefreshRecordAndVerify();
-        } catch (AuthStorageBackend.BackendException e) {
-            return StorageResult.failure("write", "unavailable", requestId, generation, e.getCode().name(), e.getDiagnostic());
-        }
-
-        try {
             String envelope = backend.encrypt(token);
             if (isStale(generation)) {
                 return StorageResult.stale("write", requestId, generation);
@@ -375,6 +365,7 @@ public final class AuthStorageEngine {
                 bestEffortDeleteCipher();
                 return StorageResult.stale("write", requestId, generation);
             }
+            backend.deleteInflightRefreshRecordAndVerify();
             return StorageResult.success("write", "written", requestId, generation);
         } catch (AuthStorageBackend.BackendException e) {
             bestEffortDeleteCipher();
@@ -500,10 +491,15 @@ public final class AuthStorageEngine {
     }
 
     private StorageResult doAbortRefresh(String roundId, boolean resultUnknown, String requestId, long generation) {
-        if (isStale(generation) && !resultUnknown) {
+        if (isStale(generation)) {
             return StorageResult.stale("abortRefresh", requestId, generation);
         }
         try {
+            String expectedRecord = encodeInflightRecord(roundId, generation);
+            String existingRecord = backend.readInflightRefreshRecord();
+            if (existingRecord != null && !expectedRecord.equals(existingRecord)) {
+                return StorageResult.stale("abortRefresh", requestId, generation);
+            }
             if (resultUnknown) {
                 CleanupOutcome cleanup = cleanupCipherAndKey();
                 if (!cleanup.cleared) {
@@ -516,12 +512,12 @@ public final class AuthStorageEngine {
                         cleanup.diagnostic
                     );
                 }
-                backend.deleteInflightRefreshRecordAndVerify();
+                if (existingRecord != null) {
+                    backend.deleteInflightRefreshRecordAndVerify();
+                }
                 return StorageResult.success("abortRefresh", "aborted", requestId, generation);
             }
-            String expectedRecord = encodeInflightRecord(roundId, generation);
-            String existingRecord = backend.readInflightRefreshRecord();
-            if (existingRecord == null || expectedRecord.equals(existingRecord)) {
+            if (existingRecord != null) {
                 backend.deleteInflightRefreshRecordAndVerify();
             }
             return StorageResult.success("abortRefresh", "aborted", requestId, generation);

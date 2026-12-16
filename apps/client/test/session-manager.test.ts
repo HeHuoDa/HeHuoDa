@@ -135,7 +135,7 @@ function createTestableStorage(disk: PersistentDisk = {
     },
     async abortRefresh(_roundId, resultUnknown, generation) {
       counts.abortRefresh += 1;
-      if (generation < latestGen && !resultUnknown) {
+      if (generation < latestGen) {
         return failAction("STALE_GENERATION", true);
       }
       if (resultUnknown) {
@@ -215,7 +215,7 @@ function buildEnv(
     () => ({ baseUrl: "https://api.example/api/v1", timeout: 5000 }),
     {
       accessToken: () => managerRef?.accessToken() ?? null,
-      refresh: () => managerRef!.refresh(),
+      refresh: (failed) => managerRef!.refresh(failed),
       generation: () => state.generation,
     },
   );
@@ -397,16 +397,49 @@ describe("统一异步 SessionManager", () => {
     expect(env.disk.token).toBe("rt-2");
   });
 
-  it("覆盖三个进程中断阶段：发送前中断、服务端提交后中断、写回失败", async () => {
+  it("覆盖三个进程中断阶段：真实挂起发送前/提交后强停、与写回失败", async () => {
     const sharedDisk: PersistentDisk = {
       token: "rt-K1",
       pendingLogout: false,
       inflightRound: null,
     };
 
-    // 阶段 1：beginRefresh 落盘后、发送前进程中断 -> 重启阻断旧凭据
-    sharedDisk.inflightRound = "round-before-send";
+    // 阶段 1：挂起于 beginRefresh 落盘后、refresh 请求发出前模拟进程强停
+    let releaseBeforeNet!: () => void;
+    const preNetStorage = createTestableStorage(sharedDisk).storage;
+    const origBegin = preNetStorage.beginRefresh;
+    preNetStorage.beginRefresh = async (roundId, gen) => {
+      const r = await origBegin(roundId, gen);
+      await new Promise<void>((res) => {
+        releaseBeforeNet = res;
+      });
+      return r;
+    };
     let refreshCalls = 0;
+    const crashBeforeSendState = initialSessionState();
+    const crashBeforeSendHttp = createAuthHttpClient(
+      async () => {
+        refreshCalls += 1;
+        return { statusCode: 200, data: credential() };
+      },
+      () => ({ baseUrl: "/api/v1", timeout: 5000 }),
+    );
+    const crashBeforeSend = createSessionManager(
+      crashBeforeSendState,
+      createAuthApi(crashBeforeSendHttp, crashBeforeSendHttp, { h5: false }),
+      preNetStorage,
+      () => 1_000,
+      { h5: false },
+    );
+    const pending1 = crashBeforeSend.restore();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(sharedDisk.inflightRound).not.toBeNull();
+    expect(refreshCalls).toBe(0);
+    // 强停后新进程重启
+    crashBeforeSendState.generation = 999; // 模拟进程销毁不再继续跑完
+    releaseBeforeNet();
+    await pending1;
+
     const afterCrash1 = buildEnv(
       async () => {
         refreshCalls += 1;
@@ -421,9 +454,29 @@ describe("统一异步 SessionManager", () => {
     expect(afterCrash1.state.primaryState).toBe("guest");
     expect(afterCrash1.state.guestReason).toBe("pending_rotation");
 
-    // 阶段 2：服务端已轮换 K1->K2，客户端写回前强停 -> 重启绝不重放 K1
+    // 阶段 2：挂起于服务端已轮换返回响应前强停 -> 重启绝不重放 K1
     sharedDisk.token = "rt-K1";
-    sharedDisk.inflightRound = "round-after-server-commit";
+    sharedDisk.inflightRound = null;
+    let releaseServer!: () => void;
+    const envCrash2 = buildEnv(
+      async (req) => {
+        if (req.url.endsWith("/auth/refresh")) {
+          await new Promise<void>((res) => {
+            releaseServer = res;
+          });
+          return { statusCode: 200, data: credential("at-K2", "rt-K2") };
+        }
+        return { statusCode: 200, data: profile() };
+      },
+      { disk: sharedDisk },
+    );
+    const pending2 = envCrash2.manager.restore();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(sharedDisk.inflightRound).not.toBeNull();
+    envCrash2.state.generation = 999;
+    releaseServer();
+    await pending2;
+
     const afterCrash2 = buildEnv(
       async () => {
         refreshCalls += 1;
@@ -516,7 +569,9 @@ describe("统一异步 SessionManager", () => {
     expect(env.disk.token).toBe("rt-2");
   });
 
-  it("通用 503、通用 403、发送后超时、重放与资料读取超时分别正确处理", async () => {
+  it("通用 503、通用 403、发送后超时、重放/失效/受限、30天过期与资料读取超时分别正确处理", async () => {
+    const { RequestError } = await import("../src/auth/http");
+
     // 1. 通用 503（非 WECHAT_LOGIN_UNAVAILABLE）按结果未知清理
     const env503 = buildEnv(
       async () => ({
@@ -530,26 +585,110 @@ describe("统一异步 SessionManager", () => {
     expect(env503.state.guestReason).toBe("unknown_refresh");
     expect(env503.disk.token).toBeNull();
 
-    // 2. REFRESH_TOKEN_REPLAY 明确失效
-    const envReplay = buildEnv(
+    // 2. 通用 403 与发送后超时按结果未知清理，禁止再次重放
+    const env403 = buildEnv(
       async () => ({
-        statusCode: 401,
-        data: { code: "REFRESH_TOKEN_REPLAY", message: "令牌重放" },
+        statusCode: 403,
+        data: { code: "FORBIDDEN", message: "拒绝访问" },
       }),
       { disk: { token: "rt-1", pendingLogout: false, inflightRound: null } },
     );
-    await envReplay.manager.restore();
-    expect(envReplay.state.primaryState).toBe("guest");
-    expect(envReplay.state.guestReason).toBe("relogin_required");
-    expect(envReplay.disk.token).toBeNull();
+    await env403.manager.restore();
+    expect(env403.state.primaryState).toBe("guest");
+    expect(env403.state.guestReason).toBe("unknown_refresh");
+    expect(env403.disk.token).toBeNull();
 
-    // 3. 资料读取超时不清会话
+    const envTimeout = buildEnv(
+      async () => {
+        throw new RequestError("timeout", "刷新超时");
+      },
+      { disk: { token: "rt-1", pendingLogout: false, inflightRound: null } },
+    );
+    await envTimeout.manager.restore();
+    expect(envTimeout.state.primaryState).toBe("guest");
+    expect(envTimeout.state.guestReason).toBe("unknown_refresh");
+    expect(envTimeout.disk.token).toBeNull();
+
+    // 3. REFRESH_TOKEN_REPLAY / INVALID_REFRESH_TOKEN / ACCOUNT_RESTRICTED 明确失效清理
+    for (const [code, expectedReason] of [
+      ["REFRESH_TOKEN_REPLAY", "relogin_required"],
+      ["INVALID_REFRESH_TOKEN", "relogin_required"],
+      ["ACCOUNT_RESTRICTED", "restricted"],
+    ] as const) {
+      const envInvalid = buildEnv(
+        async () => ({
+          statusCode: code === "ACCOUNT_RESTRICTED" ? 403 : 401,
+          data: { code, message: code },
+        }),
+        { disk: { token: "rt-1", pendingLogout: false, inflightRound: null } },
+      );
+      await envInvalid.manager.restore();
+      expect(envInvalid.state.primaryState).toBe("guest");
+      expect(envInvalid.state.guestReason).toBe(expectedReason);
+      expect(envInvalid.disk.token).toBeNull();
+    }
+
+    // 4. 资料读取遇到 401（续期后重发仍 401）或 ACCOUNT_RESTRICTED 时，clearConfirmedSession 必须真正清理本地密文且不被推代次拦截
+    const envProfile401 = buildEnv(
+      async (req) => {
+        if (req.url.endsWith("/auth/refresh")) {
+          return { statusCode: 200, data: credential("at-2", "rt-2") };
+        }
+        if (req.url.endsWith("/auth/me")) {
+          return { statusCode: 401, data: { code: "INVALID_REFRESH_TOKEN" } };
+        }
+        return { statusCode: 200, data: profile() };
+      },
+      { disk: { token: null, pendingLogout: false, inflightRound: null } },
+    );
+    await envProfile401.manager.applySchoolLogin(credential("at-1", "rt-1"));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(envProfile401.state.primaryState).toBe("guest");
+    expect(envProfile401.state.guestReason).toBe("relogin_required");
+    expect(envProfile401.disk.token).toBeNull();
+
+    const envProfileRestricted = buildEnv(
+      async (req) => {
+        if (req.url.endsWith("/auth/me")) {
+          return { statusCode: 403, data: { code: "ACCOUNT_RESTRICTED" } };
+        }
+        return { statusCode: 200, data: profile() };
+      },
+      { disk: { token: null, pendingLogout: false, inflightRound: null } },
+    );
+    await envProfileRestricted.manager.applySchoolLogin(
+      credential("at-1", "rt-1"),
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    expect(envProfileRestricted.state.primaryState).toBe("guest");
+    expect(envProfileRestricted.state.guestReason).toBe("restricted");
+    expect(envProfileRestricted.disk.token).toBeNull();
+
+    // 5. 30 天绝对会话过期 expireIfNeeded 触发退出并清理本地密文
+    let nowMs = Date.parse("2026-10-01T00:00:00.000Z");
+    const envExpire = buildEnv(
+      async () => ({ statusCode: 200, data: profile() }),
+      {
+        disk: { token: null, pendingLogout: false, inflightRound: null },
+        now: () => nowMs,
+      },
+    );
+    await envExpire.manager.applySchoolLogin({
+      ...credential("at-exp", "rt-exp"),
+      sessionExpiresAt: "2026-10-31T00:00:00.000Z",
+    });
+    expect(envExpire.manager.expireIfNeeded()).toBe(false);
+    nowMs = Date.parse("2026-10-31T00:00:01.000Z");
+    expect(envExpire.manager.expireIfNeeded()).toBe(true);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(envExpire.state.primaryState).toBe("guest");
+    expect(envExpire.state.guestReason).toBe("expired");
+    expect(envExpire.disk.token).toBeNull();
+
+    // 6. 资料读取超时不清会话
     const envProfileTimeout = buildEnv(async (req) => {
       if (req.url.endsWith("/auth/me")) {
-        throw new (await import("../src/auth/http")).RequestError(
-          "timeout",
-          "资料读取超时",
-        );
+        throw new RequestError("timeout", "资料读取超时");
       }
       return { statusCode: 200, data: profile() };
     });
@@ -606,5 +745,44 @@ describe("统一异步 SessionManager", () => {
     expect(critical.remoteRevoked).toBe(false);
     expect(envUnconfirmed.state.logoutCleanupUnconfirmed).toBe(true);
     expect(critical.message).toContain("清理未确认");
+
+    // 换号隔离：账号 A 在挂起写入期间用户切换登录账号 B，账号 A 的迟到写入绝不得覆盖账号 B 凭据
+    const switchDisk: PersistentDisk = {
+      token: null,
+      pendingLogout: false,
+      inflightRound: null,
+    };
+    const switchStorage = createTestableStorage(switchDisk).storage;
+    const origWrite = switchStorage.write;
+    let releaseWriteA!: () => void;
+    let writes = 0;
+    switchStorage.write = async (token, generation) => {
+      writes += 1;
+      if (writes === 1) {
+        await new Promise<void>((r) => {
+          releaseWriteA = r;
+        });
+      }
+      return origWrite(token, generation);
+    };
+    const switchState = initialSessionState();
+    const switchHttp = createAuthHttpClient(
+      async () => ({ statusCode: 200, data: profile() }),
+      () => ({ baseUrl: "/api/v1", timeout: 5000 }),
+    );
+    const switchManager = createSessionManager(
+      switchState,
+      createAuthApi(switchHttp, switchHttp, { h5: false }),
+      switchStorage,
+      () => 1_000,
+      { h5: false },
+    );
+    const loginA = switchManager.applySchoolLogin(credential("at-A", "rt-A"));
+    await new Promise((r) => setTimeout(r, 10));
+    await switchManager.applySchoolLogin(credential("at-B", "rt-B"));
+    releaseWriteA();
+    await expect(loginA).rejects.toMatchObject({ kind: "cancelled" });
+    expect(switchDisk.token).toBe("rt-B");
+    expect(switchManager.accessToken()).toBe("at-B");
   });
 });

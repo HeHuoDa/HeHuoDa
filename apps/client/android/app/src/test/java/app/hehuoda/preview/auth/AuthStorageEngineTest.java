@@ -393,7 +393,7 @@ public class AuthStorageEngineTest {
         CountDownLatch gate = new CountDownLatch(1);
         backend.beforeWriteEncryptLatch = gate;
 
-        // gen=1 写入在锁内排队阻塞，随后发起 gen=2 的退出与 gen=3 的新账号写入
+        // gen=1 写入在锁内排队阻塞，随后发起 gen=2 的退出与新代次操作
         Future<AuthStorageEngine.StorageResult> blockedFirst = engine.write("rt_BLOCKER", "req-0", 1, null);
         Future<AuthStorageEngine.StorageResult> lateOldWrite = engine.write("rt_OLD_USER", "req-1", 1, null);
 
@@ -415,6 +415,49 @@ public class AuthStorageEngineTest {
         assertTrue(r2.ok);
         assertTrue(r3.ok);
         assertEquals("empty", engine.readSync("req-4", 2).status);
+        engine.shutdown();
+    }
+
+    @Test
+    public void staleAbortRefreshWithResultUnknownDoesNotWipeNewAccountCredentials() throws Exception {
+        InMemoryFaultyBackend backend = new InMemoryFaultyBackend();
+        AuthStorageEngine engine = new AuthStorageEngine(backend);
+
+        // 账号 A (gen=1) 开启在途刷新，随后用户直接换号登录账号 B (gen=2)
+        assertTrue(engine.writeSync("rt_A", "wa", 1).ok);
+        assertTrue(engine.beginRefreshSync("round-A", "ba", 1).ok);
+        assertTrue(engine.writeSync("rt_B", "wb", 2).ok);
+
+        // 账号 A 的迟到 abortRefresh(resultUnknown=true, gen=1) 必须被代次隔离，绝不能误删账号 B 的凭据
+        AuthStorageEngine.StorageResult staleAbort = engine.abortRefresh("round-A", true, "aa", 1, null).get(3, TimeUnit.SECONDS);
+        assertEquals("stale", staleAbort.phase);
+        assertFalse(staleAbort.ok);
+
+        AuthStorageEngine.StorageResult readB = engine.readSync("rb", 2);
+        assertTrue(readB.ok);
+        assertEquals("rt_B", readB.value);
+        engine.shutdown();
+    }
+
+    @Test
+    public void pendingLogoutPreservesFlagWhenInflightDeleteFails() throws Exception {
+        InMemoryFaultyBackend backend = new InMemoryFaultyBackend();
+        AuthStorageEngine engine = new AuthStorageEngine(backend);
+        assertTrue(engine.writeSync("rt_K1", "w1", 1).ok);
+        assertTrue(engine.beginRefreshSync("round-1", "br1", 1).ok);
+        assertTrue(engine.beginLogoutSync("l1", 2).ok);
+
+        backend.deleteInflightError = AuthStorageBackend.ErrorCode.STORAGE_IO_FAILED;
+        AuthStorageEngine.StorageResult readBlocked = engine.readSync("r1", 2);
+        assertFalse(readBlocked.ok);
+        assertEquals("unavailable", readBlocked.status);
+        assertTrue("删除在途记录失败时必须保留退出标志以免重启误判", backend.pendingLogoutFlag);
+
+        backend.deleteInflightError = null;
+        AuthStorageEngine.StorageResult resolved = engine.readSync("r2", 2);
+        assertTrue(resolved.ok);
+        assertEquals("empty", resolved.status);
+        assertTrue(resolved.hadPendingLogout);
         engine.shutdown();
     }
 

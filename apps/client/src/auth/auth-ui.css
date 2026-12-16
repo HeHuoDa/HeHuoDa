@@ -1,5 +1,20 @@
 /* 认证与个人中心局部样式，显式覆盖 style.css 的全局元素重置以免干扰 R1 列表页 */
 
+.hhr-app-shell,
+.hhr-auth-shell {
+  --hhr-auth-cream: #fbf8f3;
+  --hhr-auth-ink-deep: #1d3529;
+  --hhr-auth-focus: #0b57d0;
+  --hhr-auth-border-input: #cad3c8;
+  --hhr-auth-border-divider: #d6ddd1;
+  --hhr-auth-border-brand: #cde0cb;
+  --hhr-auth-border-warning: #f3dc9c;
+  --hhr-auth-danger: #b42318;
+  --hhr-auth-danger-ink: #912018;
+  --hhr-auth-danger-soft: #fef3f2;
+  --hhr-auth-danger-line: #fecdca;
+}
+
 .hhr-app-shell {
   min-height: 100vh;
   min-height: 100dvh;
@@ -9,6 +24,11 @@
 
 .hhr-app-shell--with-tabs {
   padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+}
+
+.hhr-app-shell--with-tabs .shell {
+  min-height: 0;
+  padding-bottom: 12px;
 }
 
 .hhr-tabbar {
@@ -58,7 +78,7 @@
 .hhr-captcha-trigger:focus-visible,
 .hhr-text-link:focus-visible,
 .hhr-input:focus-visible {
-  outline: 3px solid #0b57d0;
+  outline: 3px solid var(--hhr-auth-focus);
   outline-offset: 2px;
 }
 
@@ -69,7 +89,7 @@
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
-  background: #fbf8f3;
+  background: var(--hhr-auth-cream);
   color: var(--hhr-color-ink);
   overflow-x: hidden;
 }
@@ -130,7 +150,7 @@
   text-align: center;
   font-size: 17px;
   font-weight: 700;
-  color: #1d3529;
+  color: var(--hhr-auth-ink-deep);
 }
 
 .hhr-auth-main {
@@ -172,7 +192,7 @@
 .hhr-brand-divider {
   width: 1px;
   height: 28px;
-  background: #d6ddd1;
+  background: var(--hhr-auth-border-divider);
   flex-shrink: 0;
 }
 
@@ -194,9 +214,12 @@
   color: var(--hhr-color-muted);
 }
 
-/* 卡片与表单 */
+/* 卡片与表单：显式覆盖全局 [role=status] 居中与大内边距 */
 .hhr-auth-card,
-.hhr-profile-card {
+.hhr-profile-card,
+.hhr-profile-card[role="status"] {
+  margin-top: 0;
+  text-align: left;
   background: var(--hhr-color-surface);
   border: 1px solid var(--hhr-color-line);
   border-radius: 16px;
@@ -290,7 +313,7 @@
   min-width: 0;
   min-height: 48px;
   padding: 10px 12px;
-  border: 1px solid #cad3c8;
+  border: 1px solid var(--hhr-auth-border-input);
   border-radius: 12px;
   background: var(--hhr-color-surface);
   color: var(--hhr-color-ink);
@@ -299,12 +322,13 @@
 }
 
 .hhr-input[aria-invalid="true"] {
-  border-color: #b42318;
+  border-color: var(--hhr-auth-danger);
 }
 
+.hhr-field__error[role="alert"],
 .hhr-field__error {
   font-size: 12px;
-  color: #b42318;
+  color: var(--hhr-auth-danger);
   text-align: left;
   margin: 0;
   padding: 0;
@@ -328,7 +352,7 @@
   min-height: 48px;
   min-width: 104px;
   padding: 2px;
-  border: 1px solid #cad3c8;
+  border: 1px solid var(--hhr-auth-border-input);
   border-radius: 10px;
   background: var(--hhr-color-page);
   justify-content: center;
@@ -411,13 +435,13 @@
 
 .hhr-btn--primary {
   background: var(--hhr-color-brand);
-  color: #fff;
+  color: var(--hhr-color-surface);
 }
 
 .hhr-btn--secondary {
   background: var(--hhr-color-brand-soft);
   color: var(--hhr-color-brand);
-  border-color: #cde0cb;
+  border-color: var(--hhr-auth-border-brand);
 }
 
 .hhr-btn--soft {
@@ -427,9 +451,9 @@
 }
 
 .hhr-btn--danger {
-  background: #fef3f2;
-  color: #b42318;
-  border-color: #fecdca;
+  background: var(--hhr-auth-danger-soft);
+  color: var(--hhr-auth-danger);
+  border-color: var(--hhr-auth-danger-line);
 }
 
 .hhr-btn--full {
@@ -461,6 +485,10 @@
   gap: 10px;
 }
 
+.hhr-actions-row--spaced {
+  margin-top: 14px;
+}
+
 /* 反馈条：显式覆盖 style.css 全局 [role=status]/[role=alert] 的 40px 居中内边距 */
 .hhr-feedback[role="status"],
 .hhr-feedback[role="alert"],
@@ -476,7 +504,7 @@
   gap: 8px;
   background: var(--hhr-color-brand-soft);
   color: var(--hhr-color-ink);
-  border: 1px solid #cde0cb;
+  border: 1px solid var(--hhr-auth-border-brand);
 }
 
 .hhr-feedback--warning[role="status"],
@@ -484,20 +512,21 @@
 .hhr-feedback--warning {
   background: var(--hhr-color-accent-soft);
   color: var(--hhr-color-status-amber);
-  border-color: #f3dc9c;
+  border-color: var(--hhr-auth-border-warning);
 }
 
 .hhr-feedback--error[role="alert"],
 .hhr-feedback--error[role="status"],
 .hhr-feedback--error {
-  background: #fef3f2;
-  color: #912018;
-  border-color: #fecdca;
+  background: var(--hhr-auth-danger-soft);
+  color: var(--hhr-auth-danger-ink);
+  border-color: var(--hhr-auth-danger-line);
 }
 
-/* 原生模态框 */
+/* 原生模态框（提供 vh 回退以兼容 chrome95 旧 WebView） */
 dialog.hhr-dialog {
   width: min(92vw, 420px);
+  max-height: 82vh;
   max-height: 82dvh;
   margin: auto;
   padding: 18px 16px;
@@ -539,6 +568,7 @@ dialog.hhr-dialog::backdrop {
   color: var(--hhr-color-muted);
   white-space: pre-wrap;
   overflow-y: auto;
+  max-height: 52vh;
   max-height: 52dvh;
 }
 
@@ -613,8 +643,8 @@ dialog.hhr-dialog::backdrop {
 }
 
 .hhr-status-pill--danger {
-  background: #fef3f2;
-  color: #b42318;
+  background: var(--hhr-auth-danger-soft);
+  color: var(--hhr-auth-danger);
 }
 
 .hhr-meta-grid {

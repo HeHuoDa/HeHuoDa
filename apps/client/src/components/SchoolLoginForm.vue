@@ -11,7 +11,11 @@ import {
 } from "vue";
 import { useRouter } from "vue-router";
 import { Eye, EyeOff, RefreshCw } from "@lucide/vue";
-import { resolveReturnTarget } from "../auth/return-target";
+import {
+  closeModalDialog,
+  navigateBackSafely,
+  openModalDialog,
+} from "../auth/ui-helpers";
 import {
   createSchoolLoginController,
   initialSchoolLoginState,
@@ -150,20 +154,11 @@ const isErrorFeedback = computed(
 );
 
 function goBack() {
-  const target = resolveReturnTarget(props.returnTo);
-  if (target) {
-    void router.replace(target);
-    return;
-  }
-  if (props.entry === "campus") {
-    void router.replace("/profile");
-    return;
-  }
-  if (typeof window !== "undefined" && window.history.length > 1) {
-    router.back();
-    return;
-  }
-  void router.replace("/");
+  navigateBackSafely(
+    router,
+    props.returnTo,
+    props.entry === "campus" ? "/profile" : "/",
+  );
 }
 
 async function focusField(field: SchoolLoginField) {
@@ -207,26 +202,11 @@ async function onMethodTabKeydown(
 function openPolicyModal() {
   if (!state.policy) return;
   policyModalOpen.value = true;
-  void nextTick(() => {
-    const dialog = policyDialog.value;
-    if (!dialog) return;
-    if (typeof dialog.showModal === "function") {
-      if (!dialog.open) dialog.showModal();
-    } else {
-      dialog.setAttribute("open", "");
-    }
-  });
+  void nextTick(() => openModalDialog(policyDialog.value));
 }
 
 function closePolicyModal() {
-  const dialog = policyDialog.value;
-  if (dialog) {
-    if (typeof dialog.close === "function" && dialog.open) {
-      dialog.close();
-    } else {
-      dialog.removeAttribute("open");
-    }
-  }
+  closeModalDialog(policyDialog.value);
   policyModalOpen.value = false;
 }
 
@@ -369,7 +349,7 @@ onBeforeUnmount(() => {
       >
         <span>{{ auth.logoutNotice }}</span>
         <button
-          v-if="auth.logoutRemoteUnconfirmed"
+          v-if="auth.isH5 && auth.logoutRemoteUnconfirmed"
           type="button"
           class="hhr-btn hhr-btn--soft hhr-btn--compact"
           :disabled="auth.logoutPending"
@@ -393,7 +373,7 @@ onBeforeUnmount(() => {
 
       <template v-else>
         <div
-          v-if="waiting || (state.smsSent && state.pending === 'refreshing')"
+          v-if="waiting || state.pending === 'refreshing'"
           class="hhr-method-tabs"
           role="tablist"
           aria-label="登录方式"
@@ -431,7 +411,7 @@ onBeforeUnmount(() => {
         </div>
 
         <form
-          v-if="waiting"
+          v-if="waiting || state.pending === 'refreshing'"
           id="school-login-form-panel"
           class="hhr-form"
           method="POST"
@@ -855,9 +835,9 @@ onBeforeUnmount(() => {
       @close="policyModalOpen = false"
     >
       <div class="hhr-dialog__head">
-        <h1 id="school-policy-dialog-title" class="hhr-dialog__title">
+        <h2 id="school-policy-dialog-title" class="hhr-dialog__title">
           统一身份认证说明
-        </h1>
+        </h2>
         <button
           type="button"
           class="hhr-btn hhr-btn--soft hhr-btn--compact"

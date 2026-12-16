@@ -78,15 +78,26 @@ export interface AsyncAuthStorage {
   invalidateGeneration(generation: number): Promise<StorageActionResult>;
 }
 
-const ALLOWED_STATUSES: Record<StorageOperation, readonly string[]> = {
-  read: ["available", "empty", "unavailable", "invalidated", "stale"],
-  write: ["written", "unavailable", "stale"],
-  beginRefresh: ["recorded", "unavailable", "stale"],
-  commitRefresh: ["written", "unavailable", "stale"],
-  abortRefresh: ["aborted", "unavailable", "stale"],
-  beginLogout: ["marked", "unavailable", "stale"],
-  completeLogout: ["cleared", "unavailable", "stale"],
-  invalidate: ["invalidated", "stale"],
+const SUCCESS_STATUSES: Record<StorageOperation, readonly string[]> = {
+  read: ["available", "empty"],
+  write: ["written"],
+  beginRefresh: ["recorded"],
+  commitRefresh: ["written"],
+  abortRefresh: ["aborted"],
+  beginLogout: ["marked"],
+  completeLogout: ["cleared"],
+  invalidate: ["invalidated"],
+};
+
+const FAILURE_STATUSES: Record<StorageOperation, readonly string[]> = {
+  read: ["unavailable", "invalidated"],
+  write: ["unavailable"],
+  beginRefresh: ["unavailable"],
+  commitRefresh: ["unavailable"],
+  abortRefresh: ["unavailable"],
+  beginLogout: ["unavailable"],
+  completeLogout: ["unavailable"],
+  invalidate: ["unavailable"],
 };
 
 export function verifyBridgeResponse(
@@ -114,14 +125,19 @@ export function verifyBridgeResponse(
   if (!["completed", "failed", "stale"].includes(r.phase)) {
     return null;
   }
-  if (!ALLOWED_STATUSES[expectedOperation].includes(r.status)) {
-    return null;
-  }
   if (r.phase === "stale") {
     if (r.status !== "stale" || r.ok !== false) return null;
   } else if (r.phase === "completed") {
-    if (r.ok !== true || r.status === "stale") return null;
-  } else if (r.ok !== false) {
+    if (
+      r.ok !== true ||
+      !SUCCESS_STATUSES[expectedOperation].includes(r.status)
+    ) {
+      return null;
+    }
+  } else if (
+    r.ok !== false ||
+    !FAILURE_STATUSES[expectedOperation].includes(r.status)
+  ) {
     return null;
   }
   if (

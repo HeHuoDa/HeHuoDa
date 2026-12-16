@@ -13,6 +13,7 @@ export type H5CoordStatus =
   | "restricted"
   | "logged_out"
   | "rate_limited"
+  | "service_unavailable"
   | "unknown";
 
 /** 仅保存无身份、无凭据的跨标签协调元数据，绝不写入令牌、用户 ID 或学号。 */
@@ -66,7 +67,12 @@ export type H5SyncMessage =
       seq: number;
       roundId: string;
       senderTabId: string;
-      outcome: "failed" | "restricted" | "rate_limited" | "unknown";
+      outcome:
+        | "failed"
+        | "restricted"
+        | "rate_limited"
+        | "service_unavailable"
+        | "unknown";
       retryUntil?: number;
       errorCode?: string;
     }
@@ -101,6 +107,7 @@ export type CoordinateRefreshResult =
   | { kind: "restricted"; error?: unknown }
   | { kind: "failed"; error?: unknown }
   | { kind: "rate-limited"; retryUntil?: number; error?: unknown }
+  | { kind: "service-unavailable"; error?: unknown }
   | { kind: "unknown"; error?: unknown }
   | { kind: "unsupported" };
 
@@ -118,6 +125,7 @@ const VALID_STATUSES = new Set<H5CoordStatus>([
   "restricted",
   "logged_out",
   "rate_limited",
+  "service_unavailable",
   "unknown",
 ]);
 
@@ -222,7 +230,12 @@ function classifyRefreshError(
   error: unknown,
   now: number,
 ): {
-  outcome: "failed" | "restricted" | "rate_limited" | "unknown";
+  outcome:
+    | "failed"
+    | "restricted"
+    | "rate_limited"
+    | "service_unavailable"
+    | "unknown";
   retryUntil?: number;
   errorCode?: string;
 } {
@@ -234,6 +247,12 @@ function classifyRefreshError(
   }
   if (error.statusCode === 401 || error.statusCode === 403) {
     return { outcome: "failed", errorCode: error.code ?? undefined };
+  }
+  if (
+    error.statusCode === 503 &&
+    error.code === "WECHAT_LOGIN_UNAVAILABLE"
+  ) {
+    return { outcome: "service_unavailable", errorCode: error.code };
   }
   if (error.statusCode === 429) {
     const rawSec = error.details?.retryAfterSeconds;
@@ -414,6 +433,9 @@ export function createH5TabSync(
       if (waitStart.status === "logged_out") return { kind: "logged-out" };
       if (waitStart.status === "restricted") return { kind: "restricted" };
       if (waitStart.status === "failed") return { kind: "failed" };
+      if (waitStart.status === "service_unavailable") {
+        return { kind: "service-unavailable" };
+      }
       if (waitStart.status === "unknown") return { kind: "unknown" };
       if (
         waitStart.status === "rate_limited" &&
@@ -473,6 +495,9 @@ export function createH5TabSync(
         }
         if (current.status === "failed") return { kind: "failed" };
         if (current.status === "restricted") return { kind: "restricted" };
+        if (current.status === "service_unavailable") {
+          return { kind: "service-unavailable" };
+        }
         if (current.status === "unknown") return { kind: "unknown" };
         if (current.status === "rate_limited") {
           return { kind: "rate-limited", retryUntil: current.retryUntil };
@@ -582,6 +607,8 @@ export function createH5TabSync(
             retryUntil: classified.retryUntil,
             error,
           };
+        if (classified.outcome === "service_unavailable")
+          return { kind: "service-unavailable", error };
         if (classified.outcome === "failed") return { kind: "failed", error };
         return { kind: "unknown", error };
       }
@@ -591,12 +618,17 @@ export function createH5TabSync(
   function notifyLogin(credential: H5CredentialResponse) {
     const seq = nextSeq();
     const roundId = defaultId("round");
+    const effectiveLogoutSeq = Math.max(
+      lastLogoutSeq,
+      coordStorage.read()?.logoutSeq ?? 0,
+    );
+    lastLogoutSeq = effectiveLogoutSeq;
     coordStorage.write({
       seq,
       roundId,
       status: "succeeded",
       ownerTabId: tabId,
-      logoutSeq: lastLogoutSeq,
+      logoutSeq: effectiveLogoutSeq,
       updatedAt: now(),
     });
     if (supported) {

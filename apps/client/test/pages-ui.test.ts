@@ -10,9 +10,28 @@ import { createClientRouter } from "../src/router";
 import { useAuthStore } from "../src/stores/auth";
 
 afterEach(() => {
+  localStorage?.clear?.();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
+
+function setupH5SyncGlobals() {
+  vi.stubGlobal("isSecureContext", true);
+  vi.stubGlobal(
+    "BroadcastChannel",
+    class {
+      onmessage: unknown = null;
+      postMessage() {}
+      close() {}
+    },
+  );
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: {
+      request: (_name: string, cb: () => Promise<unknown>) => cb(),
+    },
+  });
+}
 
 describe("页面四态、登录组件与主导航壳", () => {
   it("restoring 期间互斥展示恢复中，绝不误显示游客说明或旧账号信息", async () => {
@@ -26,18 +45,7 @@ describe("页面四态、登录组件与主导航壳", () => {
           }),
       ),
     );
-    vi.stubGlobal("isSecureContext", true);
-    vi.stubGlobal("BroadcastChannel", class {
-      onmessage: unknown = null;
-      postMessage() {}
-      close() {}
-    });
-    Object.defineProperty(navigator, "locks", {
-      configurable: true,
-      value: {
-        request: (_name: string, cb: () => Promise<unknown>) => cb(),
-      },
-    });
+    setupH5SyncGlobals();
 
     const pinia = createPinia();
     setActivePinia(pinia);
@@ -68,12 +76,36 @@ describe("页面四态、登录组件与主导航壳", () => {
     page.unmount();
   });
 
-  it("ProfilePage 完整展示 waiting、authenticated（含存储降级与资料失败重试）与 guest 原因", async () => {
+  it("ProfilePage 完整展示 waiting、authenticated（含资料失败重试）与 guest 原因", async () => {
+    let failMeOnce = true;
+    let failRefreshRateLimit = true;
+
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
+        if (url.endsWith("/auth/refresh")) {
+          if (failRefreshRateLimit) {
+            failRefreshRateLimit = false;
+            return Response.json(
+              {
+                code: "TOO_MANY_REQUESTS",
+                message: "限流",
+                details: { retryAfterSeconds: 25 },
+              },
+              { status: 429 },
+            );
+          }
+          return Response.json(
+            { code: "ACCOUNT_RESTRICTED", message: "账号受限" },
+            { status: 403 },
+          );
+        }
         if (url.endsWith("/auth/me")) {
+          if (failMeOnce) {
+            failMeOnce = false;
+            return Response.json({ message: "服务异常" }, { status: 500 });
+          }
           return Response.json({
             user: { id: "u1", nickname: "川农小禾", status: "active" },
             campus: {
@@ -86,30 +118,13 @@ describe("页面四态、登录组件与主导航壳", () => {
             availability: { teaming: false },
           });
         }
-        if (url.endsWith("/auth/student-profile")) {
-          return Response.json({
-            campusProfile: {
-              name: "张同学",
-              accountNumber: "202400188",
-              enrollmentYear: 2024,
-              source: "sicau-eauth",
-              updatedAt: "2026-10-01T00:00:00.000Z",
-            },
-            campusProfileUnavailable: false,
-            editableProfile: {
-              collegeId: null,
-              major: null,
-              className: null,
-              updatedAt: null,
-            },
-          });
-        }
         if (url.endsWith("/auth/logout")) {
           return new Response(null, { status: 204 });
         }
         return new Response(null, { status: 404 });
       }),
     );
+    setupH5SyncGlobals();
 
     const pinia = createPinia();
     setActivePinia(pinia);
@@ -118,6 +133,16 @@ describe("页面四态、登录组件与主导航壳", () => {
     await router.isReady();
 
     const auth = useAuthStore();
+    // 1. waiting(rate_limit) 真实渲染与提示
+    await auth.restore();
+    const page = mount(ProfilePage, { global: { plugins: [pinia, router] } });
+    await flushPromises();
+    expect(auth.waiting).toBe(true);
+    expect(auth.waitingReason).toBe("rate_limit");
+    expect(page.text()).toContain("请求限流等待中");
+    expect(page.text()).toContain("重试恢复登录");
+
+    // 2. authenticated + /auth/me 首次失败后点击「重新读取账号资料」恢复显示校园身份
     await auth.applySchoolLogin({
       kind: "active",
       user: { id: "u1", nickname: "川农小禾", status: "active" },
@@ -125,24 +150,21 @@ describe("页面四态、登录组件与主导航壳", () => {
       accessExpiresAt: "2099-01-01T00:15:00.000Z",
       sessionExpiresAt: "2099-02-01T00:00:00.000Z",
     });
-
-    const page = mount(ProfilePage, { global: { plugins: [pinia, router] } });
     await flushPromises();
+    expect(auth.authenticated).toBe(true);
     expect(page.text()).toContain("川农小禾");
+    expect(page.text()).toContain("重新读取账号资料");
+
+    const reloadBtn = page
+      .findAll("button")
+      .find((b) => b.text().includes("重新读取账号资料"));
+    expect(reloadBtn).toBeDefined();
+    await reloadBtn!.trigger("click");
+    await flushPromises();
     expect(page.text()).toContain("校园身份已验证");
     expect(page.text()).toContain("••••88");
-    expect(page.text()).toContain("张同学");
-    expect(page.text()).toContain("2024 级");
 
-    // 切换学号明文展示
-    const revealBtn = page
-      .findAll("button")
-      .find((b) => b.text().includes("查看"));
-    expect(revealBtn).toBeDefined();
-    await revealBtn!.trigger("click");
-    expect(page.text()).toContain("202400188");
-
-    // 退出确认后进入 logged_out guest
+    // 3. 退出确认后进入 logged_out guest
     const logoutBtn = page
       .findAll("button")
       .find((b) => b.text().includes("确认退出"));
@@ -151,10 +173,17 @@ describe("页面四态、登录组件与主导航壳", () => {
     await flushPromises();
     expect(auth.guest).toBe(true);
     expect(page.text()).toContain("已退出登录");
+
+    // 4. guest(restricted) 需重登原因展示
+    localStorage.clear();
+    await auth.restore();
+    await flushPromises();
+    expect(auth.guestReason).toBe("restricted");
+    expect(page.text()).toContain("需要重新登录");
     page.unmount();
   });
 
-  it("SchoolLoginForm 支持密码与短信模式切换、说明弹窗与隐藏底栏路由", async () => {
+  it("SchoolLoginForm 支持密码与短信模式切换、说明弹窗打开与隐藏底栏路由", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
@@ -209,13 +238,26 @@ describe("页面四态、登录组件与主导航壳", () => {
     // /login 隐藏底部主导航
     expect(shell.find("nav.hhr-tabbar").exists()).toBe(false);
 
-    // 挂载登录表单并测试密码与短信切换
+    // 挂载登录表单并测试密码与短信切换与说明弹窗
     const formComp = mount(SchoolLoginForm, {
       global: { plugins: [pinia, router] },
     });
     await flushPromises();
     expect(formComp.text()).toContain("密码登录");
     expect(formComp.text()).toContain("短信登录");
+
+    const policyBtn = formComp
+      .findAll("button")
+      .find((b) => b.text().includes("查看完整说明"));
+    expect(policyBtn).toBeDefined();
+    await policyBtn!.trigger("click");
+    await flushPromises();
+    const policyDialog = formComp.find("dialog.hhr-dialog");
+    expect(policyDialog.attributes("open")).toBeDefined();
+    expect(policyDialog.text()).toContain("统一身份认证完整说明内容");
+    expect(formComp.find("dialog h2#school-policy-dialog-title").exists()).toBe(
+      true,
+    );
 
     await formComp.get("#school-password").setValue("my-secret");
     await formComp.get("#school-tab-sms").trigger("click");

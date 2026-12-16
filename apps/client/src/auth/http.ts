@@ -42,7 +42,7 @@ export interface PendingRequest<T> {
 
 export interface HttpClientAuth {
   accessToken(): string | null;
-  refresh(): Promise<string>;
+  refresh(failedAccessToken?: string | null): Promise<string>;
   generation?(): number;
 }
 
@@ -72,8 +72,6 @@ export interface RequestCallOptions {
   withCredentials?: boolean;
   header?: Record<string, string>;
   timeoutMs?: number;
-  /** 仅允许安全读取在 401 续期成功后补发一次，禁止写操作自动重放。 */
-  safeReadRetry?: boolean;
 }
 
 export interface ApiRuntimeConfig {
@@ -292,13 +290,43 @@ export function createAuthHttpClient(
   config: () => ApiRuntimeConfig,
   auth?: HttpClientAuth,
 ) {
-  let inflightRefresh: Promise<string> | null = null;
-  const sharedRefresh = (): Promise<string> | null => {
+  let inflightRefresh: {
+    generation: number | null;
+    failedToken: string;
+    promise: Promise<string>;
+  } | null = null;
+  const sharedRefresh = (
+    failedToken: string,
+    attemptGen: number | null,
+  ): Promise<string> | null => {
     if (!auth) return null;
-    inflightRefresh ??= auth.refresh().finally(() => {
-      inflightRefresh = null;
+    const latestToken = auth.accessToken();
+    const currentGen = auth.generation ? auth.generation() : null;
+    if (
+      latestToken !== null &&
+      latestToken !== failedToken &&
+      (attemptGen === null || currentGen === null || currentGen === attemptGen)
+    ) {
+      return Promise.resolve(latestToken);
+    }
+    if (
+      inflightRefresh &&
+      inflightRefresh.generation === attemptGen &&
+      inflightRefresh.failedToken === failedToken
+    ) {
+      return inflightRefresh.promise;
+    }
+    const promise = auth.refresh(failedToken).finally(() => {
+      if (inflightRefresh?.promise === promise) {
+        inflightRefresh = null;
+      }
     });
-    return inflightRefresh;
+    inflightRefresh = {
+      generation: attemptGen,
+      failedToken,
+      promise,
+    };
+    return promise;
   };
 
   function request<T>(
@@ -432,7 +460,7 @@ export function createAuthHttpClient(
           auth &&
           !retry
         ) {
-          const refreshPromise = sharedRefresh();
+          const refreshPromise = sharedRefresh(token, genAtAttempt);
           if (refreshPromise) {
             try {
               await refreshPromise;
@@ -461,9 +489,7 @@ export function createAuthHttpClient(
               );
               return;
             }
-            const allowSafeRetry =
-              method === "GET" || options?.safeReadRetry === true;
-            if (!allowSafeRetry) {
+            if (method !== "GET") {
               fail(
                 new RequestError(
                   "http",
@@ -538,14 +564,6 @@ export function createAuthHttpClient(
       options?: RequestCallOptions,
     ): PendingRequest<T> {
       return request("PATCH", path, validate, body, options);
-    },
-    delete<T>(
-      path: string,
-      validate: (data: unknown) => data is T,
-      body?: Record<string, unknown>,
-      options?: RequestCallOptions,
-    ): PendingRequest<T> {
-      return request("DELETE", path, validate, body, options);
     },
   };
 }

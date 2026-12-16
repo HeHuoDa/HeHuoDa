@@ -202,6 +202,24 @@ describe("H5 多标签会话协调", () => {
     await tab2.coordinateLogout(async () => {});
     expect(onRemoteLogout).toHaveBeenCalledTimes(1);
 
+    // 退出后，迟到或更低 seq 的刷新成功消息不得复活 tab1 身份
+    const staleChannel = bus.createChannel();
+    staleChannel.postMessage({
+      kind: "refresh-result",
+      seq: 1,
+      roundId: "old-round",
+      senderTabId: "tab-stale",
+      outcome: "succeeded",
+      credential: h5Cred("at-ghost"),
+    });
+    expect(onRemoteRefresh).not.toHaveBeenCalled();
+
+    // notifyLogin 通知其他标签登录且不倒退共享 logoutSeq
+    const beforeLogoutSeq = bus.getStored()!.logoutSeq;
+    tab2.notifyLogin(h5Cred("at-user-b"));
+    expect(onRemoteLogin).toHaveBeenCalledTimes(1);
+    expect(bus.getStored()!.logoutSeq).toBe(beforeLogoutSeq);
+
     // 协调不可用环境降级返回 unsupported，不抛未捕获异常
     const unsupported = createH5TabSync(
       {
@@ -222,10 +240,97 @@ describe("H5 多标签会话协调", () => {
       ).kind,
     ).toBe("unsupported");
 
-    // 429 分类也写入 coordStorage
-    expect(
-      new RequestError("http", "限流", { statusCode: 429 }).statusCode,
-    ).toBe(429);
+    // 429 与轮换前 503 真实写入 coordStorage 且后续标签页正确识别等待原因
+    const rateBus = createTestBus();
+    const rateTab1 = createH5TabSync(
+      {
+        currentAccessToken: () => "at-old",
+        onRemoteRefresh: vi.fn(),
+        onRemoteLogin: vi.fn(),
+        onRemoteLogout: vi.fn(),
+        onRemoteInvalidated: vi.fn(),
+      },
+      {
+        isSecureContext: true,
+        locks: rateBus.locks,
+        createChannel: rateBus.createChannel,
+        coordStorage: rateBus.coordStorage,
+        now: () => 10_000,
+        tabId: "rate-1",
+      },
+    );
+    const rateRes = await rateTab1.coordinateRefresh(
+      async () => {
+        throw new RequestError("http", "限流", {
+          statusCode: 429,
+          code: "TOO_MANY_REQUESTS",
+          details: { retryAfterSeconds: 20 },
+        });
+      },
+      { reason: "retry", failedAccessToken: "at-old" },
+    );
+    expect(rateRes.kind).toBe("rate-limited");
+    expect(rateBus.getStored()?.status).toBe("rate_limited");
+    expect(rateBus.getStored()?.retryUntil).toBe(30_000);
+
+    const svcRes = await rateTab1.coordinateRefresh(
+      async () => {
+        throw new RequestError("http", "维护", {
+          statusCode: 503,
+          code: "WECHAT_LOGIN_UNAVAILABLE",
+        });
+      },
+      { reason: "retry", failedAccessToken: "at-old" },
+    );
+    expect(svcRes.kind).toBe("service-unavailable");
+    expect(rateBus.getStored()?.status).toBe("service_unavailable");
+
+    // 主标签广播迟到超时（另一个标签持锁期间完成并把 succeeded 写入 coordStorage，但 BroadcastChannel 迟到超过 graceMs）-> 返回 unknown
+    const graceBus = createTestBus();
+    const graceTab = createH5TabSync(
+      {
+        currentAccessToken: () => "at-old",
+        onRemoteRefresh: vi.fn(),
+        onRemoteLogin: vi.fn(),
+        onRemoteLogout: vi.fn(),
+        onRemoteInvalidated: vi.fn(),
+      },
+      {
+        isSecureContext: true,
+        locks: graceBus.locks,
+        createChannel: graceBus.createChannel,
+        coordStorage: graceBus.coordStorage,
+        graceMs: 15,
+        tabId: "grace-1",
+      },
+    );
+    let releaseLockHolder!: () => void;
+    const holderDone = graceBus.locks.request("hehuoda:auth:h5", async () => {
+      await new Promise<void>((res) => {
+        releaseLockHolder = res;
+      });
+      graceBus.setStored({
+        seq: 5,
+        roundId: "missing-broadcast",
+        status: "succeeded",
+        ownerTabId: "tab-other",
+        logoutSeq: 0,
+        updatedAt: Date.now(),
+      });
+    });
+    const waitTimeoutPromise = graceTab.coordinateRefresh(
+      async () => h5Cred(),
+      { reason: "retry", failedAccessToken: "at-old" },
+    );
+    await new Promise((r) => setTimeout(r, 5));
+    releaseLockHolder();
+    await holderDone;
+    const timeoutOutcome = await waitTimeoutPromise;
+    expect(timeoutOutcome.kind).toBe("unknown");
+
+    graceTab.dispose();
+    rateTab1.dispose();
+    staleChannel.close();
     tab1.dispose();
     tab2.dispose();
   });

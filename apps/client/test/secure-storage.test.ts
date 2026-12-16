@@ -163,6 +163,40 @@ describe("Android 安全存储 TS 桥接契约", () => {
         1,
       ),
     ).toBeNull();
+
+    // completed 阶段绝不允许混入失败态 status（如 unavailable）
+    expect(
+      verifyBridgeResponse(
+        {
+          ok: true,
+          operation: "write",
+          phase: "completed",
+          status: "unavailable",
+          requestId: "r1",
+          generation: 1,
+        },
+        "write",
+        "r1",
+        1,
+      ),
+    ).toBeNull();
+
+    // failed 阶段绝不允许混入成功态 status（如 cleared）
+    expect(
+      verifyBridgeResponse(
+        {
+          ok: false,
+          operation: "completeLogout",
+          phase: "failed",
+          status: "cleared",
+          requestId: "r1",
+          generation: 1,
+        },
+        "completeLogout",
+        "r1",
+        1,
+      ),
+    ).toBeNull();
   });
 
   it("准确透传 available / empty / unavailable / invalidated 与 stale 状态", async () => {

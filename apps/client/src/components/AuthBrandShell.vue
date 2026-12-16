@@ -2,7 +2,7 @@
 import { ArrowLeft } from "@lucide/vue";
 import { useRouter } from "vue-router";
 import logo from "../../resources/drawable-nodpi/brand.png";
-import { resolveReturnTarget } from "../auth/return-target";
+import { navigateBackSafely } from "../auth/ui-helpers";
 
 const props = withDefaults(
   defineProps<{
@@ -18,16 +18,7 @@ const props = withDefaults(
 const router = useRouter();
 
 function goBack() {
-  const target = resolveReturnTarget(props.returnTo);
-  if (target) {
-    void router.replace(target);
-    return;
-  }
-  if (typeof window !== "undefined" && window.history.length > 1) {
-    router.back();
-    return;
-  }
-  void router.replace("/");
+  navigateBackSafely(router, props.returnTo);
 }
 </script>
 

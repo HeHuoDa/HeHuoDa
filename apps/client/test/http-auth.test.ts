@@ -198,4 +198,105 @@ describe("认证 HTTP 通道与 401 协调", () => {
     expect(refreshCount).toBe(2);
     expect(calls).toHaveLength(3);
   });
+
+  it("并发 401 错峰到达时发现 token 已轮换则直接复用新 token；换代次不复用旧刷新 Promise", async () => {
+    let token = "at-1";
+    const gen = 1;
+    let refreshCount = 0;
+    const seenAuths: string[] = [];
+
+    // 1. 先模拟两个请求都携 at-1 发出；R1 先 401 完成刷新后，R2 的 401 才进入
+    let releaseR2Http!: (res: { statusCode: number; data: unknown }) => void;
+    const transport: HttpTransport = (opt) => {
+      seenAuths.push(opt.headers?.Authorization ?? "");
+      if (opt.headers?.Authorization === "Bearer at-1") {
+        if (seenAuths.length === 2) {
+          return new Promise((resolve) => {
+            releaseR2Http = resolve;
+          });
+        }
+        return Promise.resolve({
+          statusCode: 401,
+          data: { code: "UNAUTHORIZED", message: "过期" },
+        });
+      }
+      return Promise.resolve({ statusCode: 200, data: validProfile });
+    };
+
+    const client = createAuthHttpClient(
+      transport,
+      () => ({ baseUrl: "/api/v1", timeout: 5000 }),
+      {
+        accessToken: () => token,
+        generation: () => gen,
+        refresh: async (failedToken) => {
+          refreshCount += 1;
+          expect(failedToken).toBe("at-1");
+          token = "at-2";
+          return token;
+        },
+      },
+    );
+    const api = createAuthApi(client, client, { h5: false });
+    const p1 = api.profile().promise;
+    const p2 = api.profile().promise;
+    await p1;
+    expect(refreshCount).toBe(1);
+
+    // R1 已完成并清除了 inflightRefresh，此时 R2 才收到迟到的 401，绝不触发第二次 refresh
+    releaseR2Http({
+      statusCode: 401,
+      data: { code: "UNAUTHORIZED", message: "过期" },
+    });
+    const res2 = await p2;
+    expect(res2.user.id).toBe("u1");
+    expect(refreshCount).toBe(1);
+
+    // 2. 换代次时，新代次 401 不得复用旧代次的在途刷新
+    let releaseOldRefresh!: (t: string) => void;
+    let refreshCalls = 0;
+    let curToken = "at-old";
+    let curGen = 1;
+    const genClient = createAuthHttpClient(
+      async (opt) => {
+        if (opt.headers?.Authorization === "Bearer at-old") {
+          return { statusCode: 401, data: { code: "UNAUTHORIZED" } };
+        }
+        if (opt.headers?.Authorization === "Bearer at-b-old") {
+          return { statusCode: 401, data: { code: "UNAUTHORIZED" } };
+        }
+        return { statusCode: 200, data: validProfile };
+      },
+      () => ({ baseUrl: "/api/v1", timeout: 5000 }),
+      {
+        accessToken: () => curToken,
+        generation: () => curGen,
+        refresh: () => {
+          refreshCalls += 1;
+          if (refreshCalls === 1) {
+            return new Promise<string>((r) => {
+              releaseOldRefresh = r;
+            });
+          }
+          curToken = "at-b-new";
+          return Promise.resolve(curToken);
+        },
+      },
+    );
+    const oldReq = genClient.get("/auth/me", (d): d is typeof validProfile =>
+      Boolean(d),
+    );
+    await new Promise((r) => setTimeout(r, 5));
+    // 换号切换至代次 2
+    curGen = 2;
+    curToken = "at-b-old";
+    const newReq = genClient.get("/auth/me", (d): d is typeof validProfile =>
+      Boolean(d),
+    );
+    const newRes = await newReq.promise;
+    expect(newRes.user.id).toBe("u1");
+    expect(refreshCalls).toBe(2);
+    releaseOldRefresh("at-old-2");
+    await expect(oldReq.promise).rejects.toMatchObject({ kind: "cancelled" });
+  });
 });

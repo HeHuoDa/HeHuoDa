@@ -104,7 +104,6 @@ export interface SessionManagerOptions {
   h5?: boolean;
   tabSyncEnv?: H5TabSyncEnv;
   isOffline?: () => boolean;
-  ensureNetworkReady?: () => Promise<void>;
   onDiagnostic?: (event: SessionDiagnosticEvent) => void;
 }
 
@@ -231,8 +230,11 @@ export function createSessionManager(
     state.sessionExpiresAt = null;
   }
 
-  function enterGuest(reason: SessionGuestReason, message: string | null) {
-    advance();
+  function enterGuest(
+    reason: SessionGuestReason,
+    message: string | null,
+  ): number {
+    const nextGen = advance();
     clearMemoryIdentity();
     state.primaryState = "guest";
     state.waitingReason = null;
@@ -241,6 +243,8 @@ export function createSessionManager(
     state.retryAfterSeconds = null;
     state.errorMessage = message;
     state.profileError = null;
+    emitDiagnostic("view_state", now(), `guest:${reason}`, nextGen);
+    return nextGen;
   }
 
   function enterWaiting(
@@ -252,8 +256,8 @@ export function createSessionManager(
       storageErrorCode?: AuthStorageErrorCode | null;
       storageDiagnostic?: string | null;
     } = {},
-  ) {
-    advance();
+  ): number {
+    const nextGen = advance();
     clearMemoryIdentity();
     state.primaryState = "waiting";
     state.waitingReason = reason;
@@ -267,6 +271,8 @@ export function createSessionManager(
       state.storageErrorCode = extra.storageErrorCode ?? "STORAGE_IO_FAILED";
       state.storageDiagnostic = extra.storageDiagnostic ?? null;
     }
+    emitDiagnostic("view_state", now(), `waiting:${reason}`, nextGen);
+    return nextGen;
   }
 
   function applyCredentialsInMemory(
@@ -281,6 +287,7 @@ export function createSessionManager(
     state.retryUntil = null;
     state.retryAfterSeconds = null;
     state.errorMessage = null;
+    emitDiagnostic("view_state", now(), "authenticated", state.generation);
   }
 
   function applyProfile(profile: ProfileResponse) {
@@ -316,13 +323,16 @@ export function createSessionManager(
       );
       if (error instanceof RequestError && error.kind === "http") {
         if (error.statusCode === 403 && error.code === "ACCOUNT_RESTRICTED") {
-          void clearConfirmedSession(at);
-          enterGuest("restricted", "账号当前受限，无法继续操作。");
+          const nextGen = enterGuest(
+            "restricted",
+            "账号当前受限，无法继续操作。",
+          );
+          void clearConfirmedSession(nextGen);
           return "failed";
         }
         if (error.statusCode === 401) {
-          void clearConfirmedSession(at);
-          enterGuest("relogin_required", RELOGIN_MESSAGE);
+          const nextGen = enterGuest("relogin_required", RELOGIN_MESSAGE);
+          void clearConfirmedSession(nextGen);
           return "failed";
         }
       }
@@ -334,10 +344,11 @@ export function createSessionManager(
     }
   }
 
-  async function clearConfirmedSession(at: number): Promise<void> {
-    if (!isH5 && storage.persistent) {
-      await storage.beginLogout(at);
-      await storage.completeLogout(at);
+  async function clearConfirmedSession(targetGen: number): Promise<void> {
+    if (!isH5 && storage.persistent && targetGen === state.generation) {
+      const beginRes = await storage.beginLogout(targetGen);
+      if (beginRes.stale || targetGen !== state.generation) return;
+      await storage.completeLogout(targetGen);
     }
   }
 
@@ -385,7 +396,10 @@ export function createSessionManager(
       )
     : null;
 
-  async function runH5Refresh(at: number): Promise<string> {
+  async function runH5Refresh(
+    at: number,
+    failedToken: string | null = accessToken,
+  ): Promise<string> {
     if (!tabSync) {
       enterGuest("relogin_required", RELOGIN_MESSAGE);
       throw new RequestError("http", RELOGIN_MESSAGE, {
@@ -393,10 +407,9 @@ export function createSessionManager(
         code: "INVALID_REFRESH_TOKEN",
       });
     }
-    const failedAccessToken = accessToken;
     const result = await tabSync.coordinateRefresh(
       () => api.refresh().promise as Promise<H5CredentialResponse>,
-      { reason: "retry", failedAccessToken },
+      { reason: "retry", failedAccessToken: failedToken },
     );
     if (at !== state.generation) {
       throw new RequestError("cancelled", "登录状态已变化，已丢弃过期结果。");
@@ -456,6 +469,16 @@ export function createSessionManager(
         })
       );
     }
+    if (result.kind === "service-unavailable") {
+      enterWaiting("service", "登录服务暂时不可用，请稍后重试。");
+      throw (
+        (result.error as RequestError | undefined) ??
+        new RequestError("http", "登录服务暂时不可用，请稍后重试。", {
+          statusCode: 503,
+          code: "WECHAT_LOGIN_UNAVAILABLE",
+        })
+      );
+    }
     if (result.kind === "unknown") {
       enterGuest(
         "unknown_refresh",
@@ -480,50 +503,57 @@ export function createSessionManager(
     );
   }
 
-  async function runNativeRefresh(at: number): Promise<string> {
-    const readStartedAt = now();
-    const readRes = await storage.read(at);
-    emitDiagnostic("storage_read", readStartedAt, readRes.status, at);
-    if (at !== state.generation || readRes.status === "stale") {
-      throw new RequestError("cancelled", "登录状态已变化，已取消刷新。");
-    }
-    if (readRes.status === "unavailable") {
-      // A: 存储暂障保留密文，不发刷新，进入 waiting(storage)
-      enterWaiting("storage", STORAGE_RETRY_MESSAGE, {
-        storageErrorCode: readRes.errorCode,
-        storageDiagnostic: readRes.diagnostic,
-      });
-      throw new RequestError("config", STORAGE_RETRY_MESSAGE, {
-        code: readRes.errorCode,
-      });
-    }
-    if (readRes.status === "invalidated") {
-      const isInterrupted =
-        readRes.errorCode === "PENDING_ROTATION_INTERRUPTED";
-      state.storageDegraded = readRes.errorCode === "DECRYPT_FAILED";
-      state.storageErrorCode =
-        readRes.errorCode === "DECRYPT_FAILED" ? "DECRYPT_FAILED" : null;
-      state.storageDiagnostic = readRes.diagnostic;
-      enterGuest(
-        isInterrupted ? "pending_rotation" : "relogin_required",
-        isInterrupted
-          ? "上次刷新过程中应用意外中断，为防止凭据重放，请重新登录。"
-          : RELOGIN_MESSAGE,
-      );
-      throw new RequestError("http", RELOGIN_MESSAGE, {
-        statusCode: 401,
-        code: "INVALID_REFRESH_TOKEN",
-      });
-    }
-    if (readRes.status === "empty") {
-      enterGuest(
-        readRes.hadPendingLogout ? "logged_out" : "initial",
-        readRes.hadPendingLogout ? null : RELOGIN_MESSAGE,
-      );
-      throw new RequestError("http", RELOGIN_MESSAGE, {
-        statusCode: 401,
-        code: "INVALID_REFRESH_TOKEN",
-      });
+  async function runNativeRefresh(
+    at: number,
+    prefetchedToken?: string,
+  ): Promise<string> {
+    let refreshToken = prefetchedToken ?? "";
+    if (!prefetchedToken) {
+      const readStartedAt = now();
+      const readRes = await storage.read(at);
+      emitDiagnostic("storage_read", readStartedAt, readRes.status, at);
+      if (at !== state.generation || readRes.status === "stale") {
+        throw new RequestError("cancelled", "登录状态已变化，已取消刷新。");
+      }
+      if (readRes.status === "unavailable") {
+        // A: 存储暂障保留密文，不发刷新，进入 waiting(storage)
+        enterWaiting("storage", STORAGE_RETRY_MESSAGE, {
+          storageErrorCode: readRes.errorCode,
+          storageDiagnostic: readRes.diagnostic,
+        });
+        throw new RequestError("config", STORAGE_RETRY_MESSAGE, {
+          code: readRes.errorCode,
+        });
+      }
+      if (readRes.status === "invalidated") {
+        const isInterrupted =
+          readRes.errorCode === "PENDING_ROTATION_INTERRUPTED";
+        state.storageDegraded = readRes.errorCode === "DECRYPT_FAILED";
+        state.storageErrorCode =
+          readRes.errorCode === "DECRYPT_FAILED" ? "DECRYPT_FAILED" : null;
+        state.storageDiagnostic = readRes.diagnostic;
+        enterGuest(
+          isInterrupted ? "pending_rotation" : "relogin_required",
+          isInterrupted
+            ? "上次刷新过程中应用意外中断，为防止凭据重放，请重新登录。"
+            : RELOGIN_MESSAGE,
+        );
+        throw new RequestError("http", RELOGIN_MESSAGE, {
+          statusCode: 401,
+          code: "INVALID_REFRESH_TOKEN",
+        });
+      }
+      if (readRes.status === "empty") {
+        enterGuest(
+          readRes.hadPendingLogout ? "logged_out" : "initial",
+          readRes.hadPendingLogout ? null : RELOGIN_MESSAGE,
+        );
+        throw new RequestError("http", RELOGIN_MESSAGE, {
+          statusCode: 401,
+          code: "INVALID_REFRESH_TOKEN",
+        });
+      }
+      refreshToken = readRes.token;
     }
 
     if (clearlyOffline()) {
@@ -552,7 +582,7 @@ export function createSessionManager(
     emitDiagnostic("refresh_start", refreshStartedAt, "native", at);
     let credentials: CredentialResponse;
     try {
-      credentials = (await api.refresh(readRes.token).promise) as CredentialResponse;
+      credentials = (await api.refresh(refreshToken).promise) as CredentialResponse;
     } catch (error) {
       if (at !== state.generation) {
         throw new RequestError("cancelled", "登录状态已变化，已丢弃过期结果。");
@@ -574,6 +604,15 @@ export function createSessionManager(
           if (at !== state.generation || abortRes.stale) {
             throw new RequestError("cancelled", "登录状态已变化。");
           }
+          if (!abortRes.ok) {
+            enterWaiting("storage", STORAGE_RETRY_MESSAGE, {
+              storageErrorCode: abortRes.errorCode ?? "STORAGE_IO_FAILED",
+              storageDiagnostic: abortRes.diagnostic,
+            });
+            throw new RequestError("config", STORAGE_RETRY_MESSAGE, {
+              code: abortRes.errorCode ?? "STORAGE_IO_FAILED",
+            });
+          }
           const seconds = detailNumber(error, "retryAfterSeconds") ?? 30;
           enterWaiting(
             "rate_limit",
@@ -592,6 +631,15 @@ export function createSessionManager(
           const abortRes = await storage.abortRefresh(roundId, false, at);
           if (at !== state.generation || abortRes.stale) {
             throw new RequestError("cancelled", "登录状态已变化。");
+          }
+          if (!abortRes.ok) {
+            enterWaiting("storage", STORAGE_RETRY_MESSAGE, {
+              storageErrorCode: abortRes.errorCode ?? "STORAGE_IO_FAILED",
+              storageDiagnostic: abortRes.diagnostic,
+            });
+            throw new RequestError("config", STORAGE_RETRY_MESSAGE, {
+              code: abortRes.errorCode ?? "STORAGE_IO_FAILED",
+            });
           }
           enterWaiting("service", "登录服务暂时不可用，请稍后重试。");
           throw error;
@@ -667,16 +715,30 @@ export function createSessionManager(
   /**
    * 同步建立单飞刷新占位（位于第一次异步读取之前），按代次合并并发 401 与恢复请求。
    */
-  function refresh(): Promise<string> {
+  function refresh(
+    failedAccessToken?: string | null,
+    prefetchedToken?: string,
+  ): Promise<string> {
+    const activeToken = currentAccessToken();
+    if (
+      failedAccessToken &&
+      activeToken !== null &&
+      activeToken !== failedAccessToken
+    ) {
+      return Promise.resolve(activeToken);
+    }
     if (inflightRefresh) return inflightRefresh;
     const at = state.generation;
+    const snapshotToken = failedAccessToken ?? accessToken;
     const task = (async () => {
       // 推迟到微任务执行，确保 inflightRefresh 在第一次 await 之前就对所有同步/并发调用可见
       await Promise.resolve();
       if (at !== state.generation) {
         throw new RequestError("cancelled", "登录状态已变化，已取消刷新。");
       }
-      return isH5 ? runH5Refresh(at) : runNativeRefresh(at);
+      return isH5
+        ? runH5Refresh(at, snapshotToken)
+        : runNativeRefresh(at, prefetchedToken);
     })();
     const tracked = task.finally(() => {
       if (inflightRefresh === tracked) {
@@ -782,6 +844,10 @@ export function createSessionManager(
           enterGuest("logged_out", null);
           return;
         }
+        if (result.kind === "service-unavailable") {
+          enterWaiting("service", "登录服务暂时不可用，请稍后重试。");
+          return;
+        }
         if (result.kind === "unknown") {
           enterGuest("unknown_refresh", "登录刷新结果未确认，请重新登录。");
           return;
@@ -795,17 +861,10 @@ export function createSessionManager(
       return;
     }
 
-    if (options.ensureNetworkReady) {
-      try {
-        await options.ensureNetworkReady();
-      } catch {
-        // 网络探测异常不阻断启动
-      }
-      if (at !== state.generation) return;
-    }
-
     // 先检查未决退出/未决轮换及安全存储可用性，再决定是否发刷新
+    const readStartedAt = now();
     const readRes = await storage.read(at);
+    emitDiagnostic("storage_read", readStartedAt, readRes.status, at);
     if (at !== state.generation || readRes.status === "stale") return;
 
     if (readRes.status === "empty") {
@@ -845,7 +904,7 @@ export function createSessionManager(
     }
 
     try {
-      await refresh();
+      await refresh(undefined, readRes.token);
       if (at === state.generation && currentAccessToken() !== null) {
         await loadProfile(at);
       }
@@ -874,6 +933,12 @@ export function createSessionManager(
       state.retryUntil !== null &&
       now() < state.retryUntil
     ) {
+      const remaining = Math.max(
+        1,
+        Math.ceil((state.retryUntil - now()) / 1000),
+      );
+      state.retryAfterSeconds = remaining;
+      state.errorMessage = `请求过于频繁，请 ${remaining} 秒后再试。`;
       return;
     }
     await restore();
@@ -902,7 +967,8 @@ export function createSessionManager(
     const startedAt = now();
     const hadSession =
       state.primaryState === "authenticated" ||
-      state.primaryState === "waiting";
+      state.primaryState === "waiting" ||
+      state.primaryState === "restoring";
     const bearerToken = accessToken;
 
     // 1. 立即隔离旧请求与私密动作
@@ -1037,14 +1103,20 @@ export function createSessionManager(
       }
       if (error instanceof RequestError && error.kind === "http") {
         if (error.statusCode === 403 && error.code === "ACCOUNT_RESTRICTED") {
-          void clearConfirmedSession(at);
-          enterGuest("restricted", "账号当前受限，无法继续操作。");
+          const nextGen = enterGuest(
+            "restricted",
+            "账号当前受限，无法继续操作。",
+          );
+          void clearConfirmedSession(nextGen);
         } else if (
           error.statusCode === 401 &&
           error.code !== "SESSION_REFRESHED_RESUBMIT"
         ) {
-          void clearConfirmedSession(at);
-          enterGuest("relogin_required", authFailureMessage(error));
+          const nextGen = enterGuest(
+            "relogin_required",
+            authFailureMessage(error),
+          );
+          void clearConfirmedSession(nextGen);
         }
       }
       throw error;
@@ -1057,9 +1129,8 @@ export function createSessionManager(
     }
     const expires = Date.parse(state.sessionExpiresAt);
     if (!Number.isFinite(expires) || expires > current) return false;
-    const at = state.generation;
-    void clearConfirmedSession(at);
-    enterGuest("expired", "登录已过期，请重新使用学校账号登录。");
+    const nextGen = enterGuest("expired", "登录已过期，请重新使用学校账号登录。");
+    void clearConfirmedSession(nextGen);
     return true;
   }
 

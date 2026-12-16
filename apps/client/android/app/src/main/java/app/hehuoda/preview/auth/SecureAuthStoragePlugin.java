@@ -5,6 +5,7 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * 异步原生安全存储 Capacitor 插件：暴露串行、核验后的 Keystore 凭据操作给会话层。
@@ -35,7 +36,7 @@ public class SecureAuthStoragePlugin extends Plugin {
         if (requestId == null) return;
         long generation = readGeneration(call);
         if (generation < 0) return;
-        engine.read(requestId, generation, result -> resolveResult(call, result));
+        runWithEngine(call, current -> current.read(requestId, generation, result -> resolveResult(call, result)));
     }
 
     @PluginMethod
@@ -49,7 +50,7 @@ public class SecureAuthStoragePlugin extends Plugin {
             call.reject("Missing token", "STORAGE_IO_FAILED");
             return;
         }
-        engine.write(token, requestId, generation, result -> resolveResult(call, result));
+        runWithEngine(call, current -> current.write(token, requestId, generation, result -> resolveResult(call, result)));
     }
 
     @PluginMethod
@@ -63,7 +64,7 @@ public class SecureAuthStoragePlugin extends Plugin {
             call.reject("Missing roundId", "STORAGE_IO_FAILED");
             return;
         }
-        engine.beginRefresh(roundId, requestId, generation, result -> resolveResult(call, result));
+        runWithEngine(call, current -> current.beginRefresh(roundId, requestId, generation, result -> resolveResult(call, result)));
     }
 
     @PluginMethod
@@ -78,7 +79,7 @@ public class SecureAuthStoragePlugin extends Plugin {
             call.reject("Missing token or roundId", "STORAGE_IO_FAILED");
             return;
         }
-        engine.commitRefresh(token, roundId, requestId, generation, result -> resolveResult(call, result));
+        runWithEngine(call, current -> current.commitRefresh(token, roundId, requestId, generation, result -> resolveResult(call, result)));
     }
 
     @PluginMethod
@@ -93,7 +94,7 @@ public class SecureAuthStoragePlugin extends Plugin {
             call.reject("Missing roundId", "STORAGE_IO_FAILED");
             return;
         }
-        engine.abortRefresh(roundId, resultUnknown, requestId, generation, result -> resolveResult(call, result));
+        runWithEngine(call, current -> current.abortRefresh(roundId, resultUnknown, requestId, generation, result -> resolveResult(call, result)));
     }
 
     @PluginMethod
@@ -102,7 +103,7 @@ public class SecureAuthStoragePlugin extends Plugin {
         if (requestId == null) return;
         long generation = readGeneration(call);
         if (generation < 0) return;
-        engine.beginLogout(requestId, generation, result -> resolveResult(call, result));
+        runWithEngine(call, current -> current.beginLogout(requestId, generation, result -> resolveResult(call, result)));
     }
 
     @PluginMethod
@@ -111,7 +112,7 @@ public class SecureAuthStoragePlugin extends Plugin {
         if (requestId == null) return;
         long generation = readGeneration(call);
         if (generation < 0) return;
-        engine.completeLogout(requestId, generation, result -> resolveResult(call, result));
+        runWithEngine(call, current -> current.completeLogout(requestId, generation, result -> resolveResult(call, result)));
     }
 
     @PluginMethod
@@ -120,7 +121,24 @@ public class SecureAuthStoragePlugin extends Plugin {
         if (requestId == null) return;
         long generation = readGeneration(call);
         if (generation < 0) return;
-        engine.invalidateGeneration(requestId, generation, result -> resolveResult(call, result));
+        runWithEngine(call, current -> current.invalidateGeneration(requestId, generation, result -> resolveResult(call, result)));
+    }
+
+    private interface EngineAction {
+        void run(AuthStorageEngine current);
+    }
+
+    private void runWithEngine(PluginCall call, EngineAction action) {
+        AuthStorageEngine current = engine;
+        if (current == null) {
+            call.reject("Storage engine unavailable", "STORAGE_IO_FAILED");
+            return;
+        }
+        try {
+            action.run(current);
+        } catch (RejectedExecutionException e) {
+            call.reject("Storage engine shut down", "STORAGE_IO_FAILED");
+        }
     }
 
     private String requireRequestId(PluginCall call) {

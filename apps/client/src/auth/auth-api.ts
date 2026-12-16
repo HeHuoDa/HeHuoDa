@@ -11,8 +11,6 @@ import type {
   SchoolLoginSmsSubmit,
   SchoolLoginSubmit,
   SchoolLoginTransaction,
-  StudentProfileResponse,
-  UpdateStudentProfileRequest,
 } from "@hehuoda/api-types";
 import { createAuthHttpClient, type PendingRequest } from "./http";
 
@@ -163,32 +161,6 @@ export function isProfileResponse(v: unknown): v is ProfileResponse {
   );
 }
 
-export function isStudentProfileResponse(
-  v: unknown,
-): v is StudentProfileResponse {
-  if (!isObject(v) || typeof v.campusProfileUnavailable !== "boolean") {
-    return false;
-  }
-  const campusValid =
-    v.campusProfile === null ||
-    (isObject(v.campusProfile) &&
-      isNonEmptyText(v.campusProfile.name) &&
-      isNonEmptyText(v.campusProfile.accountNumber) &&
-      (v.campusProfile.enrollmentYear === null ||
-        (typeof v.campusProfile.enrollmentYear === "number" &&
-          Number.isInteger(v.campusProfile.enrollmentYear))) &&
-      isNonEmptyText(v.campusProfile.source) &&
-      isIsoDate(v.campusProfile.updatedAt));
-  const editableValid =
-    isObject(v.editableProfile) &&
-    isNullableText(v.editableProfile.collegeId) &&
-    isNullableText(v.editableProfile.major) &&
-    isNullableText(v.editableProfile.className) &&
-    (v.editableProfile.updatedAt === null ||
-      isIsoDate(v.editableProfile.updatedAt));
-  return campusValid && editableValid;
-}
-
 function acceptsNoContent(data: unknown): data is unknown {
   void data;
   return true;
@@ -211,10 +183,6 @@ export interface AuthSessionApi {
   logout(accessToken?: string): PendingRequest<unknown>;
   profile(): PendingRequest<ProfileResponse>;
   updateNickname(nickname: string): PendingRequest<ProfileResponse>;
-  studentProfile(): PendingRequest<StudentProfileResponse>;
-  updateStudentProfile(
-    body: UpdateStudentProfileRequest,
-  ): PendingRequest<StudentProfileResponse>;
 }
 
 export function createAuthApi(
@@ -336,23 +304,6 @@ export function createAuthApi(
         return authed.patch("/auth/me", { nickname }, isProfileResponse);
       }
       return authed.post("/auth/me", { nickname }, isProfileResponse);
-    },
-    studentProfile() {
-      return authed.get("/auth/student-profile", isStudentProfileResponse);
-    },
-    updateStudentProfile(body: UpdateStudentProfileRequest) {
-      if (isH5()) {
-        return authed.patch(
-          "/auth/student-profile",
-          { ...body },
-          isStudentProfileResponse,
-        );
-      }
-      return authed.post(
-        "/auth/student-profile",
-        { ...body },
-        isStudentProfileResponse,
-      );
     },
   };
 }
