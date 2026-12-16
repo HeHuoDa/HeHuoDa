@@ -144,8 +144,14 @@ public class SourceUrlPolicyTest {
         assertFalse(SourceUrlPolicy.resolveNext("https://example.org/news/article.htm", "https:relative", null).allowed);
         assertFalse(SourceUrlPolicy.resolveNext("https://example.org/news/article.htm", "///example.org/path", null).allowed);
 
-        assertTrue(SourceReaderActivity.isMainDocumentSslFailure(
+        assertFalse(SourceReaderActivity.isMainDocumentSslFailure(
                 false, "https://cdn.other.org/img.png", "https://example.org/a", "https://example.org/a"));
+        assertTrue(SourceReaderActivity.isMainDocumentSslFailure(
+                false, "https://example.org/a", "https://example.org/a", "https://example.org/a"));
+        assertTrue(SourceReaderActivity.isMainDocumentSslFailure(
+                false, null, "https://example.org/a", "https://example.org/a"));
+        assertFalse(SourceReaderActivity.isMainDocumentSslFailure(
+                true, null, "https://example.org/a", "https://example.org/a"));
         assertTrue(SourceReaderActivity.isMainDocumentSslFailure(
                 true, "https://EXAMPLE.ORG:443/a#top", "https://example.org/a", "https://example.org/a"));
         assertFalse(SourceReaderActivity.isMainDocumentSslFailure(

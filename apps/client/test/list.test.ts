@@ -482,7 +482,7 @@ it("保留未知查询参数、清理 page=1 脏 URL、刷新不隐藏已有列�
   );
 
   const router = createClientRouter(createMemoryHistory());
-  await router.push("/home?category=legacy&eligible=all&status=bad&from=share");
+  await router.push("/home?category=legacy&eligible=all&status=bad&page=1&from=share");
   await router.isReady();
   const app = mount(RouterView, {
     global: { plugins: [createPinia(), router] },
@@ -492,6 +492,7 @@ it("保留未知查询参数、清理 page=1 脏 URL、刷新不隐藏已有列�
   expect(router.currentRoute.value.query.category).toBeUndefined();
   expect(router.currentRoute.value.query.eligible).toBeUndefined();
   expect(router.currentRoute.value.query.status).toBeUndefined();
+  expect(router.currentRoute.value.query.page).toBeUndefined();
   expect(router.currentRoute.value.query.from).toBe("share");
 
   // 刷新期间保留现有列表并展示刷新提示，筛选后仍保留未知参数 from=share

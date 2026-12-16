@@ -56,6 +56,8 @@ public class SourceReaderActivity extends AppCompatActivity {
 
     private String originalValidatedUrl = "";
     private String currentValidatedUrl = "";
+    private String committedValidatedUrl = "";
+    private String committedHostname = "";
     private String pendingFailedUrl = "";
     private boolean hasLoadError = false;
     private boolean hasCommittedMainPage = false;
@@ -77,6 +79,8 @@ public class SourceReaderActivity extends AppCompatActivity {
         }
         originalValidatedUrl = initial.url;
         currentValidatedUrl = initial.url;
+        committedValidatedUrl = initial.url;
+        committedHostname = initial.hostname;
         pendingFailedUrl = initial.url;
 
         bindViews(rawTitle, initial.hostname);
@@ -142,7 +146,7 @@ public class SourceReaderActivity extends AppCompatActivity {
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
-                if (newProgress >= 100) {
+                if (hasLoadError || newProgress >= 100) {
                     progressBar.setVisibility(View.GONE);
                 } else {
                     progressBar.setVisibility(View.VISIBLE);
@@ -176,9 +180,14 @@ public class SourceReaderActivity extends AppCompatActivity {
                 Set<String> chain = request.isRedirect() ? redirectChain : null;
                 SourceUrlPolicy.ValidationResult check = SourceUrlPolicy.resolveNext(currentValidatedUrl, target, chain);
                 if (!check.allowed) {
+                    redirectChain.clear();
+                    progressBar.setVisibility(View.GONE);
                     if (!hasCommittedMainPage) {
                         showErrorState("链接已拦截", check.message);
                     } else {
+                        currentValidatedUrl = committedValidatedUrl;
+                        pendingFailedUrl = committedValidatedUrl;
+                        hostView.setText(committedHostname);
                         showBanner(check.message);
                     }
                     return true;
@@ -239,6 +248,8 @@ public class SourceReaderActivity extends AppCompatActivity {
                         return;
                     }
                     currentValidatedUrl = check.url;
+                    committedValidatedUrl = check.url;
+                    committedHostname = check.hostname;
                     pendingFailedUrl = check.url;
                     hostView.setText(check.hostname);
                 }
@@ -257,6 +268,8 @@ public class SourceReaderActivity extends AppCompatActivity {
                     }
                     hasCommittedMainPage = true;
                     currentValidatedUrl = check.url;
+                    committedValidatedUrl = check.url;
+                    committedHostname = check.hostname;
                     pendingFailedUrl = check.url;
                     hostView.setText(check.hostname);
                     errorPanel.setVisibility(View.GONE);
@@ -344,8 +357,9 @@ public class SourceReaderActivity extends AppCompatActivity {
             @Nullable String currentUrl,
             @Nullable String activeWebUrl
     ) {
-        if (!committed) return true;
-        if (sslErrorUrl == null || sslErrorUrl.isEmpty()) return false;
+        if (sslErrorUrl == null || sslErrorUrl.isEmpty()) {
+            return !committed;
+        }
         String sslKey = stripFragment(SourceUrlPolicy.canonicalLoopKey(sslErrorUrl));
         if (currentUrl != null && !currentUrl.isEmpty()
                 && sslKey.equals(stripFragment(SourceUrlPolicy.canonicalLoopKey(currentUrl)))) {
