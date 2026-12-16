@@ -3,15 +3,17 @@ import { afterEach, expect, it, vi } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import { createMemoryHistory, RouterView } from "vue-router";
+import type { CompetitionDetail } from "@hehuoda/api-types";
 
 const readerOpen = vi.hoisted(() => vi.fn());
+const capacitorGet = vi.hoisted(() => vi.fn());
 vi.mock("@capacitor/core", () => ({
-  CapacitorHttp: { get: vi.fn() },
+  CapacitorHttp: { get: capacitorGet },
   Capacitor: { isNativePlatform: () => false, getPlatform: () => "web" },
   registerPlugin: () => ({ open: readerOpen }),
 }));
 
-function detailWithUrl(url: string) {
+function detailWithUrl(url: string): CompetitionDetail {
   return {
     id: "c-src",
     name: "原文测试赛",
@@ -58,6 +60,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   readerOpen.mockReset();
+  capacitorGet.mockReset();
 });
 
 it("H5 合法非川农 HTTPS 原文使用断开 opener 的新标签打开，且始终提供独立复制与手动复制回退", async () => {
@@ -156,5 +159,54 @@ it("Android 阅读器打不开时仍保持独立复制可用，且兼容 pages/s
   expect(app.find(".source-actions button:last-child").text()).toContain(
     "复制官方链接",
   );
+  app.unmount();
+});
+
+it("openValidatedSource 在 noopener 返回 null 时不误报拦截，Android 补充文件打不开可独立复制该链接", async () => {
+  const { openValidatedSource } = await import("../src/source-actions");
+  const openSpy = vi.fn(() => null);
+  vi.stubGlobal("window", { open: openSpy });
+  const h5Res = await openValidatedSource("https://example.org/notice.htm");
+  expect(h5Res.status).toBe("opened");
+  expect(openSpy).toHaveBeenCalledWith(
+    "https://example.org/notice.htm",
+    "_blank",
+    "noopener,noreferrer",
+  );
+
+  vi.unstubAllGlobals();
+  vi.stubEnv("MODE", "android");
+  vi.stubEnv("VITE_PREVIEW_API_BASE", "https://test.example.org/api/v1");
+  const { createClientRouter } = await import("../src/router");
+  const detail = detailWithUrl("https://example.org/main.htm");
+  const extraUrl = "https://other.edu.cn/attachment.pdf";
+  detail.notices.push({
+    id: "n-extra",
+    title: "补充附件",
+    publisher: "协办方",
+    kind: "supplement" as const,
+    url: extraUrl,
+    publishedAt: "2026-12-01T00:00:00Z",
+    checkedAt: "2026-12-15T00:00:00Z",
+  });
+  capacitorGet.mockResolvedValue({ status: 200, data: detail });
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  readerOpen.mockRejectedValueOnce(new Error("blocked"));
+
+  const router = createClientRouter(createMemoryHistory());
+  await router.push("/home/competitions/c-src");
+  await router.isReady();
+  const app = mount(RouterView, {
+    global: { plugins: [createPinia(), router] },
+  });
+  await flushPromises();
+
+  await app.get("button.extra-link").trigger("click");
+  await flushPromises();
+  expect(app.text()).toContain("暂时无法打开内置原文阅读器");
+  await app.get("button.inline-copy-btn").trigger("click");
+  await flushPromises();
+  expect(writeText).toHaveBeenCalledWith(extraUrl);
   app.unmount();
 });

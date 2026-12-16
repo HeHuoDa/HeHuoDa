@@ -86,7 +86,10 @@ function pump() {
         if (!visible || currentGen !== gen || !rows.includes(row)) return;
         row.detail = data;
         row.status = "ready";
-        recovery.disarm();
+        row.networkError = false;
+        if (!rows.some((r) => r.status === "error" && r.networkError)) {
+          recovery.disarm();
+        }
       } catch (error) {
         if (!visible || currentGen !== gen || !rows.includes(row)) return;
         if (error instanceof PublicRequestError && error.kind === "cancelled") {
@@ -142,6 +145,9 @@ function syncRows() {
       },
   );
   rows.splice(0, rows.length, ...nextRows);
+  if (!rows.some((r) => r.status === "error" && r.networkError)) {
+    recovery.disarm();
+  }
   pump();
 }
 
@@ -235,7 +241,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="shell">
-    <header id="top" ref="top" tabindex="-1">
+    <header id="top" ref="top" class="hhr-compact-header" tabindex="-1">
       <button type="button" class="back-btn" @click="goBack">
         <ArrowLeft :size="18" aria-hidden="true" />
         <span>返回</span>
@@ -297,16 +303,23 @@ onBeforeUnmount(() => {
 
           <div v-else-if="row.status === 'error'" role="alert">
             <h2 class="fav-title">
-              {{ offline ? "设备未连接网络" : "暂时无法加载比赛" }}
+              {{
+                offline && row.networkError
+                  ? "设备未连接网络"
+                  : "暂时无法加载比赛"
+              }}
             </h2>
             <p class="fav-sub">
               {{
-                offline
+                offline && row.networkError
                   ? "当前设备未连接网络，恢复联网后将自动重试。"
                   : row.error
               }}
             </p>
-            <p v-if="!offline && row.requestId" class="hhr-error-detail">
+            <p
+              v-if="!(offline && row.networkError) && row.requestId"
+              class="hhr-error-detail"
+            >
               请求编号：{{ row.requestId }}
             </p>
           </div>
@@ -324,7 +337,8 @@ onBeforeUnmount(() => {
             </button>
             <button
               v-else-if="
-                row.status === 'missing' || (row.status === 'error' && !offline)
+                row.status === 'missing' ||
+                (row.status === 'error' && !(offline && row.networkError))
               "
               type="button"
               class="hhr-btn hhr-btn--secondary"

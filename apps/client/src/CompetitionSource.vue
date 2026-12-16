@@ -72,7 +72,7 @@ function goBack() {
 
 <template>
   <div class="shell">
-    <header>
+    <header class="hhr-compact-header">
       <button type="button" class="back-btn" @click="goBack">
         <ArrowLeft :size="18" aria-hidden="true" />
         <span>返回</span>

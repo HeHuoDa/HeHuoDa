@@ -121,5 +121,34 @@ public class SourceUrlPolicyTest {
         );
         assertFalse(res.allowed);
         assertEquals("redirect-loop", res.reason);
+
+        Set<String> mixedCaseChain = new HashSet<>(Arrays.asList("https://EXAMPLE.ORG:443/a"));
+        SourceUrlPolicy.ValidationResult caseLoop = SourceUrlPolicy.resolveNext(
+                "https://example.org/b",
+                "https://example.org/a",
+                mixedCaseChain
+        );
+        assertFalse(caseLoop.allowed);
+        assertEquals("redirect-loop", caseLoop.reason);
+    }
+
+    @Test
+    public void alignsEdgeCasesWithTypeScriptAndMainDocSslCheck() {
+        SourceUrlPolicy.ValidationResult idn = SourceUrlPolicy.resolvePublicUrl("https://川农.中国/notice");
+        assertTrue(idn.allowed);
+        assertTrue(idn.hostname.startsWith("xn--"));
+
+        assertTrue(SourceUrlPolicy.resolvePublicUrl("https://example.org:000443/a").allowed);
+        assertFalse(SourceUrlPolicy.resolvePublicUrl("https://example.org:999999/a").allowed);
+        assertFalse(SourceUrlPolicy.resolvePublicUrl("https:///example.org/path").allowed);
+        assertFalse(SourceUrlPolicy.resolveNext("https://example.org/news/article.htm", "https:relative", null).allowed);
+        assertFalse(SourceUrlPolicy.resolveNext("https://example.org/news/article.htm", "///example.org/path", null).allowed);
+
+        assertTrue(SourceReaderActivity.isMainDocumentSslFailure(
+                false, "https://cdn.other.org/img.png", "https://example.org/a", "https://example.org/a"));
+        assertTrue(SourceReaderActivity.isMainDocumentSslFailure(
+                true, "https://EXAMPLE.ORG:443/a#top", "https://example.org/a", "https://example.org/a"));
+        assertFalse(SourceReaderActivity.isMainDocumentSslFailure(
+                true, "https://tracker.thirdparty.net/stat.js", "https://example.org/a", "https://example.org/a"));
     }
 }

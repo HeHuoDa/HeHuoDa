@@ -57,9 +57,8 @@ export function createClientRouter(
         component: CompetitionSource,
       },
     ],
-    scrollBehavior(_to, _from, savedPosition) {
-      bindRouterHistoryTracker(routerRef).recordSavedPosition(savedPosition);
-      // 异步列表与详情在内容渲染完成后由 navigation-history 恢复滚动位置，避免加载态高度截断滚动。
+    scrollBehavior() {
+      // 禁用原生自动恢复并交由 navigation-history 在异步内容就绪后恢复滚动位置。
       return false;
     },
   });

@@ -113,7 +113,7 @@ export function createDetailLoader() {
     if (!isVisible) cancel();
   }
 
-  function bindAutoRecovery(): () => void {
+  function bindAutoRecovery(onRecover?: () => Promise<void> | void): () => void {
     const onNet = () => {
       offline.value =
         typeof navigator !== "undefined" ? navigator.onLine === false : false;
@@ -126,7 +126,7 @@ export function createDetailLoader() {
       onNet();
       if (!visible || status.value === "loading" || !activeId) return;
       recovery.trigger(generation, () => {
-        void load(activeId);
+        void (onRecover ? onRecover() : load(activeId));
       });
     });
     return () => {

@@ -414,6 +414,8 @@ onBeforeUnmount(scheduler.dispose);
 .search-clear {
   min-width: 36px;
   min-height: 40px;
+  padding: 0;
+  justify-content: center;
   border: 0;
   background: transparent;
   color: var(--hhr-color-muted);
@@ -446,7 +448,7 @@ onBeforeUnmount(scheduler.dispose);
   align-items: center;
   gap: 6px;
   overflow-x: auto;
-  padding: 2px 0;
+  padding: 6px 0;
   scrollbar-width: none;
 }
 

@@ -25,7 +25,6 @@ export interface HistoryTracker {
   peekPendingScroll(): PendingRestore | null;
   canGoBack(): boolean;
   attach(router: Router): void;
-  recordSavedPosition(pos: { left: number; top: number } | null): void;
   dispose(): void;
 }
 
@@ -41,9 +40,9 @@ export function createHistoryTracker(): HistoryTracker {
     | { type: "pop"; delta: number }
     | null = null;
   let pendingRestore: PendingRestore | null = null;
-  let lastRouterSavedPosition: { left: number; top: number } | null = null;
   let removeHistoryListener: (() => void) | null = null;
   let removeScrollListener: (() => void) | null = null;
+  let prevScrollRestoration: History["scrollRestoration"] | null = null;
 
   const keyOf = (slot: number, fullPath: string) => `${slot}:${fullPath}`;
   const currentKey = () => keyOf(stack[stackIndex] ?? 0, currentFullPath);
@@ -74,6 +73,18 @@ export function createHistoryTracker(): HistoryTracker {
 
   function attach(router: Router) {
     currentFullPath = router.currentRoute.value.fullPath || "/";
+    if (
+      typeof window !== "undefined" &&
+      window.history &&
+      "scrollRestoration" in window.history
+    ) {
+      try {
+        prevScrollRestoration = window.history.scrollRestoration;
+        window.history.scrollRestoration = "manual";
+      } catch {
+        prevScrollRestoration = null;
+      }
+    }
     const history = router.options.history;
     removeHistoryListener = history.listen((_to, _from, info) => {
       captureWindowScroll();
@@ -107,7 +118,6 @@ export function createHistoryTracker(): HistoryTracker {
         currentFullPath = to.fullPath;
         pendingRestore = null;
         pendingNav = null;
-        lastRouterSavedPosition = null;
         return;
       }
       if (pendingNav?.type === "pop") {
@@ -118,20 +128,15 @@ export function createHistoryTracker(): HistoryTracker {
         const saved = entries.get(key);
         if (saved) {
           pendingRestore = { key, ...saved };
-        } else if (lastRouterSavedPosition) {
-          pendingRestore = {
-            key,
-            scrollX: lastRouterSavedPosition.left,
-            scrollY: lastRouterSavedPosition.top,
-          };
         } else {
           pendingRestore = { key, scrollX: 0, scrollY: 0 };
         }
       } else if (pendingNav?.type === "replace") {
         const oldKey = currentKey();
-        const prev = entries.get(oldKey);
+        if (oldKey !== keyOf(stack[stackIndex] ?? 0, to.fullPath)) {
+          entries.delete(oldKey);
+        }
         currentFullPath = to.fullPath;
-        if (prev) setEntry(currentKey(), prev);
         pendingRestore = null;
       } else {
         stack.splice(stackIndex + 1);
@@ -141,7 +146,6 @@ export function createHistoryTracker(): HistoryTracker {
         currentFullPath = to.fullPath;
         pendingRestore = null;
       }
-      lastRouterSavedPosition = null;
       pendingNav = null;
     });
 
@@ -182,14 +186,24 @@ export function createHistoryTracker(): HistoryTracker {
       return stackIndex > 0;
     },
     attach,
-    recordSavedPosition(pos) {
-      lastRouterSavedPosition = pos;
-    },
     dispose() {
       removeHistoryListener?.();
       removeHistoryListener = null;
       removeScrollListener?.();
       removeScrollListener = null;
+      if (
+        prevScrollRestoration !== null &&
+        typeof window !== "undefined" &&
+        window.history &&
+        "scrollRestoration" in window.history
+      ) {
+        try {
+          window.history.scrollRestoration = prevScrollRestoration;
+        } catch {
+          // 忽略只读环境
+        }
+        prevScrollRestoration = null;
+      }
     },
   };
 }

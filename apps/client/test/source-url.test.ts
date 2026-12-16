@@ -139,4 +139,19 @@ describe("公开原文地址校验（ADR 0011 第 2 节）", () => {
     );
     expect(res).toMatchObject({ ok: false, reason: "redirect-loop" });
   });
+
+  it("对齐 Java 边界规则：IDN、:000443 与非法斜杠/Scheme-relative", () => {
+    const idn = resolvePublicSourceUrl("https://川农.中国/notice");
+    expect(idn).not.toBeNull();
+    expect(idn?.hostname.startsWith("xn--")).toBe(true);
+
+    expect(resolvePublicSourceUrl("https://example.org:000443/a")).not.toBeNull();
+    expect(resolvePublicSourceUrl("https:///example.org/path")).toBeNull();
+    expect(
+      resolveNextSourceUrl("https://example.org/news/article.htm", "https:relative"),
+    ).toMatchObject({ ok: false });
+    expect(
+      resolveNextSourceUrl("https://example.org/news/article.htm", "///example.org/path"),
+    ).toMatchObject({ ok: false });
+  });
 });

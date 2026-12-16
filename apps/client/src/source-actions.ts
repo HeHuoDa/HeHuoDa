@@ -129,9 +129,16 @@ export async function openValidatedSource(
     }
   }
   if (typeof window !== "undefined" && typeof window.open === "function") {
-    const win = window.open(source.url, "_blank", "noopener,noreferrer");
-    if (win) {
+    try {
+      // 带 noopener 时浏览器按 HTML 规范返回 null，不能以此判定失败。
+      window.open(source.url, "_blank", "noopener,noreferrer");
       return { status: "opened", message: "", url: source.url };
+    } catch {
+      return {
+        status: "error",
+        message: "浏览器阻止了新窗口，请点击链接或复制地址到浏览器打开。",
+        url: source.url,
+      };
     }
   }
   return {

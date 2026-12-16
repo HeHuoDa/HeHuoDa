@@ -46,14 +46,6 @@ export const useCompetitions = defineStore("competitions", () => {
   const recovery = createRecoveryGate();
   let visible = true;
 
-  if (typeof window !== "undefined") {
-    const syncOnline = () => {
-      offline.value = navigator.onLine === false;
-    };
-    window.addEventListener("online", syncOnline);
-    window.addEventListener("offline", syncOnline);
-  }
-
   function abortInFlight() {
     if (controller) {
       controller.abort();
@@ -173,15 +165,29 @@ export const useCompetitions = defineStore("competitions", () => {
     }
   }
 
-  function bindAutoRecovery(): () => void {
-    return bindRecoveryLifecycle(() => {
+  function bindAutoRecovery(onRecover?: () => Promise<void> | void): () => void {
+    const onNet = () => {
       offline.value =
         typeof navigator !== "undefined" ? navigator.onLine === false : false;
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener("online", onNet);
+      window.addEventListener("offline", onNet);
+    }
+    const stopLifecycle = bindRecoveryLifecycle(() => {
+      onNet();
       if (!visible || loading.value || disconnected) return;
       recovery.trigger(generation, () => {
-        void load({ force: true });
+        void (onRecover ? onRecover() : load({ force: true }));
       });
     });
+    return () => {
+      stopLifecycle();
+      if (typeof window !== "undefined") {
+        window.removeEventListener("online", onNet);
+        window.removeEventListener("offline", onNet);
+      }
+    };
   }
 
   return {

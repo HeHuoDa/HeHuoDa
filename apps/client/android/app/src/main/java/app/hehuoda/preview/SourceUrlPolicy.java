@@ -1,5 +1,6 @@
 package app.hehuoda.preview;
 
+import java.net.IDN;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
@@ -23,7 +24,6 @@ public final class SourceUrlPolicy {
 
     private static final Pattern SCHEME_PREFIX = Pattern.compile("^([a-zA-Z][a-zA-Z0-9+.-]*):(.*)$");
     private static final Pattern HTTPS_URL = Pattern.compile("^https://([^/?#]+)([/?#].*)?$", Pattern.CASE_INSENSITIVE);
-    private static final Pattern AUTHORITY = Pattern.compile("^([a-z0-9.-]+)(?::([0-9]{1,5}))?$", Pattern.CASE_INSENSITIVE);
     private static final Pattern HOST_LABEL = Pattern.compile("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$");
     private static final Pattern NUMERIC_LABEL = Pattern.compile("^(?:0x[0-9a-f]+|0[0-7]*|\\d+)$", Pattern.CASE_INSENSITIVE);
     private static final Pattern IPV4_DOTTED = Pattern.compile("^\\d+(?:\\.\\d+){0,3}$");
@@ -100,24 +100,32 @@ public final class SourceUrlPolicy {
             return ValidationResult.blocked("blocked", "仅支持公开 HTTPS 官方地址。");
         }
         String authorityRaw = urlMatch.group(1);
-        if (authorityRaw == null || authorityRaw.contains("@")) {
+        if (authorityRaw == null || authorityRaw.contains("@") || authorityRaw.contains("[") || authorityRaw.contains("]")) {
             return ValidationResult.blocked("blocked", "来源地址不能包含账号凭据。");
         }
-        Matcher authMatch = AUTHORITY.matcher(authorityRaw);
-        if (!authMatch.matches()) {
+        int colon = authorityRaw.indexOf(':');
+        if (colon >= 0 && authorityRaw.indexOf(':', colon + 1) >= 0) {
             return ValidationResult.blocked("blocked", "来源主机格式无效。");
         }
-        String hostname = authMatch.group(1).toLowerCase(Locale.ROOT);
-        String port = authMatch.group(2);
-        if (port != null && !port.isEmpty()) {
-            try {
-                int portNum = Integer.parseInt(port);
-                if (portNum != 443) {
-                    return ValidationResult.blocked("blocked", "仅允许标准 HTTPS 默认端口。");
-                }
-            } catch (NumberFormatException ex) {
+        String hostRaw = colon >= 0 ? authorityRaw.substring(0, colon) : authorityRaw;
+        String port = colon >= 0 ? authorityRaw.substring(colon + 1) : "";
+        if (hostRaw.isEmpty() || hostRaw.endsWith(".")) {
+            return ValidationResult.blocked("blocked", "来源主机格式无效。");
+        }
+        if (colon >= 0) {
+            int portNum = parsePort(port);
+            if (portNum < 0) {
                 return ValidationResult.blocked("invalid", "端口号无效。");
             }
+            if (portNum != 443) {
+                return ValidationResult.blocked("blocked", "仅允许标准 HTTPS 默认端口。");
+            }
+        }
+        String hostname;
+        try {
+            hostname = IDN.toASCII(hostRaw, IDN.ALLOW_UNASSIGNED).toLowerCase(Locale.ROOT);
+        } catch (IllegalArgumentException ex) {
+            return ValidationResult.blocked("blocked", "来源主机格式无效。");
         }
         if (!isPublicDnsHost(hostname)) {
             return ValidationResult.blocked("blocked", "目标主机不属于公开 DNS 域名。");
@@ -153,18 +161,68 @@ public final class SourceUrlPolicy {
         return validateAndCheckLoop(resolved, redirectChain);
     }
 
+    /** 归一化重定向环检测键：小写主机、去除默认 :443、空路径补 `/`。 */
+    public static String canonicalLoopKey(String url) {
+        if (url == null) return "";
+        Matcher urlMatch = HTTPS_URL.matcher(url);
+        if (!urlMatch.matches()) return url;
+        String authorityRaw = urlMatch.group(1);
+        String tail = urlMatch.group(2);
+        int colon = authorityRaw.indexOf(':');
+        String hostRaw = colon >= 0 ? authorityRaw.substring(0, colon) : authorityRaw;
+        String portPart = (colon >= 0 && parsePort(authorityRaw.substring(colon + 1)) != 443)
+                ? ":" + authorityRaw.substring(colon + 1)
+                : "";
+        String asciiHost;
+        try {
+            asciiHost = IDN.toASCII(hostRaw, IDN.ALLOW_UNASSIGNED).toLowerCase(Locale.ROOT);
+        } catch (IllegalArgumentException ex) {
+            asciiHost = hostRaw.toLowerCase(Locale.ROOT);
+        }
+        if (tail == null || tail.isEmpty()) {
+            tail = "/";
+        } else if (tail.startsWith("?") || tail.startsWith("#")) {
+            tail = "/" + tail;
+        }
+        return "https://" + asciiHost + portPart + tail;
+    }
+
+    private static int parsePort(String port) {
+        if (port.isEmpty()) return -1;
+        int value = 0;
+        for (int i = 0; i < port.length(); i++) {
+            char ch = port.charAt(i);
+            if (ch < '0' || ch > '9') return -1;
+            value = Math.min(70000, value * 10 + (ch - '0'));
+        }
+        return (value >= 1 && value <= 65535) ? value : -1;
+    }
+
     private static ValidationResult validateAndCheckLoop(String candidate, Set<String> redirectChain) {
         ValidationResult result = resolvePublicUrl(candidate);
         if (!result.allowed) {
             return result;
         }
-        if (redirectChain != null && (redirectChain.contains(result.url) || redirectChain.size() >= MAX_REDIRECT_HOPS)) {
-            return ValidationResult.blocked("redirect-loop", "页面重定向次数过多或存在循环，已停止加载。");
+        if (redirectChain != null) {
+            String key = canonicalLoopKey(result.url);
+            boolean seenBefore = false;
+            for (String item : redirectChain) {
+                if (key.equals(canonicalLoopKey(item))) {
+                    seenBefore = true;
+                    break;
+                }
+            }
+            if (seenBefore || redirectChain.size() >= MAX_REDIRECT_HOPS) {
+                return ValidationResult.blocked("redirect-loop", "页面重定向次数过多或存在循环，已停止加载。");
+            }
         }
         return result;
     }
 
     private static String resolveRelativeReference(String baseUrl, String target) {
+        if (target.startsWith("///")) {
+            return null;
+        }
         if (target.startsWith("//")) {
             return "https:" + target;
         }

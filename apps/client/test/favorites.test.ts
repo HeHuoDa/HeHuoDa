@@ -149,3 +149,67 @@ it("同一届不同赛段收藏按届次去重，详情与收藏页同步，支�
 
   app.unmount();
 });
+
+it("收藏页并发加载一条成功一条网络失败时不误解除恢复闸门，且 503 离线不误示自动重试", async () => {
+  const { createClientRouter } = await import("../src/router");
+
+  let failA = true;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url === "/api/v1/competitions/c-a") {
+        if (failA) throw new TypeError("Failed to fetch");
+        return Response.json({ ...detailSample, id: "c-a", name: "恢复成功赛A" });
+      }
+      if (url === "/api/v1/competitions/c-b") {
+        return Response.json({ ...detailSample, id: "c-b", name: "首轮成功赛B" });
+      }
+      if (url === "/api/v1/competitions/c-503") {
+        return new Response(null, { status: 503 });
+      }
+      return Response.json({
+        items: [],
+        page: 1,
+        pageSize: 4,
+        totalCompetitions: 0,
+        totalStages: 0,
+        totalPages: 1,
+        hasMore: false,
+        evaluatedAt: "2026-12-15T00:00:00Z",
+      });
+    }),
+  );
+
+  const pinia = createPinia();
+  const favStore = useFavorites(pinia);
+  favStore.add("c-a");
+  favStore.add("c-b");
+
+  const router = createClientRouter(createMemoryHistory());
+  await router.push("/my/favorites");
+  await router.isReady();
+
+  const app = mount(RouterView, {
+    global: { plugins: [pinia, router] },
+  });
+  await flushPromises();
+  expect(app.text()).toContain("首轮成功赛B");
+  expect(app.text()).toContain("暂时无法加载比赛");
+
+  // 即使 c-b 已成功，联网后 c-a 仍应自动恢复
+  failA = false;
+  window.dispatchEvent(new Event("online"));
+  await flushPromises();
+  expect(app.text()).toContain("恢复成功赛A");
+
+  // 503 后离线应保留手动重试，不显示自动重试文案
+  favStore.add("c-503");
+  await flushPromises();
+  vi.stubGlobal("navigator", { onLine: false });
+  window.dispatchEvent(new Event("offline"));
+  await flushPromises();
+  expect(app.get('[role="alert"]').text()).not.toContain("恢复联网后将自动重试");
+  expect(app.text()).toContain("重试加载");
+
+  app.unmount();
+});

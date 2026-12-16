@@ -9,7 +9,7 @@ import {
   useTemplateRef,
   watch,
 } from "vue";
-import type { LocationQuery, Router } from "vue-router";
+import type { LocationQuery, LocationQueryRaw, Router } from "vue-router";
 import {
   ArrowUp,
   Bookmark,
@@ -19,6 +19,7 @@ import {
 } from "@lucide/vue";
 import type { CollegeSelection } from "@hehuoda/client-domain/college-selection";
 import {
+  canonicalQuery,
   collegeNames,
   formatEvaluatedAt,
   formatTime,
@@ -58,21 +59,60 @@ const hasActiveFilter = computed(
     Boolean(list.filters.q) ||
     Boolean(list.filters.status),
 );
+const canAutoRetryOffline = computed(
+  () =>
+    list.offline &&
+    (list.errorKind === "network" || list.errorKind === "timeout"),
+);
 
-function toLocationQuery(filters: Filters): LocationQuery {
-  const raw = writeFilters({}, filters);
-  const query: LocationQuery = {};
+function readRawQuery(source?: LocationQuery): Record<string, string | string[]> {
+  const out: Record<string, string | string[]> = {};
+  if (!source) return out;
+  for (const [k, v] of Object.entries(source)) {
+    if (Array.isArray(v)) {
+      const items = v.filter((item): item is string => typeof item === "string");
+      if (items.length) out[k] = items;
+    } else if (typeof v === "string") {
+      out[k] = v;
+    } else if (v === null) {
+      out[k] = "";
+    }
+  }
+  return out;
+}
+
+function toLocationQuery(
+  filters: Filters,
+  preserveUnknown = true,
+): LocationQueryRaw {
+  const base =
+    preserveUnknown && router ? readRawQuery(router.currentRoute.value.query) : {};
+  const raw = writeFilters(base, filters);
+  const query: LocationQueryRaw = {};
   for (const [k, v] of Object.entries(raw)) {
     if (v !== undefined) query[k] = v;
   }
   return query;
 }
 
-function querySignature(query: LocationQuery): string {
+function querySignature(query: LocationQuery | LocationQueryRaw): string {
   return Object.entries(query)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([k, v]) => `${k}=${Array.isArray(v) ? v.join(",") : (v ?? "")}`)
     .join("&");
+}
+
+function hasDirtyFilterQuery(raw: Record<string, string | string[]>): boolean {
+  const ownedKeys = ["hosts", "q", "category", "status", "eligible", "page"];
+  if (!ownedKeys.some((k) => Object.prototype.hasOwnProperty.call(raw, k))) {
+    return false;
+  }
+  const canonical = canonicalQuery(raw);
+  return ownedKeys.some((k) => {
+    const norm = (val: string | (string | null)[] | null | undefined) =>
+      Array.isArray(val) ? val.join(",") : val;
+    return norm(raw[k]) !== norm(canonical[k]);
+  });
 }
 
 function entryHostsLabel(entry: GroupedCompetitionEntry): string {
@@ -95,10 +135,9 @@ async function syncPageFromResponse() {
   if (!router || !list.page) return;
   const currentPath = router.currentRoute.value.path;
   if (currentPath !== "/" && currentPath !== "/home") return;
-  const parsed = parseFilters(
-    router.currentRoute.value.query as Record<string, string | string[]>,
-  );
-  if (parsed.page !== list.page.page) {
+  const rawQuery = readRawQuery(router.currentRoute.value.query);
+  const parsed = parseFilters(rawQuery);
+  if (parsed.page !== list.page.page || hasDirtyFilterQuery(rawQuery)) {
     syncingUrl = true;
     try {
       await router.replace({
@@ -111,11 +150,15 @@ async function syncPageFromResponse() {
   }
 }
 
+async function reloadListAndSync() {
+  await list.load({ force: true });
+  await syncPageFromResponse();
+  await restoreListScrollAfterRender();
+}
+
 async function loadFromRoute(reuseReady: boolean) {
   if (router) {
-    const parsed = parseFilters(
-      router.currentRoute.value.query as Record<string, string | string[]>,
-    );
+    const parsed = parseFilters(readRawQuery(router.currentRoute.value.query));
     searchInput.value = parsed.q;
     await list.applyQueryFilters(parsed, { reuseReady });
     await syncPageFromResponse();
@@ -142,11 +185,17 @@ async function applyFilterUpdate(
         path: router.currentRoute.value.path,
         query: targetQuery,
       });
+      if (typeof window !== "undefined") {
+        window.scrollTo({ top: 0 });
+      }
       return;
     }
   }
   await list.updateFilters(patch);
   await syncPageFromResponse();
+  if (typeof window !== "undefined") {
+    window.scrollTo({ top: 0 });
+  }
 }
 
 function updateHosts(hosts: CollegeSelection) {
@@ -193,7 +242,7 @@ function openDetail(competitionId: string, stageId?: string) {
     scrollY: typeof window !== "undefined" ? (window.scrollY ?? 0) : 0,
     competitionId,
   });
-  const query = toLocationQuery(list.filters);
+  const query = toLocationQuery(list.filters, false);
   if (stageId) query.stage = stageId;
   void router.push({
     name: "competition-detail",
@@ -219,6 +268,8 @@ async function backToTop() {
 let unbindRecovery: (() => void) | null = null;
 let routeWatcherStop: (() => void) | null = null;
 
+list.setPageVisible(true);
+
 if (!router) {
   void list.load();
 } else {
@@ -238,7 +289,7 @@ if (!router) {
 
 onMounted(() => {
   list.setPageVisible(true);
-  unbindRecovery = list.bindAutoRecovery();
+  unbindRecovery = list.bindAutoRecovery(() => reloadListAndSync());
   if (list.page && !list.loading) {
     void restoreListScrollAfterRender();
   }
@@ -275,7 +326,7 @@ onBeforeUnmount(() => {
           v-if="!list.disconnected"
           type="button"
           :disabled="list.loading"
-          @click="list.load({ force: true })"
+          @click="reloadListAndSync()"
         >
           <RefreshCw :size="16" aria-hidden="true" />
           {{ list.failed ? "重试" : "刷新" }}
@@ -299,26 +350,28 @@ onBeforeUnmount(() => {
         <h2>尚未连接测试服务</h2>
         <p>当前预览版未配置比赛数据地址。</p>
       </section>
-      <p v-else-if="list.loading" role="status">正在加载比赛…</p>
+      <p v-else-if="list.loading && !list.page" class="message" role="status">
+        正在加载比赛…
+      </p>
       <div v-else-if="list.failed" role="alert" class="message">
         <p class="error-title">
-          {{ list.offline ? "设备未连接网络" : "比赛加载失败" }}
+          {{ canAutoRetryOffline ? "设备未连接网络" : "比赛加载失败" }}
         </p>
         <p>
           {{
-            list.offline
+            canAutoRetryOffline
               ? "当前设备未连接网络，恢复联网后将自动重试。"
               : list.errorMessage || "比赛加载失败，请检查网络后重试。"
           }}
         </p>
-        <p v-if="!list.offline && list.requestId" class="hhr-error-detail">
+        <p v-if="!canAutoRetryOffline && list.requestId" class="hhr-error-detail">
           请求编号：{{ list.requestId }}
         </p>
         <button
-          v-if="!list.offline"
+          v-if="!canAutoRetryOffline"
           type="button"
           class="hhr-btn hhr-btn--secondary retry-btn"
-          @click="list.load({ force: true })"
+          @click="reloadListAndSync()"
         >
           重试加载
         </button>
@@ -357,6 +410,9 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <template v-else-if="list.page">
+        <p v-if="list.loading" class="hhr-notice-bar refresh-banner" role="status">
+          正在刷新比赛列表…
+        </p>
         <div class="count-row">
           <p class="count">
             共 {{ list.page.totalCompetitions }} 个比赛届次 · 显示
@@ -504,12 +560,16 @@ onBeforeUnmount(() => {
 
 .stage-btn {
   width: 100%;
-  min-height: 40px;
-  padding: 2px 0;
+  min-height: 44px;
+  padding: 4px 0;
   text-align: left;
   justify-content: flex-start;
   color: var(--hhr-color-ink);
   font-weight: 500;
+}
+
+.refresh-banner {
+  margin-bottom: 10px;
 }
 
 .stage-text {

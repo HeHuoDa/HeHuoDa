@@ -461,3 +461,59 @@ it("弱网恢复仅在页面可见、条件未变且确因网络失败时合并�
   expect(listAttempts).toBe(3);
   app.unmount();
 });
+
+it("保留未知查询参数、清理 page=1 脏 URL、刷新不隐藏已有列表，且 503 后离线不误示自动重试", async () => {
+  const { createClientRouter } = await import("../src/router");
+  let mode: "ok" | "slow-ok" | "http-503" = "ok";
+  let resolveSlow!: (res: Response) => void;
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => {
+      if (url === "/api/v1/colleges") return Promise.resolve(Response.json(collegeDirectory));
+      if (mode === "slow-ok") {
+        return new Promise<Response>((r) => {
+          resolveSlow = r;
+        });
+      }
+      if (mode === "http-503") return Promise.resolve(new Response(null, { status: 503 }));
+      return Promise.resolve(Response.json(samplePage));
+    }),
+  );
+
+  const router = createClientRouter(createMemoryHistory());
+  await router.push("/home?category=legacy&eligible=all&status=bad&from=share");
+  await router.isReady();
+  const app = mount(RouterView, {
+    global: { plugins: [createPinia(), router] },
+  });
+  await flushPromises();
+
+  expect(router.currentRoute.value.query.category).toBeUndefined();
+  expect(router.currentRoute.value.query.eligible).toBeUndefined();
+  expect(router.currentRoute.value.query.status).toBeUndefined();
+  expect(router.currentRoute.value.query.from).toBe("share");
+
+  // 刷新期间保留现有列表并展示刷新提示，筛选后仍保留未知参数 from=share
+  mode = "slow-ok";
+  await app.get("button.status-pill:nth-child(2)").trigger("click");
+  await flushPromises();
+  expect(router.currentRoute.value.query.from).toBe("share");
+  expect(app.text()).toContain("正在刷新比赛列表");
+  expect(app.text()).toContain("川农创新赛");
+  resolveSlow(Response.json(samplePage));
+  await flushPromises();
+
+  // 503 服务端错误后切为离线，不得隐藏手动重试或承诺联网自动重试
+  mode = "http-503";
+  await app.get("header + main .heading button").trigger("click");
+  await flushPromises();
+  expect(app.get('[role="alert"]').text()).toContain("服务暂时不可用");
+  vi.stubGlobal("navigator", { onLine: false });
+  window.dispatchEvent(new Event("offline"));
+  await flushPromises();
+  expect(app.get('[role="alert"]').text()).not.toContain("恢复联网后将自动重试");
+  expect(app.find("button.retry-btn").exists()).toBe(true);
+
+  app.unmount();
+});

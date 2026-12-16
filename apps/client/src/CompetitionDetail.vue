@@ -74,6 +74,7 @@ const selectedTrackId = ref("");
 const favoriteFeedback = ref("");
 const copyResult = ref<SourceCopyResult | null>(null);
 const openFeedback = ref("");
+const lastFailedSourceUrl = ref("");
 const shareFeedback = ref("");
 const shareFallback = ref("");
 const parameterError = ref("");
@@ -143,6 +144,18 @@ const extraNotices = computed(
   () =>
     detail.value?.notices.filter((n) => n.id !== primaryNotice.value?.id) ?? [],
 );
+const extraNoticeItems = computed(() =>
+  extraNotices.value.map((notice) => ({
+    notice,
+    source: resolvePublicSourceUrl(notice.url),
+  })),
+);
+const canAutoRetryOffline = computed(
+  () =>
+    loader.offline.value &&
+    (loader.errorKind.value === "network" ||
+      loader.errorKind.value === "timeout"),
+);
 
 const activeTrack = computed(() => {
   const tracks = detail.value?.tracks ?? [];
@@ -185,7 +198,12 @@ function stageScopeDiffers(stage: CompetitionStage): boolean {
 }
 
 function stageNotices(detailVal: CompetitionDetail, stage: CompetitionStage) {
-  return detailVal.notices.filter((n) => stage.sourceIds.includes(n.id));
+  return detailVal.notices
+    .filter((n) => stage.sourceIds.includes(n.id))
+    .map((notice) => ({
+      notice,
+      source: resolvePublicSourceUrl(notice.url),
+    }));
 }
 
 function toggleStage(stageId: string) {
@@ -211,11 +229,18 @@ async function copyPrimaryUrl() {
   copyResult.value = await copyValidatedSourceUrl(primaryNotice.value.url);
 }
 
+async function copyUrl(url: string) {
+  if (!url) return;
+  copyResult.value = await copyValidatedSourceUrl(url);
+}
+
 async function handleOpenSource(url: string, title: string) {
   openFeedback.value = "";
+  lastFailedSourceUrl.value = "";
   const result = await openValidatedSource(url, title);
   if (result.status !== "opened" && result.message) {
     openFeedback.value = result.message;
+    lastFailedSourceUrl.value = result.url;
   }
 }
 
@@ -281,6 +306,7 @@ async function loadDetail() {
   favoriteFeedback.value = "";
   copyResult.value = null;
   openFeedback.value = "";
+  lastFailedSourceUrl.value = "";
   shareFeedback.value = "";
   shareFallback.value = "";
   selectedTrackId.value = "";
@@ -330,6 +356,8 @@ async function loadDetail() {
 let unbindRecovery: (() => void) | null = null;
 let stopWatch: (() => void) | null = null;
 
+loader.setVisible(true);
+
 if (router) {
   void loadDetail();
   stopWatch = watch(
@@ -350,7 +378,7 @@ if (router) {
 
 onMounted(() => {
   loader.setVisible(true);
-  unbindRecovery = loader.bindAutoRecovery();
+  unbindRecovery = loader.bindAutoRecovery(() => loadDetail());
 });
 
 onBeforeUnmount(() => {
@@ -362,7 +390,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="shell detail-shell" :class="{ 'detail-shell--apply': canApply }">
-    <header id="top" ref="top" tabindex="-1">
+    <header id="top" ref="top" class="hhr-compact-header" tabindex="-1">
       <button type="button" class="back-btn" @click="goBack">
         <ArrowLeft :size="18" aria-hidden="true" />
         <span>返回</span>
@@ -426,22 +454,22 @@ onBeforeUnmount(() => {
         class="hhr-panel detail-state"
         role="alert"
       >
-        <h2>{{ loader.offline.value ? "设备未连接网络" : "加载失败" }}</h2>
+        <h2>{{ canAutoRetryOffline ? "设备未连接网络" : "加载失败" }}</h2>
         <p>
           {{
-            loader.offline.value
+            canAutoRetryOffline
               ? "当前设备未连接网络，恢复联网后将自动重试。"
               : loader.errorMessage.value || "比赛详情加载失败，请检查网络后重试。"
           }}
         </p>
         <p
-          v-if="!loader.offline.value && loader.requestId.value"
+          v-if="!canAutoRetryOffline && loader.requestId.value"
           class="hhr-error-detail"
         >
           请求编号：{{ loader.requestId.value }}
         </p>
         <button
-          v-if="!loader.offline.value"
+          v-if="!canAutoRetryOffline"
           type="button"
           class="hhr-btn hhr-btn--secondary"
           @click="loadDetail"
@@ -595,9 +623,18 @@ onBeforeUnmount(() => {
             }}
           </p>
 
-          <p v-if="openFeedback" class="source-feedback" role="status">
-            {{ openFeedback }}
-          </p>
+          <div v-if="openFeedback" class="source-feedback open-feedback-row" role="status">
+            <span>{{ openFeedback }}</span>
+            <button
+              v-if="lastFailedSourceUrl"
+              type="button"
+              class="hhr-btn hhr-btn--soft inline-copy-btn"
+              @click="copyUrl(lastFailedSourceUrl)"
+            >
+              <Copy :size="14" aria-hidden="true" />
+              <span>复制该链接</span>
+            </button>
+          </div>
           <div v-if="copyResult" class="source-feedback" role="status">
             <p>{{ copyResult.message }}</p>
             <p
@@ -618,21 +655,21 @@ onBeforeUnmount(() => {
             }}（北京时间）
           </p>
 
-          <div v-if="extraNotices.length" class="extra-notices">
+          <div v-if="extraNoticeItems.length" class="extra-notices">
             <span class="extra-label">补充文件：</span>
-            <template v-for="notice in extraNotices" :key="notice.id">
-              <template v-if="resolvePublicSourceUrl(notice.url)">
+            <template v-for="{ notice, source } in extraNoticeItems" :key="notice.id">
+              <template v-if="source">
                 <button
                   v-if="androidReader"
                   type="button"
                   class="extra-link"
-                  @click="handleOpenSource(notice.url, notice.title)"
+                  @click="handleOpenSource(source.url, notice.title)"
                 >
                   {{ notice.publisher }}·{{ noticeLabels[notice.kind] }} ↗
                 </button>
                 <a
                   v-else
-                  :href="resolvePublicSourceUrl(notice.url)!.url"
+                  :href="source.url"
                   target="_blank"
                   rel="noopener noreferrer"
                   class="extra-link"
@@ -721,7 +758,7 @@ onBeforeUnmount(() => {
           <div class="section-head">
             <h2 class="section-heading">赛段安排</h2>
             <span v-if="detail.stages.length" class="section-sub"
-              >共 {{ detail.stages.length }} 个阶段</span
+              >共 {{ detail.stages.length }} 个赛段</span
             >
           </div>
           <p v-if="stageHint" class="hhr-notice-bar stage-hint" role="status">
@@ -808,16 +845,16 @@ onBeforeUnmount(() => {
                       <dt>相关说明</dt>
                       <dd class="stage-links">
                         <template
-                          v-for="notice in stageNotices(detail, stage)"
+                          v-for="{ notice, source } in stageNotices(detail, stage)"
                           :key="notice.id"
                         >
-                          <template v-if="resolvePublicSourceUrl(notice.url)">
+                          <template v-if="source">
                             <button
                               v-if="androidReader"
                               type="button"
                               class="stage-source-btn"
                               @click="
-                                handleOpenSource(notice.url, notice.title)
+                                handleOpenSource(source.url, notice.title)
                               "
                             >
                               <CalendarDays :size="14" aria-hidden="true" />
@@ -828,7 +865,7 @@ onBeforeUnmount(() => {
                             </button>
                             <a
                               v-else
-                              :href="resolvePublicSourceUrl(notice.url)!.url"
+                              :href="source.url"
                               target="_blank"
                               rel="noopener noreferrer"
                               class="stage-source-link"
@@ -1127,6 +1164,19 @@ onBeforeUnmount(() => {
   color: var(--hhr-color-brand);
 }
 
+.open-feedback-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.inline-copy-btn {
+  min-height: 36px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
 .disclaimer-box {
   margin-top: 10px;
 }
@@ -1242,6 +1292,11 @@ onBeforeUnmount(() => {
   font-size: 13.5px;
   line-height: 1.6;
   color: var(--hhr-color-ink);
+}
+
+.rules-list li:first-child,
+.timeline-list > li:first-child {
+  margin-top: 0;
 }
 
 .rules-list li + li {

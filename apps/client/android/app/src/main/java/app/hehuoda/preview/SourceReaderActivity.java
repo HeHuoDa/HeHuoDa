@@ -58,6 +58,8 @@ public class SourceReaderActivity extends AppCompatActivity {
     private String currentValidatedUrl = "";
     private String pendingFailedUrl = "";
     private boolean hasLoadError = false;
+    private boolean hasCommittedMainPage = false;
+    private boolean clearHistoryOnNextFinish = false;
     private final Set<String> redirectChain = new LinkedHashSet<>();
 
     @Override
@@ -81,7 +83,7 @@ public class SourceReaderActivity extends AppCompatActivity {
         applyWindowInsets();
         configureWebView();
         bindBackPressed();
-        loadValidatedUrl(originalValidatedUrl);
+        loadValidatedUrl(originalValidatedUrl, false);
     }
 
     private void bindViews(@Nullable String rawTitle, String hostname) {
@@ -167,23 +169,29 @@ public class SourceReaderActivity extends AppCompatActivity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String target = request.getUrl() != null ? request.getUrl().toString() : "";
+                if (!request.isForMainFrame()) {
+                    SourceUrlPolicy.ValidationResult subCheck = SourceUrlPolicy.resolveNext(currentValidatedUrl, target, null);
+                    return !subCheck.allowed;
+                }
                 Set<String> chain = request.isRedirect() ? redirectChain : null;
                 SourceUrlPolicy.ValidationResult check = SourceUrlPolicy.resolveNext(currentValidatedUrl, target, chain);
                 if (!check.allowed) {
-                    showBanner(check.message);
+                    if (!hasCommittedMainPage) {
+                        showErrorState("链接已拦截", check.message);
+                    } else {
+                        showBanner(check.message);
+                    }
                     return true;
                 }
-                if (request.isForMainFrame()) {
-                    if (request.isRedirect()) {
-                        redirectChain.add(check.url);
-                    } else {
-                        redirectChain.clear();
-                        redirectChain.add(check.url);
-                    }
-                    currentValidatedUrl = check.url;
-                    pendingFailedUrl = check.url;
-                    hostView.setText(check.hostname);
+                if (request.isRedirect()) {
+                    redirectChain.add(SourceUrlPolicy.canonicalLoopKey(check.url));
+                } else {
+                    redirectChain.clear();
+                    redirectChain.add(SourceUrlPolicy.canonicalLoopKey(check.url));
                 }
+                currentValidatedUrl = check.url;
+                pendingFailedUrl = check.url;
+                hostView.setText(check.hostname);
                 return false;
             }
 
@@ -222,12 +230,41 @@ public class SourceReaderActivity extends AppCompatActivity {
             }
 
             @Override
+            public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+                if (!hasLoadError && url != null && !"about:blank".equals(url)) {
+                    SourceUrlPolicy.ValidationResult check = SourceUrlPolicy.resolvePublicUrl(url);
+                    if (!check.allowed) {
+                        view.stopLoading();
+                        showErrorState("链接已拦截", check.message);
+                        return;
+                    }
+                    currentValidatedUrl = check.url;
+                    pendingFailedUrl = check.url;
+                    hostView.setText(check.hostname);
+                }
+                super.doUpdateVisitedHistory(view, url, isReload);
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
                 redirectChain.clear();
                 progressBar.setVisibility(View.GONE);
                 if (!hasLoadError && url != null && !"about:blank".equals(url)) {
+                    SourceUrlPolicy.ValidationResult check = SourceUrlPolicy.resolvePublicUrl(url);
+                    if (!check.allowed) {
+                        showErrorState("链接已拦截", check.message);
+                        return;
+                    }
+                    hasCommittedMainPage = true;
+                    currentValidatedUrl = check.url;
+                    pendingFailedUrl = check.url;
+                    hostView.setText(check.hostname);
                     errorPanel.setVisibility(View.GONE);
                     webView.setVisibility(View.VISIBLE);
+                    if (clearHistoryOnNextFinish) {
+                        clearHistoryOnNextFinish = false;
+                        webView.clearHistory();
+                    }
                 }
                 super.onPageFinished(view, url);
             }
@@ -235,8 +272,12 @@ public class SourceReaderActivity extends AppCompatActivity {
             @Override
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
                 handler.cancel();
-                pendingFailedUrl = currentValidatedUrl;
-                showErrorState("安全证书校验失败", "目标站点 TLS 证书异常，已拒绝继续加载。");
+                String failedSslUrl = error != null ? error.getUrl() : null;
+                String activeWebUrl = view != null ? view.getUrl() : null;
+                if (isMainDocumentSslFailure(hasCommittedMainPage, failedSslUrl, currentValidatedUrl, activeWebUrl)) {
+                    pendingFailedUrl = currentValidatedUrl;
+                    showErrorState("安全证书校验失败", "目标站点 TLS 证书异常，已拒绝继续加载。");
+                }
             }
 
             @Override
@@ -259,7 +300,7 @@ public class SourceReaderActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (webView != null && webView.canGoBack()) {
+                if (hasCommittedMainPage && webView != null && webView.canGoBack()) {
                     hasLoadError = false;
                     errorPanel.setVisibility(View.GONE);
                     webView.setVisibility(View.VISIBLE);
@@ -271,10 +312,14 @@ public class SourceReaderActivity extends AppCompatActivity {
         });
     }
 
-    private void loadValidatedUrl(String url) {
+    private void loadValidatedUrl(String url, boolean resetHistoryOnFinish) {
         hasLoadError = false;
+        if (!hasCommittedMainPage && resetHistoryOnFinish) {
+            clearHistoryOnNextFinish = true;
+        }
         redirectChain.clear();
-        redirectChain.add(url);
+        redirectChain.add(SourceUrlPolicy.canonicalLoopKey(url));
+        pendingFailedUrl = url;
         bannerView.setVisibility(View.GONE);
         errorPanel.setVisibility(View.GONE);
         webView.setVisibility(View.VISIBLE);
@@ -290,7 +335,29 @@ public class SourceReaderActivity extends AppCompatActivity {
             showBanner("来源地址无效，无法重试加载。");
             return;
         }
-        loadValidatedUrl(check.url);
+        loadValidatedUrl(check.url, !hasCommittedMainPage);
+    }
+
+    static boolean isMainDocumentSslFailure(
+            boolean committed,
+            @Nullable String sslErrorUrl,
+            @Nullable String currentUrl,
+            @Nullable String activeWebUrl
+    ) {
+        if (!committed) return true;
+        if (sslErrorUrl == null || sslErrorUrl.isEmpty()) return false;
+        String sslKey = stripFragment(SourceUrlPolicy.canonicalLoopKey(sslErrorUrl));
+        if (currentUrl != null && !currentUrl.isEmpty()
+                && sslKey.equals(stripFragment(SourceUrlPolicy.canonicalLoopKey(currentUrl)))) {
+            return true;
+        }
+        return activeWebUrl != null && !activeWebUrl.isEmpty()
+                && sslKey.equals(stripFragment(SourceUrlPolicy.canonicalLoopKey(activeWebUrl)));
+    }
+
+    private static String stripFragment(String url) {
+        int hash = url.indexOf('#');
+        return hash >= 0 ? url.substring(0, hash) : url;
     }
 
     private void showErrorState(String title, String message) {

@@ -413,3 +413,99 @@ it("学院多选弹窗支持 Android 返回拦截关闭且未确认草稿不改�
 
   app.unmount();
 });
+
+it("详情页弱网自动恢复后仍恢复赛段展开与定位，503 后离线不误示自动重试，且同 URL 不同历史槽位保持独立位置", async () => {
+  const { createClientRouter } = await import("../src/router");
+  const { bindRouterHistoryTracker } = await import("../src/navigation-history");
+
+  let scrollY = 0;
+  const scrollCalls: number[] = [];
+  vi.stubGlobal("scrollTo", (opts: { top?: number } | number) => {
+    const top = typeof opts === "number" ? opts : (opts?.top ?? 0);
+    scrollY = top;
+    scrollCalls.push(top);
+  });
+  Object.defineProperty(window, "scrollY", {
+    configurable: true,
+    get: () => scrollY,
+  });
+
+  const scrollIntoView = vi.fn();
+  const origGetById = document.getElementById.bind(document);
+  vi.spyOn(document, "getElementById").mockImplementation((id: string) => {
+    const el = origGetById(id);
+    if (el && id === "stage-s-22") {
+      el.scrollIntoView = scrollIntoView;
+    }
+    return el;
+  });
+
+  let detailMode: "network-fail" | "http-503" | "ok" = "network-fail";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url === "/api/v1/colleges") return Response.json(collegeDirectory);
+      if (url.includes("/competitions/grouped")) return Response.json(page1);
+      if (url === "/api/v1/competitions/c-2") {
+        if (detailMode === "network-fail") throw new TypeError("Failed to fetch");
+        if (detailMode === "http-503") return new Response(null, { status: 503 });
+        return Response.json(detailC2);
+      }
+      return new Response(null, { status: 404 });
+    }),
+  );
+
+  Object.defineProperty(window.history, "scrollRestoration", {
+    configurable: true,
+    writable: true,
+    value: "auto",
+  });
+
+  const router = createClientRouter(createMemoryHistory());
+  expect(window.history.scrollRestoration).toBe("manual");
+  await router.push("/home/competitions/c-2?stage=s-22");
+  await router.isReady();
+  const app = mount(RouterView, {
+    attachTo: document.body,
+    global: { plugins: [createPinia(), router] },
+  });
+  await flushPromises();
+  expect(app.text()).toContain("网络连接失败");
+
+  // 联网恢复后必须执行 loadDetail 后处理：展开并定位到 s-22
+  detailMode = "ok";
+  window.dispatchEvent(new Event("online"));
+  await flushPromises();
+  expect(app.text()).toContain("进入复赛需提交商业计划书");
+  expect(scrollIntoView).toHaveBeenCalled();
+
+  // 第一个历史槽位滚到 300 -> 去列表 -> 同 URL 第二个历史槽位滚到 720
+  scrollY = 300;
+  window.dispatchEvent(new Event("scroll"));
+  await router.push("/home");
+  await flushPromises();
+  await router.push("/home/competitions/c-2?stage=s-22");
+  await flushPromises();
+  scrollY = 720;
+  window.dispatchEvent(new Event("scroll"));
+  await router.push("/my/favorites");
+  await flushPromises();
+
+  scrollCalls.length = 0;
+  router.back();
+  await flushPromises();
+  expect(scrollCalls).toContain(720);
+
+  // 503 后离线不应隐藏手动重试
+  detailMode = "http-503";
+  await router.push("/home/competitions/c-2");
+  await flushPromises();
+  vi.stubGlobal("navigator", { onLine: false });
+  window.dispatchEvent(new Event("offline"));
+  await flushPromises();
+  expect(app.get('[role="alert"]').text()).not.toContain("恢复联网后将自动重试");
+  expect(app.find('[role="alert"] button').exists()).toBe(true);
+
+  bindRouterHistoryTracker(router).dispose();
+  app.unmount();
+});

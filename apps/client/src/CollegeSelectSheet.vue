@@ -185,6 +185,7 @@ onBeforeUnmount(() => {
     @cancel="onCancel"
     @pointerdown="onPointerDown"
     @pointerup="onPointerUp"
+    @touchmove.self.prevent
   >
     <div ref="panelRef" class="sheet-panel" @click.stop>
       <div class="sheet-handle" aria-hidden="true" />
@@ -280,6 +281,7 @@ onBeforeUnmount(() => {
   width: 100%;
   max-width: 480px;
   max-height: 82vh;
+  max-height: min(82vh, 100%);
   background: var(--hhr-color-surface);
   color: var(--hhr-color-ink);
   border-top-left-radius: 18px;
@@ -325,6 +327,8 @@ onBeforeUnmount(() => {
   min-width: 44px;
   min-height: 44px;
   margin: -8px -8px 0 0;
+  padding: 0;
+  justify-content: center;
   border: 0;
   background: transparent;
   color: var(--hhr-color-muted);
@@ -367,6 +371,8 @@ onBeforeUnmount(() => {
 .sheet-search-clear {
   min-width: 40px;
   min-height: 40px;
+  padding: 0;
+  justify-content: center;
   border: 0;
   background: transparent;
   color: var(--hhr-color-muted);
@@ -394,8 +400,8 @@ onBeforeUnmount(() => {
 }
 
 .sheet-scroll {
-  flex: 1;
-  min-height: 180px;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }

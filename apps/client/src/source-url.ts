@@ -117,7 +117,7 @@ function dnsHostOk(hostname: string): boolean {
 /** 首跳与公开原文统一判据：必须为绝对公开 HTTPS、无凭据、无非默认端口。 */
 export function resolvePublicSourceUrl(value: unknown): SourceUrl | null {
   if (typeof value !== "string" || hasForbiddenChars(value)) return null;
-  if (!/^https:\/\//i.test(value)) return null;
+  if (!/^https:\/\/[^/?#]/i.test(value)) return null;
   let url: URL;
   try {
     url = new URL(value);
@@ -172,11 +172,18 @@ export function resolveNextSourceUrl(
     };
   }
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(target)?.[1]?.toLowerCase();
-  if (scheme && scheme !== "https") {
+  if (scheme && (scheme !== "https" || !/^https:\/\//i.test(target))) {
     return {
       ok: false,
       reason: "blocked",
       message: "该链接不是 https 官方地址，已阻止在应用内打开。",
+    };
+  }
+  if (target.startsWith("///")) {
+    return {
+      ok: false,
+      reason: "invalid-target",
+      message: "目标链接格式无效，已阻止打开。",
     };
   }
   let resolvedUrl: string;
