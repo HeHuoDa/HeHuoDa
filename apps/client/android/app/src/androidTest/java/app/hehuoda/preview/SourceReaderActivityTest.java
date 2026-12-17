@@ -28,6 +28,9 @@ import androidx.test.runner.intercepting.InterceptingActivityFactory;
 import org.junit.Before;
 import org.junit.After;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -111,6 +114,8 @@ public class SourceReaderActivityTest {
     private boolean failFirst;
     private Intent external;
     private int loads;
+    private final AtomicBoolean sawMainRequest = new AtomicBoolean();
+    private final AtomicBoolean sawCredentials = new AtomicBoolean();
 
     // 仅在测试进程替换网络入口。保留原 Activity 的客户端、按钮和返回处理。
     private class LocalReader extends SourceReaderActivity {
@@ -123,15 +128,59 @@ public class SourceReaderActivityTest {
             parent.removeView(old);
             old.destroy();
             WebView local = new WebView(this) {
+                @Override public void destroy() {
+                    assertFalse("销毁前应从窗口移除阅读器", isAttachedToWindow());
+                    super.destroy();
+                }
+
                 @Override public void loadUrl(String url) {
                     assertEquals(VALID_URL, url);
-                    assertTrue(getSettings().getBlockNetworkLoads());
                     if (++loads == 1 && failFirst) {
                         getWebViewClient().onReceivedError(this, fakeRequest(url, true, false), null);
                         return;
                     }
-                    loadDataWithBaseURL(url, "<title>正文标题</title><p>比赛通知正文首段</p>",
-                            "text/html", "utf-8", url);
+                    super.loadUrl(url);
+                }
+
+                @Override public void setWebViewClient(WebViewClient reader) {
+                    // 在资源请求层返回本地 HTML。保留生产端校验和提交回调，不访问外网。
+                    super.setWebViewClient(new WebViewClient() {
+                        @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
+                            WebResourceResponse blocked = reader.shouldInterceptRequest(view, req);
+                            if (blocked != null) return blocked;
+                            if (req.isForMainFrame()) sawMainRequest.set(true);
+                            for (String key : req.getRequestHeaders().keySet()) {
+                                if ("Authorization".equalsIgnoreCase(key) || "Cookie".equalsIgnoreCase(key)) {
+                                    sawCredentials.set(true);
+                                }
+                            }
+                            String html = req.isForMainFrame() && "example.org".equals(req.getUrl().getHost())
+                                    ? "<meta charset=utf-8><title>正文标题</title><body style='margin:0'><a style='display:block;height:100vh' href='?page=2'>比赛通知正文首段</a></body>" : "";
+                            return new WebResourceResponse("text/html", "utf-8",
+                                    new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8)));
+                        }
+
+                        @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
+                            return reader.shouldOverrideUrlLoading(view, req);
+                        }
+
+                        @Override public void onReceivedError(WebView view, WebResourceRequest req,
+                                                              android.webkit.WebResourceError error) {
+                            reader.onReceivedError(view, req, error);
+                        }
+
+                        @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
+                            reader.doUpdateVisitedHistory(view, url, reload);
+                        }
+
+                        @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+                            reader.onPageStarted(view, url, icon);
+                        }
+
+                        @Override public void onPageFinished(WebView view, String url) {
+                            reader.onPageFinished(view, url);
+                        }
+                    });
                 }
 
                 @Override public void loadUrl(String url, Map<String, String> headers) {
@@ -139,7 +188,6 @@ public class SourceReaderActivityTest {
                     loadUrl(url);
                 }
             };
-            local.getSettings().setBlockNetworkLoads(true);
             local.setId(R.id.reader_webview);
             parent.addView(local, index, params);
         }
@@ -177,7 +225,12 @@ public class SourceReaderActivityTest {
             if (ready.get()) return;
             SystemClock.sleep(50);
         } while (SystemClock.elapsedRealtime() < deadline);
-        throw new AssertionError("未完成加载 " + url);
+        scenario.onActivity(activity -> {
+            WebView web = activity.findViewById(R.id.reader_webview);
+            throw new AssertionError("未完成加载 " + url + " actual=" + web.getUrl()
+                    + " title=" + web.getTitle() + " progress=" + web.getProgress()
+                    + " visible=" + web.isShown() + " loads=" + loads);
+        });
     }
 
     @Test public void initialFailureRetriesInSameReader() {
@@ -249,6 +302,8 @@ public class SourceReaderActivityTest {
             });
 
             assertTrue(evalLatch.await(5, TimeUnit.SECONDS));
+            assertTrue(sawMainRequest.get());
+            assertFalse(sawCredentials.get());
             assertEquals("\"undefined,undefined,比赛通知正文首段\"", bridgeType.get());
             onView(withId(R.id.reader_title)).check(matches(withText("正文标题")));
         }
@@ -341,11 +396,7 @@ public class SourceReaderActivityTest {
 
     private void navigateChild(ActivityScenario<SourceReaderActivity> scenario) {
         String child = VALID_URL + "?page=2";
-        scenario.onActivity(activity -> {
-            WebView web = activity.findViewById(R.id.reader_webview);
-            assertFalse(web.getWebViewClient().shouldOverrideUrlLoading(web, fakeRequest(child, true, false)));
-            web.evaluateJavascript("history.pushState({}, '', '?page=2')", null);
-        });
+        onView(withId(R.id.reader_webview)).perform(click());
         awaitPage(scenario, child);
         scenario.onActivity(activity -> {
             WebView web = activity.findViewById(R.id.reader_webview);
@@ -368,7 +419,11 @@ public class SourceReaderActivityTest {
             onView(withId(R.id.reader_error_panel)).check(matches(not(isDisplayed())));
             onView(withId(R.id.reader_host)).check(matches(withText("example.org")));
             scenario.onActivity(activity -> activity.getOnBackPressedDispatcher().onBackPressed());
-            runner.waitForIdleSync();
+            // finish() 后窗口退出动画可能跨越多个主线程空闲周期。
+            long deadline = SystemClock.elapsedRealtime() + 5000;
+            while (scenario.getState() != Lifecycle.State.DESTROYED && SystemClock.elapsedRealtime() < deadline) {
+                SystemClock.sleep(50);
+            }
             assertEquals(Lifecycle.State.DESTROYED, scenario.getState());
         }
     }

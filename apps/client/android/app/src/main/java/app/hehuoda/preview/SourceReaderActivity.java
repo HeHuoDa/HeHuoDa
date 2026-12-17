@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Bundle;
 import android.view.View;
+import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebChromeClient;
@@ -422,6 +423,9 @@ public class SourceReaderActivity extends AppCompatActivity {
     protected void onDestroy() {
         if (webView != null) {
             webView.stopLoading();
+            if (webView.getParent() instanceof ViewGroup parent) {
+                parent.removeView(webView);
+            }
             webView.destroy();
         }
         super.onDestroy();
