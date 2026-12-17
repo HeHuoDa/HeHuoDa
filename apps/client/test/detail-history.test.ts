@@ -364,6 +364,8 @@ it("支持分享直达、旧赛段锚点、失效 ID、无历史安全回首页�
   await flushPromises();
   expect(app.text()).toContain("进入复赛需提交商业计划书");
 
+  expect(router.currentRoute.value.meta.hideTabBar).toBe(true);
+
   // 无历史记录时点返回按钮应安全回到首页，不死锁
   await app.get("header button.back-btn").trigger("click");
   await flushPromises();
@@ -507,5 +509,41 @@ it("详情页弱网自动恢复后仍恢复赛段展开与定位，503 后离线
   expect(app.find('[role="alert"] button').exists()).toBe(true);
 
   bindRouterHistoryTracker(router).dispose();
+  app.unmount();
+});
+
+it("R4 底栏元信息兼容：详情隐藏全局底栏，首页与收藏页保留底栏，且不破坏直达与返回", async () => {
+  const { createClientRouter } = await import("../src/router");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url === "/api/v1/colleges") return Response.json(collegeDirectory);
+      if (url.includes("/competitions/grouped")) return Response.json(page1);
+      if (url === "/api/v1/competitions/c-2") return Response.json(detailC2);
+      return new Response(null, { status: 404 });
+    }),
+  );
+
+  const router = createClientRouter(createMemoryHistory());
+  await router.push("/home");
+  await router.isReady();
+  expect(router.currentRoute.value.meta.hideTabBar).toBeUndefined();
+
+  await router.push("/my/favorites");
+  expect(router.currentRoute.value.meta.hideTabBar).toBeUndefined();
+
+  await router.push("/pages/home/competition?id=c-2");
+  expect(router.currentRoute.value.name).toBe("competition-detail");
+  expect(router.currentRoute.value.meta.hideTabBar).toBe(true);
+
+  const app = mount(RouterView, {
+    global: { plugins: [createPinia(), router] },
+  });
+  await flushPromises();
+  expect(app.text()).toContain(detailC2.name);
+  await app.get("header button.back-btn").trigger("click");
+  await flushPromises();
+  expect(router.currentRoute.value.name).toBe("favorites");
+  expect(router.currentRoute.value.meta.hideTabBar).toBeUndefined();
   app.unmount();
 });

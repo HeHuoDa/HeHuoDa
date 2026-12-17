@@ -27,6 +27,7 @@ export function createClientRouter(
         path: "/home/competitions/:id",
         name: "competition-detail",
         component: CompetitionDetail,
+        meta: { hideTabBar: true },
       },
       {
         path: "/pages/home/competition",
@@ -55,6 +56,7 @@ export function createClientRouter(
         alias: "/pages/source/index",
         name: "source",
         component: CompetitionSource,
+        meta: { hideTabBar: true },
       },
     ],
     scrollBehavior() {

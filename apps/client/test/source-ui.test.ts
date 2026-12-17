@@ -210,3 +210,15 @@ it("openValidatedSource 在 noopener 返回 null 时不误报拦截，Android �
   expect(writeText).toHaveBeenCalledWith(extraUrl);
   app.unmount();
 });
+
+it("原文入口路由声明 hideTabBar: true 且兼容直达 /source 与 /pages/source/index", async () => {
+  const { createClientRouter } = await import("../src/router");
+  const router = createClientRouter(createMemoryHistory());
+
+  await router.push("/source?url=https%3A%2F%2Fexample.org%2Fa");
+  await router.isReady();
+  expect(router.currentRoute.value.meta.hideTabBar).toBe(true);
+
+  await router.push("/pages/source/index?url=https%3A%2F%2Fexample.org%2Fa");
+  expect(router.currentRoute.value.meta.hideTabBar).toBe(true);
+});
