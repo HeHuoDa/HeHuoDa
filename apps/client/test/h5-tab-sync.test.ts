@@ -477,4 +477,337 @@ describe("H5 多标签会话协调", () => {
     tab1.dispose();
     tab2.dispose();
   });
+
+  it("历史凭据缓存生命周期受控、按退出/换号/失效/dispose 及时释放，且不破坏并发多等待者", async () => {
+    let fakeNow = 50_000;
+    const bus = createTestBus();
+    const onRemoteRefresh = vi.fn();
+    const onRemoteLogin = vi.fn();
+    const onRemoteLogout = vi.fn();
+    const onRemoteInvalidated = vi.fn();
+
+    const attachedChannel = bus.createChannel();
+    const receiver = createH5TabSync(
+      {
+        currentAccessToken: () => null,
+        onRemoteRefresh,
+        onRemoteLogin,
+        onRemoteLogout,
+        onRemoteInvalidated,
+      },
+      {
+        isSecureContext: true,
+        locks: bus.locks,
+        createChannel: () => attachedChannel,
+        coordStorage: bus.coordStorage,
+        now: () => fakeNow,
+        graceMs: 30,
+        resultTtlMs: 200,
+        tabId: "recv-tab",
+      },
+    );
+    const peerChannel = bus.createChannel();
+
+    // 1. 连续接收多轮登录/刷新消息：后来的成功消息替代旧凭据，缓存严格有界
+    for (let i = 1; i <= 3; i += 1) {
+      peerChannel.postMessage({
+        kind: "login-succeeded",
+        seq: i,
+        roundId: `login-${i}`,
+        senderTabId: "other-tab",
+        credential: h5Cred(`at-user-${i}`),
+      });
+    }
+    expect(receiver.stats().cachedResults).toBe(1);
+    expect(onRemoteLogin).toHaveBeenCalledTimes(3);
+
+    // 2. 远端退出后立即清空历史凭据且不留待消费项，迟到登录/刷新消息也被阻断
+    peerChannel.postMessage({
+      kind: "logout",
+      seq: 10,
+      senderTabId: "other-tab",
+    });
+    expect(onRemoteLogout).toHaveBeenCalledTimes(1);
+    expect(receiver.stats().cachedResults).toBe(0);
+
+    peerChannel.postMessage({
+      kind: "refresh-result",
+      seq: 8,
+      roundId: "late-before-logout",
+      senderTabId: "other-tab",
+      outcome: "succeeded",
+      credential: h5Cred("at-late-zombie"),
+    });
+    expect(receiver.stats().cachedResults).toBe(0);
+    expect(onRemoteRefresh).not.toHaveBeenCalled();
+
+    // 3. A 账号切换 B 账号后，A 的迟到 refresh-result 不可被采用也不可重新积累
+    peerChannel.postMessage({
+      kind: "login-succeeded",
+      seq: 20,
+      roundId: "login-B",
+      senderTabId: "other-tab",
+      credential: h5Cred("at-account-B"),
+    });
+    peerChannel.postMessage({
+      kind: "refresh-result",
+      seq: 19,
+      roundId: "refresh-A-stale",
+      senderTabId: "other-tab",
+      outcome: "succeeded",
+      credential: h5Cred("at-account-A-stale"),
+    });
+    expect(onRemoteRefresh).not.toHaveBeenCalled();
+    expect(receiver.stats().cachedResults).toBeLessThanOrEqual(1);
+
+    for (const seq of [21, 22, 23]) {
+      peerChannel.postMessage({
+        kind: "refresh-result", seq, roundId: "renew-" + seq,
+        senderTabId: "other-tab", outcome: "succeeded", credential: h5Cred(),
+      });
+      expect(receiver.stats().cachedResults).toBe(1);
+    }
+    peerChannel.postMessage({
+      kind: "refresh-result", seq: 24, roundId: "invalid",
+      senderTabId: "other-tab", outcome: "failed",
+    });
+    expect(receiver.stats().cachedResults).toBe(0);
+    expect(onRemoteInvalidated).toHaveBeenCalledTimes(1);
+    peerChannel.postMessage({
+      kind: "login-succeeded", seq: 25, roundId: "login-C",
+      senderTabId: "other-tab", credential: h5Cred(),
+    });
+    expect(receiver.stats().cachedResults).toBe(1);
+    // 4. 本地退出清空历史凭据
+    await receiver.coordinateLogout(async () => {});
+    expect(receiver.stats().cachedResults).toBe(0);
+
+    // 5. 成功消息先于等待者到达：合法等待者消费一次并立即释放；同一 roundId 第二次不能重复消费
+    const earlyBus = createTestBus();
+    const earlySender = createH5TabSync(
+      {
+        currentAccessToken: () => null,
+        onRemoteRefresh: vi.fn(),
+        onRemoteLogin: vi.fn(),
+        onRemoteLogout: vi.fn(),
+        onRemoteInvalidated: vi.fn(),
+      },
+      {
+        isSecureContext: true,
+        locks: earlyBus.locks,
+        createChannel: earlyBus.createChannel,
+        coordStorage: earlyBus.coordStorage,
+        now: () => fakeNow,
+        tabId: "early-sender",
+      },
+    );
+    const adoptedRefresh = vi.fn();
+    const earlyWaiter = createH5TabSync(
+      {
+        currentAccessToken: () => null,
+        onRemoteRefresh: adoptedRefresh,
+        onRemoteLogin: vi.fn(),
+        onRemoteLogout: vi.fn(),
+        onRemoteInvalidated: vi.fn(),
+      },
+      {
+        isSecureContext: true,
+        locks: earlyBus.locks,
+        createChannel: earlyBus.createChannel,
+        coordStorage: earlyBus.coordStorage,
+        now: () => fakeNow,
+        graceMs: 25,
+        resultTtlMs: 200,
+        tabId: "early-waiter",
+      },
+    );
+    const [, adoptedEarly] = await Promise.all([
+      earlySender.coordinateRefresh(
+        async () => {
+          await new Promise((r) => setTimeout(r, 10));
+          return h5Cred("at-early-1");
+        },
+        { reason: "restore" },
+      ),
+      earlyWaiter.coordinateRefresh(async () => h5Cred("at-unused"), {
+        reason: "restore",
+      }),
+    ]);
+    expect(adoptedEarly.kind).toBe("adopted");
+    expect((adoptedEarly as { credential: { accessToken: string } | null }).credential?.accessToken).toBe("at-early-1");
+    expect(earlyWaiter.stats().cachedResults).toBe(0);
+
+    // 同一 round 不可再次被重放消费（即使收到同 roundId 重复消息也不再入库/采纳）
+    const consumedRoundId = earlyBus.getStored()!.roundId;
+    let replayLock!: () => void;
+    const lockHeld = earlyBus.locks.request("hehuoda:auth:h5", async () => {
+      await new Promise<void>((r) => {
+        replayLock = r;
+      });
+    });
+    const replayAttemptPromise = earlyWaiter.coordinateRefresh(
+      async () => h5Cred("at-should-timeout"),
+      { reason: "retry", failedAccessToken: "at-old" },
+    );
+    await new Promise((r) => setTimeout(r, 5));
+    earlyBus.setStored({
+      seq: 99,
+      roundId: consumedRoundId,
+      status: "succeeded",
+      ownerTabId: "early-sender",
+      logoutSeq: 0,
+      updatedAt: fakeNow,
+    });
+    const replayPeer = earlyBus.createChannel();
+    replayPeer.postMessage({
+      kind: "refresh-result",
+      seq: 99,
+      roundId: consumedRoundId,
+      senderTabId: "early-sender",
+      outcome: "succeeded",
+      credential: h5Cred("at-replayed"),
+    });
+    replayLock();
+    await lockHeld;
+    const replayAttempt = await replayAttemptPromise;
+    expect(replayAttempt.kind).toBe("unknown");
+    expect(earlyWaiter.stats().cachedResults).toBe(0);
+    expect(adoptedRefresh).toHaveBeenCalledTimes(1);
+    replayPeer.close();
+
+    // 6. 同时存在多个合法并发等待标签：均成功采用同一轮新凭据且各自立即清理缓存
+    const multiBus = createTestBus();
+    const multiTabs = ["m1", "m2", "m3"].map((id) =>
+      createH5TabSync(
+        {
+          currentAccessToken: () => "at-old",
+          onRemoteRefresh: vi.fn(),
+          onRemoteLogin: vi.fn(),
+          onRemoteLogout: vi.fn(),
+          onRemoteInvalidated: vi.fn(),
+        },
+        {
+          isSecureContext: true,
+          locks: multiBus.locks,
+          createChannel: multiBus.createChannel,
+          coordStorage: multiBus.coordStorage,
+          now: () => fakeNow,
+          tabId: id,
+        },
+      ),
+    );
+    let mCalls = 0;
+    const mRes = await Promise.all(
+      multiTabs.map((t) =>
+        t.coordinateRefresh(
+          async () => {
+            mCalls += 1;
+            await new Promise((r) => setTimeout(r, 15));
+            return h5Cred("at-multi-ok");
+          },
+          { reason: "retry", failedAccessToken: "at-old" },
+        ),
+      ),
+    );
+    expect(mCalls).toBe(1);
+    expect(mRes[0].kind).toBe("refreshed");
+    expect(mRes[1].kind).toBe("adopted");
+    expect(mRes[2].kind).toBe("adopted");
+    for (const t of multiTabs) {
+      expect(t.stats().cachedResults).toBe(0);
+      t.dispose();
+    }
+
+    // 7. 缓存过期后不再消费旧刷新凭据
+    const expBus = createTestBus();
+    const expWaiter = createH5TabSync(
+      {
+        currentAccessToken: () => null,
+        onRemoteRefresh: vi.fn(),
+        onRemoteLogin: vi.fn(),
+        onRemoteLogout: vi.fn(),
+        onRemoteInvalidated: vi.fn(),
+      },
+      {
+        isSecureContext: true,
+        locks: expBus.locks,
+        createChannel: expBus.createChannel,
+        coordStorage: expBus.coordStorage,
+        now: () => fakeNow,
+        graceMs: 15,
+        resultTtlMs: 100,
+        tabId: "exp-waiter",
+      },
+    );
+    const expPeer = expBus.createChannel();
+    let releaseExpLock!: () => void;
+    const expLockHeld = expBus.locks.request("hehuoda:auth:h5", async () => {
+      await new Promise<void>((r) => {
+        releaseExpLock = r;
+      });
+    });
+    let expRefreshCalls = 0;
+    const expOutcomePromise = expWaiter.coordinateRefresh(
+      async () => {
+        expRefreshCalls += 1;
+        return h5Cred("at-should-not-run");
+      },
+      { reason: "retry", failedAccessToken: "at-old" },
+    );
+    await new Promise((r) => setTimeout(r, 5));
+    expBus.setStored({
+      seq: 2,
+      roundId: "exp-round",
+      status: "succeeded",
+      ownerTabId: "other",
+      logoutSeq: 0,
+      updatedAt: fakeNow,
+    });
+    expPeer.postMessage({
+      kind: "refresh-result",
+      seq: 2,
+      roundId: "exp-round",
+      senderTabId: "other",
+      outcome: "succeeded",
+      credential: h5Cred("at-expired-cache"),
+    });
+    expect(expWaiter.stats().cachedResults).toBe(1);
+    fakeNow += 150;
+    releaseExpLock();
+    await expLockHeld;
+    const expOutcome = await expOutcomePromise;
+    expect(expOutcome.kind).toBe("unknown");
+    expect(expRefreshCalls).toBe(0);
+    expect(expWaiter.stats().cachedResults).toBe(0);
+
+    // 8. dispose 清理缓存、定时器、等待者并解绑消息监听
+    const waiting = receiver.coordinateRefresh(async () => h5Cred(), { reason: "retry" });
+    bus.setStored({
+      seq: 30, roundId: "pending", status: "succeeded",
+      ownerTabId: "other-tab", logoutSeq: 26, updatedAt: fakeNow,
+    });
+    await Promise.resolve();
+    expect(receiver.stats().pendingWaiters).toBe(1);
+    expect(receiver.stats().activeTimers).toBe(1);
+    receiver.dispose();
+    expect((await waiting).kind).toBe("logged-out");
+    expect(bus.getStored()?.status).toBe("succeeded");
+    expect(receiver.stats().cachedResults).toBe(0);
+    expect(receiver.stats().pendingWaiters).toBe(0);
+    expect(receiver.stats().activeTimers).toBe(0);
+    expect(attachedChannel?.onmessage).toBeNull();
+
+    expPeer.postMessage({
+      kind: "login-succeeded", seq: 5, roundId: "expiry",
+      senderTabId: "other", credential: h5Cred(),
+    });
+    expect(expWaiter.stats().cachedResults).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(expWaiter.stats()).toEqual({ cachedResults: 0, pendingWaiters: 0, activeTimers: 0 });
+    expWaiter.dispose();
+    expPeer.close();
+    earlySender.dispose();
+    earlyWaiter.dispose();
+    peerChannel.close();
+  });
 });

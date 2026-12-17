@@ -5,6 +5,7 @@ export const H5_COORD_KEY = "hehuoda.auth.h5.coord.v1";
 export const H5_LOCK_NAME = "hehuoda:auth:h5";
 export const H5_CHANNEL_NAME = "hehuoda.auth.h5.v1";
 const SERVICE_RETRY_GUARD_MS = 5_000;
+const MAX_CONSUMED_ROUNDS = 32;
 
 export type H5CoordStatus =
   | "idle"
@@ -51,6 +52,7 @@ export interface H5TabSyncEnv {
   now?: () => number;
   graceMs?: number;
   logoutLockTimeoutMs?: number;
+  resultTtlMs?: number;
   tabId?: string;
 }
 
@@ -290,6 +292,7 @@ export function createH5TabSync(
   const graceMs = overrides.graceMs ?? defaults.graceMs;
   const logoutLockTimeoutMs =
     overrides.logoutLockTimeoutMs ?? defaults.logoutLockTimeoutMs;
+  const resultTtlMs = Math.max(graceMs * 2, overrides.resultTtlMs ?? 10_000);
   const tabId = overrides.tabId ?? defaultId("tab");
 
   let channel: H5BroadcastChannelLike | null = null;
@@ -310,18 +313,61 @@ export function createH5TabSync(
   const initialCoord = coordStorage.read();
   let lastSeenSeq = initialCoord?.seq ?? 0;
   let lastLogoutSeq = initialCoord?.logoutSeq ?? 0;
+  let disposed = false;
 
-  const receivedResults = new Map<string, H5SyncMessage>();
+  // 广播可能先于 Web Lock 到达。仅最新一轮能与协调记录匹配。
+  let cached: {
+    msg: Exclude<H5SyncMessage, { kind: "logout" }>;
+    expiresAt: number;
+    timer: ReturnType<typeof setTimeout>;
+  } | null = null;
+  const consumedRounds = new Set<string>();
   const roundWaiters = new Map<string, Array<(msg: H5SyncMessage) => void>>();
+  const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
 
-  function resolveRoundWaiters(roundId: string, msg: H5SyncMessage) {
-    const list = roundWaiters.get(roundId);
-    if (!list) return;
-    roundWaiters.delete(roundId);
-    for (const notify of list) notify(msg);
+  function trackTimer(timer: ReturnType<typeof setTimeout>): ReturnType<typeof setTimeout> {
+    pendingTimers.add(timer);
+    return timer;
   }
 
-  function rejectAllWaitersAsLogout() {
+  function clearTrackedTimer(timer: ReturnType<typeof setTimeout>) {
+    clearTimeout(timer);
+    pendingTimers.delete(timer);
+  }
+
+  function markConsumed(roundId: string) {
+    consumedRounds.add(roundId);
+    while (consumedRounds.size > MAX_CONSUMED_ROUNDS) {
+      const oldest = consumedRounds.values().next().value;
+      if (oldest === undefined) break;
+      consumedRounds.delete(oldest);
+    }
+  }
+
+  function clearResultCache() {
+    if (!cached) return;
+    clearTrackedTimer(cached.timer);
+    markConsumed(cached.msg.roundId);
+    cached = null;
+  }
+
+  function takeCachedResult(roundId: string): H5SyncMessage | null {
+    if (cached?.msg.roundId !== roundId) return null;
+    const result = cached.expiresAt > now() ? cached.msg : null;
+    clearResultCache();
+    return result;
+  }
+
+  function resolveRoundWaiters(roundId: string, msg: H5SyncMessage): boolean {
+    const list = roundWaiters.get(roundId);
+    if (!list || list.length === 0) return false;
+    roundWaiters.delete(roundId);
+    markConsumed(roundId);
+    for (const notify of list) notify(msg);
+    return true;
+  }
+
+  function cancelRoundWaiters() {
     const msg: H5SyncMessage = {
       kind: "logout",
       seq: lastLogoutSeq,
@@ -341,6 +387,7 @@ export function createH5TabSync(
   }
 
   function post(msg: H5SyncMessage) {
+    if (disposed) return;
     try {
       channel?.postMessage(msg);
     } catch {
@@ -350,23 +397,31 @@ export function createH5TabSync(
 
   if (channel) {
     channel.onmessage = (event) => {
+      if (disposed) return;
       const msg = event?.data;
       if (!isMessage(msg) || msg.senderTabId === tabId) return;
+      if (msg.seq <= lastSeenSeq) return;
       if (msg.kind === "logout") {
         if (msg.seq <= lastLogoutSeq) return;
         lastLogoutSeq = msg.seq;
         lastSeenSeq = Math.max(lastSeenSeq, msg.seq);
-        rejectAllWaitersAsLogout();
+        clearResultCache();
+        cancelRoundWaiters();
         handlers.onRemoteLogout();
         return;
       }
-      if (msg.seq <= lastLogoutSeq) return;
-      if (msg.kind === "refresh-result" || msg.kind === "login-succeeded") {
-        receivedResults.set(msg.roundId, msg);
-        resolveRoundWaiters(msg.roundId, msg);
-      }
-      if (msg.seq <= lastSeenSeq) return;
+      if (msg.seq < (coordStorage.read()?.seq ?? 0) || consumedRounds.has(msg.roundId)) return;
       lastSeenSeq = msg.seq;
+      clearResultCache();
+      const delivered = resolveRoundWaiters(msg.roundId, msg);
+      cancelRoundWaiters();
+      if (!delivered && (msg.kind === "login-succeeded" || msg.outcome === "succeeded")) {
+        cached = {
+          msg,
+          expiresAt: now() + resultTtlMs,
+          timer: trackTimer(setTimeout(clearResultCache, resultTtlMs)),
+        };
+      }
       if (msg.kind === "login-succeeded") {
         handlers.onRemoteLogin(msg.credential);
         return;
@@ -374,31 +429,37 @@ export function createH5TabSync(
       if (msg.outcome === "succeeded") {
         handlers.onRemoteRefresh(msg.credential);
       } else if (msg.outcome === "failed" || msg.outcome === "restricted") {
+        clearResultCache();
         handlers.onRemoteInvalidated(msg.outcome, msg.errorCode);
       }
     };
   }
 
   function waitForRoundResult(roundId: string): Promise<H5SyncMessage | null> {
-    const existing = receivedResults.get(roundId);
+    if (disposed) return Promise.resolve(null);
+    const existing = takeCachedResult(roundId);
     if (existing) return Promise.resolve(existing);
+    if (consumedRounds.has(roundId)) return Promise.resolve(null);
     return new Promise((resolve) => {
       let settled = false;
-      const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        const list = roundWaiters.get(roundId);
-        if (list) {
-          const next = list.filter((fn) => fn !== onDone);
-          if (next.length > 0) roundWaiters.set(roundId, next);
-          else roundWaiters.delete(roundId);
-        }
-        resolve(receivedResults.get(roundId) ?? null);
-      }, graceMs);
+      const timer = trackTimer(
+        setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          pendingTimers.delete(timer);
+          const list = roundWaiters.get(roundId);
+          if (list) {
+            const next = list.filter((fn) => fn !== onDone);
+            if (next.length > 0) roundWaiters.set(roundId, next);
+            else roundWaiters.delete(roundId);
+          }
+          resolve(takeCachedResult(roundId));
+        }, graceMs),
+      );
       const onDone = (msg: H5SyncMessage) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        clearTrackedTimer(timer);
         resolve(msg);
       };
       const list = roundWaiters.get(roundId) ?? [];
@@ -415,7 +476,7 @@ export function createH5TabSync(
       forceRetry?: boolean;
     },
   ): Promise<CoordinateRefreshResult> {
-    if (!supported || !locks) {
+    if (disposed || !supported || !locks) {
       return { kind: "unsupported" };
     }
     const preToken = handlers.currentAccessToken();
@@ -458,6 +519,7 @@ export function createH5TabSync(
     }
 
     return locks.request(H5_LOCK_NAME, async () => {
+      if (disposed) return { kind: "logged-out" };
       const current = coordStorage.read();
       const effectiveLogoutSeq = Math.max(
         lastLogoutSeq,
@@ -483,11 +545,13 @@ export function createH5TabSync(
       if (current && current.seq > waitStartSeq) {
         if (current.status === "succeeded") {
           const msg = await waitForRoundResult(current.roundId);
-          if (lastLogoutSeq > effectiveLogoutSeq) {
+          if (disposed || lastLogoutSeq > effectiveLogoutSeq) {
             return { kind: "logged-out" };
           }
+          if (coordStorage.read()?.seq !== current.seq || lastSeenSeq > current.seq) return { kind: "unknown" };
           if (
             msg &&
+            msg.seq === current.seq &&
             msg.seq > effectiveLogoutSeq &&
             ((msg.kind === "refresh-result" && msg.outcome === "succeeded") ||
               msg.kind === "login-succeeded")
@@ -543,6 +607,7 @@ export function createH5TabSync(
         return { kind: "unknown" };
       }
 
+      clearResultCache();
       const roundId = defaultId("round");
       const startSeq = nextSeq(current?.seq ?? waitStartSeq);
       coordStorage.write({
@@ -562,6 +627,7 @@ export function createH5TabSync(
         if (lastLogoutSeq > effectiveLogoutSeq) {
           return { kind: "logged-out" };
         }
+        if (coordStorage.read()?.roundId !== roundId) return { kind: "unknown" };
         const doneSeq = nextSeq(startSeq);
         coordStorage.write({
           seq: doneSeq,
@@ -585,6 +651,7 @@ export function createH5TabSync(
           return { kind: "logged-out" };
         }
         const classified = classifyRefreshError(error, now());
+        if (coordStorage.read()?.roundId !== roundId) return { kind: "unknown" };
         const doneSeq = nextSeq(startSeq);
         coordStorage.write({
           seq: doneSeq,
@@ -627,8 +694,11 @@ export function createH5TabSync(
   }
 
   function notifyLogin(credential: H5CredentialResponse) {
+    if (disposed) return;
     const seq = nextSeq();
     const roundId = defaultId("round");
+    clearResultCache();
+    cancelRoundWaiters();
     const effectiveLogoutSeq = Math.max(
       lastLogoutSeq,
       coordStorage.read()?.logoutSeq ?? 0,
@@ -656,7 +726,8 @@ export function createH5TabSync(
   async function coordinateLogout<T>(runLogout: () => Promise<T>): Promise<T> {
     const seq = nextSeq();
     lastLogoutSeq = seq;
-    rejectAllWaitersAsLogout();
+    clearResultCache();
+    cancelRoundWaiters();
     coordStorage.write({
       seq,
       roundId: defaultId("round"),
@@ -680,13 +751,16 @@ export function createH5TabSync(
         ran = true;
         runLogout().then(resolve, reject);
       };
-      const timer = setTimeout(() => {
-        if (!lockFinished) execute();
-      }, logoutLockTimeoutMs);
+      const timer = trackTimer(
+        setTimeout(() => {
+          pendingTimers.delete(timer);
+          if (!lockFinished) execute();
+        }, logoutLockTimeoutMs),
+      );
       locks
         .request(H5_LOCK_NAME, async () => {
           lockFinished = true;
-          clearTimeout(timer);
+          clearTrackedTimer(timer);
           if (!ran) {
             ran = true;
             ranInsideLock = true;
@@ -696,11 +770,11 @@ export function createH5TabSync(
         })
         .then(
           (value) => {
-            clearTimeout(timer);
+            clearTrackedTimer(timer);
             if (ranInsideLock) resolve(value);
           },
           (err) => {
-            clearTimeout(timer);
+            clearTrackedTimer(timer);
             if (!ran) execute();
             else if (ranInsideLock) reject(err);
           },
@@ -709,12 +783,34 @@ export function createH5TabSync(
   }
 
   function dispose() {
-    rejectAllWaitersAsLogout();
+    if (disposed) return;
+    disposed = true;
+    clearResultCache();
+    for (const timer of Array.from(pendingTimers)) {
+      clearTrackedTimer(timer);
+    }
+    consumedRounds.clear();
+    cancelRoundWaiters();
     try {
-      channel?.close();
+      if (channel) {
+        channel.onmessage = null;
+        channel.close();
+      }
     } catch {
       /* ignore */
     }
+  }
+
+  function stats() {
+    let pendingWaiters = 0;
+    for (const list of roundWaiters.values()) {
+      pendingWaiters += list.length;
+    }
+    return {
+      cachedResults: cached ? 1 : 0,
+      pendingWaiters,
+      activeTimers: pendingTimers.size,
+    };
   }
 
   return {
@@ -724,5 +820,6 @@ export function createH5TabSync(
     notifyLogin,
     coordinateLogout,
     dispose,
+    stats,
   };
 }

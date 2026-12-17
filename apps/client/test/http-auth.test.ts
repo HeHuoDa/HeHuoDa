@@ -31,6 +31,37 @@ const validProfile = {
 };
 
 describe("认证 HTTP 通道与 401 协调", () => {
+  it.each([5000, 12000])("Android 刷新超时 %i ms 对照模拟 8 秒读取延迟", async (refreshTimeoutMs) => {
+    vi.useFakeTimers();
+    try {
+      capacitorRequest.mockImplementationOnce(async ({ readTimeout }) => {
+        await new Promise((resolve) => setTimeout(resolve, Math.min(8000, readTimeout)));
+        if (readTimeout < 8000) throw new Error("read timeout");
+        return {
+          status: 200, headers: {},
+          data: {
+            kind: "active", user: validProfile.user, accessToken: "at-2", refreshToken: "rt-2",
+            accessExpiresAt: "2099-10-01T00:15:00.000Z",
+            sessionExpiresAt: "2099-11-01T00:00:00.000Z",
+          },
+        };
+      });
+      const http = createAuthHttpClient(createAndroidCapacitorTransport(), () => ({
+        baseUrl: "https://api.example/api/v1", timeout: 5000,
+      }));
+      const api = createAuthApi(http, http, { h5: false, refreshTimeoutMs });
+      const pending = api.refresh("rt-1").promise;
+      const check = refreshTimeoutMs === 5000
+        ? expect(pending).rejects.toMatchObject({ kind: "timeout" })
+        : expect(pending).resolves.toMatchObject({ kind: "active" });
+      await vi.advanceTimersByTimeAsync(8000);
+      await check;
+      expect(capacitorRequest).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("Android 原生传输拒绝浏览器来源头、启用禁重定向并显式附带 JSON Content-Type", async () => {
     expect(() => sanitizeNativeHeaders({ Origin: "https://h5.example" })).toThrow(
       RequestError,

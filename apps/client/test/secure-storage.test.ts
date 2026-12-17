@@ -287,4 +287,90 @@ describe("Android 安全存储 TS 桥接契约", () => {
     });
     expect(await storage.read(1)).toEqual({ status: "stale" });
   });
+
+  it("异步获取 Capacitor Proxy 插件时绝不误触 Proxy.then 导致挂起或未捕获拒绝", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      // 1. 受控 Thenable 陷阱 Proxy（等价 Capacitor registerPlugin 对任意属性生成拦截函数）
+      const accessedProps: string[] = [];
+      const proxyPlugin = new Proxy(
+        {},
+        {
+          get(_target, prop) {
+            const key = String(prop);
+            accessedProps.push(key);
+            if (key === "then") {
+              return () =>
+                Promise.reject(
+                  new Error('Plugin method "then" is not implemented'),
+                );
+            }
+            if (key === "readToken") {
+              return async (opts: { requestId: string; generation: number }) => ({
+                ok: true,
+                operation: "read",
+                phase: "completed",
+                status: "available",
+                requestId: opts.requestId,
+                generation: opts.generation,
+                value: "rt_proxy_ok",
+              });
+            }
+            if (key === "writeToken") {
+              return async (opts: { requestId: string; generation: number }) => ({
+                ok: true,
+                operation: "write",
+                phase: "completed",
+                status: "written",
+                requestId: opts.requestId,
+                generation: opts.generation,
+              });
+            }
+            return async () => ({});
+          },
+        },
+      ) as SecureAuthStoragePluginApi;
+
+      const wrappedStorage = createAndroidAsyncAuthStorage(proxyPlugin);
+      const readRes = await Promise.race([
+        wrappedStorage.read(1),
+        new Promise<never>((_, rej) =>
+          setTimeout(() => rej(new Error("read hung on proxy.then")), 300),
+        ),
+      ]);
+      const writeRes = await Promise.race([
+        wrappedStorage.write("rt_next", 1),
+        new Promise<never>((_, rej) =>
+          setTimeout(() => rej(new Error("write hung on proxy.then")), 300),
+        ),
+      ]);
+      expect(readRes).toEqual({ status: "available", token: "rt_proxy_ok" });
+      expect(writeRes.ok).toBe(true);
+      expect(accessedProps).not.toContain("then");
+      expect(accessedProps).toEqual(["readToken", "writeToken"]);
+
+      // 2. 不传替身、直接走真实 @capacitor/core registerPlugin("SecureAuthStorage")
+      const realCapacitorStorage = createAndroidAsyncAuthStorage();
+      const realRead = await Promise.race([
+        realCapacitorStorage.read(1),
+        new Promise<never>((_, rej) =>
+          setTimeout(() => rej(new Error("real registerPlugin hung")), 300),
+        ),
+      ]);
+      const realWrite = await Promise.race([
+        realCapacitorStorage.write("rt_1", 1),
+        new Promise<never>((_, rej) =>
+          setTimeout(() => rej(new Error("real registerPlugin write hung")), 300),
+        ),
+      ]);
+      expect(realRead.status).toBe("unavailable");
+      expect(realWrite.ok).toBe(false);
+      await new Promise((r) => setTimeout(r, 15));
+      expect(unhandled).toHaveLength(0);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
 });
