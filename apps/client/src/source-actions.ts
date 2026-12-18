@@ -40,7 +40,9 @@ function legacyCopy(text: string): boolean {
   document.body.append(field);
   field.select();
   try {
-    return typeof document.execCommand === "function" && document.execCommand("copy");
+    return (
+      typeof document.execCommand === "function" && document.execCommand("copy")
+    );
   } catch {
     return false;
   } finally {
@@ -123,7 +125,8 @@ export async function openValidatedSource(
     } catch {
       return {
         status: "error",
-        message: "暂时无法打开内置原文阅读器，请使用下方「复制链接」到浏览器核对。",
+        message:
+          "暂时无法打开内置原文阅读器，请使用下方「复制链接」到浏览器核对。",
         url: source.url,
       };
     }

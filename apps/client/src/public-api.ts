@@ -17,12 +17,7 @@ import {
 const REQUEST_TIMEOUT_MS = 5000;
 
 export type PublicErrorKind =
-  | "config"
-  | "network"
-  | "timeout"
-  | "http"
-  | "invalid-response"
-  | "cancelled";
+  "config" | "network" | "timeout" | "http" | "invalid-response" | "cancelled";
 
 export class PublicRequestError extends Error {
   readonly kind: PublicErrorKind;
@@ -140,7 +135,10 @@ async function publicGet(
       if (msg.includes("timeout") || msg.includes("timed out")) {
         throw new PublicRequestError("timeout", "连接超时，请检查网络后重试。");
       }
-      throw new PublicRequestError("network", "网络连接失败，请检查网络后重试。");
+      throw new PublicRequestError(
+        "network",
+        "网络连接失败，请检查网络后重试。",
+      );
     }
     if (externalSignal?.aborted) {
       throw new PublicRequestError("cancelled", "请求已取消");
@@ -241,7 +239,10 @@ export async function fetchCompetitionDetail(
   id: string,
   signal?: AbortSignal,
 ): Promise<CompetitionDetail> {
-  const data = await publicGet(`/competitions/${encodeURIComponent(id)}`, signal);
+  const data = await publicGet(
+    `/competitions/${encodeURIComponent(id)}`,
+    signal,
+  );
   if (!isCompetitionDetail(data) || data.id !== id) {
     throw new PublicRequestError("invalid-response", "比赛详情数据异常");
   }

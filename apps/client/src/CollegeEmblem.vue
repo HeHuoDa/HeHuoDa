@@ -58,8 +58,7 @@ watch(
       draggable="false"
       class="college-emblem__img"
       :class="{
-        'college-emblem__img--contain':
-          college.whiteArtwork || insetArtwork,
+        'college-emblem__img--contain': college.whiteArtwork || insetArtwork,
         'college-emblem__img--fill': stretchToFill.has(collegeId),
         'college-emblem__img--inset': insetArtwork,
         'college-emblem__img--blend': opaqueWhiteCanvas.has(collegeId),

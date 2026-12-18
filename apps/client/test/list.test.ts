@@ -19,7 +19,13 @@ const collegeDirectory = colleges.map((c, order) => ({
   order,
 }));
 
-function makeEntry(id: string, name: string, stageId = `s-${id}`, status: "open" | "upcoming" | "closed" = "open", host = "agriculture") {
+function makeEntry(
+  id: string,
+  name: string,
+  stageId = `s-${id}`,
+  status: "open" | "upcoming" | "closed" = "open",
+  host = "agriculture",
+) {
   return {
     competition: {
       id,
@@ -265,7 +271,10 @@ it("支持学院多选、显式空选、关键词搜索、状态筛选与分页�
       }
       return Response.json({
         items: [
-          makeEntry("c-1", hosts ? `学院:${hosts}:${q}:${status}` : `第1页:${q}:${status}`),
+          makeEntry(
+            "c-1",
+            hosts ? `学院:${hosts}:${q}:${status}` : `第1页:${q}:${status}`,
+          ),
           makeEntry("c-2", "比赛2"),
           makeEntry("c-3", "比赛3"),
           makeEntry("c-4", "比赛4"),
@@ -292,10 +301,14 @@ it("支持学院多选、显式空选、关键词搜索、状态筛选与分页�
   // 越界页码按服务端实际页码纠偏为第 2 页，不发 category/eligible
   expect(app.text()).toContain("末页比赛");
   expect(router.currentRoute.value.query.page).toBe("2");
-  expect(requestedUrls.some((u) => u.includes("category=") || u.includes("eligible="))).toBe(false);
+  expect(
+    requestedUrls.some(
+      (u) => u.includes("category=") || u.includes("eligible="),
+    ),
+  ).toBe(false);
 
   // 点击状态筛选「尚未开始」应回到第 1 页
-  await app.get('button.status-pill:nth-child(3)').trigger("click");
+  await app.get("button.status-pill:nth-child(3)").trigger("click");
   await flushPromises();
   expect(router.currentRoute.value.query.page).toBeUndefined();
   expect(router.currentRoute.value.query.status).toBe("upcoming");
@@ -308,7 +321,7 @@ it("支持学院多选、显式空选、关键词搜索、状态筛选与分页�
   expect(requestedUrls.some((u) => u.includes("hosts=&"))).toBe(true);
 
   // 点「选回全部学院」恢复
-  await app.get('button.retry-btn').trigger("click");
+  await app.get("button.retry-btn").trigger("click");
   await flushPromises();
   expect(app.text()).toContain("比赛4");
 
@@ -331,7 +344,9 @@ it("支持学院多选、显式空选、关键词搜索、状态筛选与分页�
   expect(app.text()).toContain("学院:agriculture:创新:upcoming");
 
   // 翻页到第 2 页
-  await app.get('nav[aria-label="比赛分页"] button:last-child').trigger("click");
+  await app
+    .get('nav[aria-label="比赛分页"] button:last-child')
+    .trigger("click");
   await flushPromises();
   expect(app.text()).toContain("第二页比赛");
   app.unmount();
@@ -470,19 +485,23 @@ it("保留未知查询参数、清理 page=1 脏 URL、刷新不隐藏已有列�
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string) => {
-      if (url === "/api/v1/colleges") return Promise.resolve(Response.json(collegeDirectory));
+      if (url === "/api/v1/colleges")
+        return Promise.resolve(Response.json(collegeDirectory));
       if (mode === "slow-ok") {
         return new Promise<Response>((r) => {
           resolveSlow = r;
         });
       }
-      if (mode === "http-503") return Promise.resolve(new Response(null, { status: 503 }));
+      if (mode === "http-503")
+        return Promise.resolve(new Response(null, { status: 503 }));
       return Promise.resolve(Response.json(samplePage));
     }),
   );
 
   const router = createClientRouter(createMemoryHistory());
-  await router.push("/home?category=legacy&eligible=all&status=bad&page=1&from=share");
+  await router.push(
+    "/home?category=legacy&eligible=all&status=bad&page=1&from=share",
+  );
   await router.isReady();
   const app = mount(RouterView, {
     global: { plugins: [createPinia(), router] },
@@ -513,7 +532,9 @@ it("保留未知查询参数、清理 page=1 脏 URL、刷新不隐藏已有列�
   vi.stubGlobal("navigator", { onLine: false });
   window.dispatchEvent(new Event("offline"));
   await flushPromises();
-  expect(app.get('[role="alert"]').text()).not.toContain("恢复联网后将自动重试");
+  expect(app.get('[role="alert"]').text()).not.toContain(
+    "恢复联网后将自动重试",
+  );
   expect(app.find("button.retry-btn").exists()).toBe(true);
 
   app.unmount();

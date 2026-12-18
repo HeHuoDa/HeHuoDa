@@ -122,7 +122,10 @@ export function createHistoryTracker(): HistoryTracker {
       }
       if (pendingNav?.type === "pop") {
         const delta = pendingNav.delta || -1;
-        stackIndex = Math.max(0, Math.min(stack.length - 1, stackIndex + delta));
+        stackIndex = Math.max(
+          0,
+          Math.min(stack.length - 1, stackIndex + delta),
+        );
         currentFullPath = to.fullPath;
         const key = currentKey();
         const saved = entries.get(key);

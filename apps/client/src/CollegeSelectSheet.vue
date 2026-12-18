@@ -34,9 +34,7 @@ const selectedDraftIds = computed<readonly string[]>(() =>
 
 const filteredColleges = computed(() => {
   const kw = query.value.trim();
-  return kw
-    ? collegeItems.filter((c) => c.name.includes(kw))
-    : collegeItems;
+  return kw ? collegeItems.filter((c) => c.name.includes(kw)) : collegeItems;
 });
 
 const summary = computed(() =>
@@ -112,8 +110,7 @@ function onPointerUp(event: PointerEvent) {
 
 function syncViewport() {
   if (typeof window === "undefined") return;
-  viewportHeight.value =
-    window.visualViewport?.height ?? window.innerHeight;
+  viewportHeight.value = window.visualViewport?.height ?? window.innerHeight;
 }
 
 function bindViewport() {

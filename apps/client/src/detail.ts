@@ -11,12 +11,7 @@ import {
 } from "./public-api";
 
 export type DetailLoadStatus =
-  | "idle"
-  | "loading"
-  | "ready"
-  | "missing"
-  | "error"
-  | "disconnected";
+  "idle" | "loading" | "ready" | "missing" | "error" | "disconnected";
 
 export function createDetailLoader() {
   const status = ref<DetailLoadStatus>(
@@ -113,7 +108,9 @@ export function createDetailLoader() {
     if (!isVisible) cancel();
   }
 
-  function bindAutoRecovery(onRecover?: () => Promise<void> | void): () => void {
+  function bindAutoRecovery(
+    onRecover?: () => Promise<void> | void,
+  ): () => void {
     const onNet = () => {
       offline.value =
         typeof navigator !== "undefined" ? navigator.onLine === false : false;

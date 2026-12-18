@@ -68,7 +68,8 @@ export const useCompetitions = defineStore("competitions", () => {
     }
     const currentGen = ++generation;
     abortInFlight();
-    const ac = typeof AbortController === "function" ? new AbortController() : null;
+    const ac =
+      typeof AbortController === "function" ? new AbortController() : null;
     controller = ac;
     loading.value = true;
     failed.value = false;
@@ -165,7 +166,9 @@ export const useCompetitions = defineStore("competitions", () => {
     }
   }
 
-  function bindAutoRecovery(onRecover?: () => Promise<void> | void): () => void {
+  function bindAutoRecovery(
+    onRecover?: () => Promise<void> | void,
+  ): () => void {
     const onNet = () => {
       offline.value =
         typeof navigator !== "undefined" ? navigator.onLine === false : false;

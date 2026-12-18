@@ -46,8 +46,7 @@ const searchInput = ref("");
 
 const instance = getCurrentInstance();
 const router = instance?.appContext.config.globalProperties.$router as
-  | Router
-  | undefined;
+  Router | undefined;
 const tracker = getRouterHistoryTracker(router);
 
 const noColleges = computed(
@@ -65,12 +64,16 @@ const canAutoRetryOffline = computed(
     (list.errorKind === "network" || list.errorKind === "timeout"),
 );
 
-function readRawQuery(source?: LocationQuery): Record<string, string | string[]> {
+function readRawQuery(
+  source?: LocationQuery,
+): Record<string, string | string[]> {
   const out: Record<string, string | string[]> = {};
   if (!source) return out;
   for (const [k, v] of Object.entries(source)) {
     if (Array.isArray(v)) {
-      const items = v.filter((item): item is string => typeof item === "string");
+      const items = v.filter(
+        (item): item is string => typeof item === "string",
+      );
       if (items.length) out[k] = items;
     } else if (typeof v === "string") {
       out[k] = v;
@@ -86,7 +89,9 @@ function toLocationQuery(
   preserveUnknown = true,
 ): LocationQueryRaw {
   const base =
-    preserveUnknown && router ? readRawQuery(router.currentRoute.value.query) : {};
+    preserveUnknown && router
+      ? readRawQuery(router.currentRoute.value.query)
+      : {};
   const raw = writeFilters(base, filters);
   const query: LocationQueryRaw = {};
   for (const [k, v] of Object.entries(raw)) {
@@ -217,8 +222,7 @@ function resetFilters() {
 }
 
 async function goToPage(nextPage: number) {
-  const safe =
-    Number.isSafeInteger(nextPage) && nextPage > 0 ? nextPage : 1;
+  const safe = Number.isSafeInteger(nextPage) && nextPage > 0 ? nextPage : 1;
   if (router) {
     await router.push({
       path: router.currentRoute.value.path,
@@ -364,7 +368,10 @@ onBeforeUnmount(() => {
               : list.errorMessage || "比赛加载失败，请检查网络后重试。"
           }}
         </p>
-        <p v-if="!canAutoRetryOffline && list.requestId" class="hhr-error-detail">
+        <p
+          v-if="!canAutoRetryOffline && list.requestId"
+          class="hhr-error-detail"
+        >
           请求编号：{{ list.requestId }}
         </p>
         <button
@@ -376,7 +383,11 @@ onBeforeUnmount(() => {
           重试加载
         </button>
       </div>
-      <div v-else-if="list.page?.items.length === 0" role="status" class="message">
+      <div
+        v-else-if="list.page?.items.length === 0"
+        role="status"
+        class="message"
+      >
         <p class="empty-title">
           {{
             noColleges
@@ -410,7 +421,11 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <template v-else-if="list.page">
-        <p v-if="list.loading" class="hhr-notice-bar refresh-banner" role="status">
+        <p
+          v-if="list.loading"
+          class="hhr-notice-bar refresh-banner"
+          role="status"
+        >
           正在刷新比赛列表…
         </p>
         <div class="count-row">
@@ -436,7 +451,10 @@ onBeforeUnmount(() => {
               @click="openDetail(entry.competition.id)"
             >
               <div class="meta">
-                <span>{{ entry.competition.edition }} · {{ entry.competition.category }}</span>
+                <span
+                  >{{ entry.competition.edition }} ·
+                  {{ entry.competition.category }}</span
+                >
                 <span
                   class="badge"
                   :class="{ open: entry.primaryStatus === 'open' }"

@@ -60,8 +60,7 @@ const BUSINESS_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 
 const instance = getCurrentInstance();
 const router = instance?.appContext.config.globalProperties.$router as
-  | Router
-  | undefined;
+  Router | undefined;
 const tracker = getRouterHistoryTracker(router);
 const favorites = useFavorites();
 const loader = createDetailLoader();
@@ -193,7 +192,7 @@ function stageTimeRows(stage: CompetitionStage, evaluatedAt: string) {
 function stageScopeDiffers(stage: CompetitionStage): boolean {
   return Boolean(
     firstStage.value &&
-      !sameParticipationScope(stage.scope, firstStage.value.scope),
+    !sameParticipationScope(stage.scope, firstStage.value.scope),
   );
 }
 
@@ -361,13 +360,13 @@ loader.setVisible(true);
 if (router) {
   void loadDetail();
   stopWatch = watch(
-    () => [currentRoute.value?.params.id, currentRoute.value?.query.stage, currentRoute.value?.hash],
+    () => [
+      currentRoute.value?.params.id,
+      currentRoute.value?.query.stage,
+      currentRoute.value?.hash,
+    ],
     (next, prev) => {
-      if (
-        next[0] === prev[0] &&
-        next[1] === prev[1] &&
-        next[2] === prev[2]
-      ) {
+      if (next[0] === prev[0] && next[1] === prev[1] && next[2] === prev[2]) {
         return;
       }
       if (currentRoute.value?.name !== "competition-detail") return;
@@ -410,10 +409,18 @@ onBeforeUnmount(() => {
     </header>
 
     <main class="detail-main">
-      <section v-if="parameterError" class="hhr-panel detail-state" role="alert">
+      <section
+        v-if="parameterError"
+        class="hhr-panel detail-state"
+        role="alert"
+      >
         <h2>无法打开比赛详情</h2>
         <p>{{ parameterError }}</p>
-        <button type="button" class="hhr-btn hhr-btn--secondary" @click="goBack">
+        <button
+          type="button"
+          class="hhr-btn hhr-btn--secondary"
+          @click="goBack"
+        >
           返回比赛列表
         </button>
       </section>
@@ -444,7 +451,11 @@ onBeforeUnmount(() => {
       >
         <h2>比赛不存在</h2>
         <p>未找到这项比赛，比赛可能未公开或链接已失效。</p>
-        <button type="button" class="hhr-btn hhr-btn--secondary" @click="goBack">
+        <button
+          type="button"
+          class="hhr-btn hhr-btn--secondary"
+          @click="goBack"
+        >
           返回比赛列表
         </button>
       </section>
@@ -459,7 +470,8 @@ onBeforeUnmount(() => {
           {{
             canAutoRetryOffline
               ? "当前设备未连接网络，恢复联网后将自动重试。"
-              : loader.errorMessage.value || "比赛详情加载失败，请检查网络后重试。"
+              : loader.errorMessage.value ||
+                "比赛详情加载失败，请检查网络后重试。"
           }}
         </p>
         <p
@@ -543,10 +555,7 @@ onBeforeUnmount(() => {
             <span v-else class="action-empty">暂无可用官方原文</span>
           </div>
 
-          <div
-            v-if="favoriteFeedback || favorites.count > 0"
-            class="fav-strip"
-          >
+          <div v-if="favoriteFeedback || favorites.count > 0" class="fav-strip">
             <span v-if="favoriteFeedback" role="status">{{
               favoriteFeedback
             }}</span>
@@ -612,7 +621,11 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <p v-if="hasInvalidPrimaryUrl" class="invalid-source-msg" role="status">
+          <p
+            v-if="hasInvalidPrimaryUrl"
+            class="invalid-source-msg"
+            role="status"
+          >
             来源地址无效，无法打开或复制。
           </p>
           <p v-else-if="!primarySource" class="source-domain">
@@ -623,7 +636,11 @@ onBeforeUnmount(() => {
             }}
           </p>
 
-          <div v-if="openFeedback" class="source-feedback open-feedback-row" role="status">
+          <div
+            v-if="openFeedback"
+            class="source-feedback open-feedback-row"
+            role="status"
+          >
             <span>{{ openFeedback }}</span>
             <button
               v-if="lastFailedSourceUrl"
@@ -657,7 +674,10 @@ onBeforeUnmount(() => {
 
           <div v-if="extraNoticeItems.length" class="extra-notices">
             <span class="extra-label">补充文件：</span>
-            <template v-for="{ notice, source } in extraNoticeItems" :key="notice.id">
+            <template
+              v-for="{ notice, source } in extraNoticeItems"
+              :key="notice.id"
+            >
               <template v-if="source">
                 <button
                   v-if="androidReader"
@@ -678,7 +698,9 @@ onBeforeUnmount(() => {
                 </a>
               </template>
               <span v-else class="extra-invalid">
-                {{ notice.publisher }}·{{ noticeLabels[notice.kind] }}（来源地址无效）
+                {{ notice.publisher }}·{{
+                  noticeLabels[notice.kind]
+                }}（来源地址无效）
               </span>
             </template>
           </div>
@@ -845,7 +867,10 @@ onBeforeUnmount(() => {
                       <dt>相关说明</dt>
                       <dd class="stage-links">
                         <template
-                          v-for="{ notice, source } in stageNotices(detail, stage)"
+                          v-for="{ notice, source } in stageNotices(
+                            detail,
+                            stage,
+                          )"
                           :key="notice.id"
                         >
                           <template v-if="source">
@@ -874,7 +899,9 @@ onBeforeUnmount(() => {
                             </a>
                           </template>
                           <span v-else class="extra-invalid">
-                            {{ noticeLabels[notice.kind] }}（来源地址无效，无法打开）
+                            {{
+                              noticeLabels[notice.kind]
+                            }}（来源地址无效，无法打开）
                           </span>
                         </template>
                       </dd>

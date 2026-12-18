@@ -128,10 +128,7 @@ describe("公开原文地址校验（ADR 0011 第 2 节）", () => {
   });
 
   it("拒绝重定向循环", () => {
-    const chain = new Set([
-      "https://example.org/a",
-      "https://example.org/b",
-    ]);
+    const chain = new Set(["https://example.org/a", "https://example.org/b"]);
     const res = resolveNextSourceUrl(
       "https://example.org/b",
       "https://example.org/a",
@@ -145,13 +142,21 @@ describe("公开原文地址校验（ADR 0011 第 2 节）", () => {
     expect(idn).not.toBeNull();
     expect(idn?.hostname.startsWith("xn--")).toBe(true);
 
-    expect(resolvePublicSourceUrl("https://example.org:000443/a")).not.toBeNull();
+    expect(
+      resolvePublicSourceUrl("https://example.org:000443/a"),
+    ).not.toBeNull();
     expect(resolvePublicSourceUrl("https:///example.org/path")).toBeNull();
     expect(
-      resolveNextSourceUrl("https://example.org/news/article.htm", "https:relative"),
+      resolveNextSourceUrl(
+        "https://example.org/news/article.htm",
+        "https:relative",
+      ),
     ).toMatchObject({ ok: false });
     expect(
-      resolveNextSourceUrl("https://example.org/news/article.htm", "///example.org/path"),
+      resolveNextSourceUrl(
+        "https://example.org/news/article.htm",
+        "///example.org/path",
+      ),
     ).toMatchObject({ ok: false });
   });
 });

@@ -1,4 +1,7 @@
-import { colleges as domainColleges, type CollegeId } from "@hehuoda/client-domain/colleges";
+import {
+  colleges as domainColleges,
+  type CollegeId,
+} from "@hehuoda/client-domain/colleges";
 
 const emblemModules = import.meta.glob<string>("./assets/colleges/*.png", {
   eager: true,

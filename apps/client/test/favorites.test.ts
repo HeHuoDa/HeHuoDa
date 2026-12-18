@@ -19,7 +19,15 @@ const detailSample = {
   organizer: "教务处",
   origin: "official" as const,
   evaluatedAt: "2026-12-15T00:00:00Z",
-  tracks: [{ id: "t-1", name: "常规", mode: "team" as const, members: "3人", rules: "无" }],
+  tracks: [
+    {
+      id: "t-1",
+      name: "常规",
+      mode: "team" as const,
+      members: "3人",
+      rules: "无",
+    },
+  ],
   notices: [],
   stages: [
     {
@@ -159,10 +167,18 @@ it("收藏页并发加载一条成功一条网络失败时不误解除恢复闸�
     vi.fn(async (url: string) => {
       if (url === "/api/v1/competitions/c-a") {
         if (failA) throw new TypeError("Failed to fetch");
-        return Response.json({ ...detailSample, id: "c-a", name: "恢复成功赛A" });
+        return Response.json({
+          ...detailSample,
+          id: "c-a",
+          name: "恢复成功赛A",
+        });
       }
       if (url === "/api/v1/competitions/c-b") {
-        return Response.json({ ...detailSample, id: "c-b", name: "首轮成功赛B" });
+        return Response.json({
+          ...detailSample,
+          id: "c-b",
+          name: "首轮成功赛B",
+        });
       }
       if (url === "/api/v1/competitions/c-503") {
         return new Response(null, { status: 503 });
@@ -208,7 +224,9 @@ it("收藏页并发加载一条成功一条网络失败时不误解除恢复闸�
   vi.stubGlobal("navigator", { onLine: false });
   window.dispatchEvent(new Event("offline"));
   await flushPromises();
-  expect(app.get('[role="alert"]').text()).not.toContain("恢复联网后将自动重试");
+  expect(app.get('[role="alert"]').text()).not.toContain(
+    "恢复联网后将自动重试",
+  );
   expect(app.text()).toContain("重试加载");
 
   app.unmount();

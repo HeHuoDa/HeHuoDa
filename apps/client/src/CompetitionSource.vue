@@ -15,8 +15,7 @@ import "./discovery.css";
 
 const instance = getCurrentInstance();
 const router = instance?.appContext.config.globalProperties.$router as
-  | Router
-  | undefined;
+  Router | undefined;
 const tracker = getRouterHistoryTracker(router);
 const androidReader = isAndroidNativeReader();
 

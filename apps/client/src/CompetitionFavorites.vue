@@ -35,8 +35,7 @@ interface FavoriteRow {
 
 const instance = getCurrentInstance();
 const router = instance?.appContext.config.globalProperties.$router as
-  | Router
-  | undefined;
+  Router | undefined;
 const tracker = getRouterHistoryTracker(router);
 const favorites = useFavorites();
 const top = useTemplateRef<HTMLElement>("top");
@@ -345,7 +344,9 @@ onBeforeUnmount(() => {
               @click="retryRow(row.id)"
             >
               <RefreshCw :size="14" aria-hidden="true" />
-              <span>{{ row.status === "missing" ? "重新查询" : "重试加载" }}</span>
+              <span>{{
+                row.status === "missing" ? "重新查询" : "重试加载"
+              }}</span>
             </button>
             <button
               type="button"

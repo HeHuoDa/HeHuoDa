@@ -267,7 +267,9 @@ it("第 2 页非零位置进入第二赛段、读至中段后退恢复列表与�
         return Promise.resolve(Response.json(collegeDirectory));
       }
       if (url.includes("/competitions/grouped")) {
-        const pageNum = new URL(url, "http://localhost").searchParams.get("page");
+        const pageNum = new URL(url, "http://localhost").searchParams.get(
+          "page",
+        );
         return Promise.resolve(Response.json(pageNum === "2" ? page2 : page1));
       }
       if (url === "/api/v1/competitions/c-2") {
@@ -292,7 +294,9 @@ it("第 2 页非零位置进入第二赛段、读至中段后退恢复列表与�
   await flushPromises();
 
   // 1. 进入第 2 页
-  await app.get('nav[aria-label="比赛分页"] button:last-child').trigger("click");
+  await app
+    .get('nav[aria-label="比赛分页"] button:last-child')
+    .trigger("click");
   await flushPromises();
   expect(app.text()).toContain("第二页多赛段比赛");
   expect(router.currentRoute.value.query.page).toBe("2");
@@ -407,7 +411,9 @@ it("学院多选弹窗支持 Android 返回拦截关闭且未确认草稿不改�
   await app.get("button.filter-entry").trigger("click");
   await flushPromises();
   // 在弹窗内点选农学院但未点确定
-  await app.get('dialog button[data-college-id="agriculture"]').trigger("click");
+  await app
+    .get('dialog button[data-college-id="agriculture"]')
+    .trigger("click");
   expect(window.__hehuodaBack?.()).toBe("handled");
   await flushPromises();
   expect(router.currentRoute.value.query.hosts).not.toBe("agriculture");
@@ -418,7 +424,8 @@ it("学院多选弹窗支持 Android 返回拦截关闭且未确认草稿不改�
 
 it("详情页弱网自动恢复后仍恢复赛段展开与定位，503 后离线不误示自动重试，且同 URL 不同历史槽位保持独立位置", async () => {
   const { createClientRouter } = await import("../src/router");
-  const { bindRouterHistoryTracker } = await import("../src/navigation-history");
+  const { bindRouterHistoryTracker } =
+    await import("../src/navigation-history");
 
   let scrollY = 0;
   const scrollCalls: number[] = [];
@@ -449,8 +456,10 @@ it("详情页弱网自动恢复后仍恢复赛段展开与定位，503 后离线
       if (url === "/api/v1/colleges") return Response.json(collegeDirectory);
       if (url.includes("/competitions/grouped")) return Response.json(page1);
       if (url === "/api/v1/competitions/c-2") {
-        if (detailMode === "network-fail") throw new TypeError("Failed to fetch");
-        if (detailMode === "http-503") return new Response(null, { status: 503 });
+        if (detailMode === "network-fail")
+          throw new TypeError("Failed to fetch");
+        if (detailMode === "http-503")
+          return new Response(null, { status: 503 });
         return Response.json(detailC2);
       }
       return new Response(null, { status: 404 });
@@ -505,7 +514,9 @@ it("详情页弱网自动恢复后仍恢复赛段展开与定位，503 后离线
   vi.stubGlobal("navigator", { onLine: false });
   window.dispatchEvent(new Event("offline"));
   await flushPromises();
-  expect(app.get('[role="alert"]').text()).not.toContain("恢复联网后将自动重试");
+  expect(app.get('[role="alert"]').text()).not.toContain(
+    "恢复联网后将自动重试",
+  );
   expect(app.find('[role="alert"] button').exists()).toBe(true);
 
   bindRouterHistoryTracker(router).dispose();
