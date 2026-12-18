@@ -1,0 +1,187 @@
+/* R3 公开浏览共享样式：保留在 CSS @layer 外以兼容旧 WebView 96 / Chrome 95。 */
+:root {
+  --hhr-color-brand-hover: #183e30;
+  --hhr-color-accent: #e9bd56;
+  --hhr-color-accent-ink: #947127;
+  --hhr-color-danger: #b85a49;
+  --hhr-color-danger-soft: #faeee9;
+  --hhr-color-focus: #d7af55;
+  --hhr-color-input-line: #dfe5da;
+  --hhr-font-display: "Noto Serif CJK SC", "Songti SC", "SimSun", serif;
+  --hhr-radius-control: 9px;
+  --hhr-radius-badge: 5px;
+  --hhr-radius-card: 15px;
+  --hhr-radius-panel: 18px;
+}
+
+/* 两处搜索框已有带可访问名称的清除按钮。 */
+.search-input::-webkit-search-cancel-button,
+.sheet-search-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.hhr-panel {
+  background: var(--hhr-color-surface);
+  border: 1px solid var(--hhr-color-line);
+  border-radius: 16px;
+  padding: 16px;
+}
+
+.hhr-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+  box-sizing: border-box;
+}
+
+.hhr-btn--primary {
+  background: var(--hhr-color-brand);
+  color: var(--hhr-color-surface);
+}
+
+.hhr-btn--secondary {
+  background: var(--hhr-color-surface);
+  border-color: var(--hhr-color-line);
+  color: var(--hhr-color-brand);
+}
+
+.hhr-btn--soft {
+  background: var(--hhr-color-brand-soft);
+  color: var(--hhr-color-brand);
+}
+
+.hhr-btn--reveal {
+  background: transparent;
+  color: var(--hhr-color-brand);
+  padding: 0 8px;
+}
+
+.hhr-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.hhr-btn:focus-visible,
+.hhr-focusable:focus-visible {
+  outline: 3px solid var(--hhr-color-focus);
+  outline-offset: 2px;
+}
+
+.hhr-nav-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hhr-header-links {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.hhr-header-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--hhr-color-brand-soft);
+  color: var(--hhr-color-brand);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  position: relative;
+}
+
+.hhr-header-pill::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+
+.hhr-notice-bar {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--hhr-color-accent-soft);
+  color: var(--hhr-color-status-amber);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.hhr-error-detail {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--hhr-color-muted);
+  overflow-wrap: anywhere;
+}
+
+.hhr-compact-header {
+  flex-wrap: wrap;
+}
+
+.hhr-compact-header > strong {
+  min-width: 0;
+}
+
+@media (max-width: 359px) {
+  .hhr-compact-header {
+    gap: 6px;
+    font-size: 16px;
+    padding: 14px 0;
+  }
+
+  .hhr-compact-header img {
+    width: 28px;
+    height: 28px;
+  }
+
+  .hhr-compact-header .back-btn {
+    padding-right: 4px;
+    font-size: 14px;
+  }
+
+  .hhr-header-pill {
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+}
+
+/* 原生 dialog 模态滚动遏制（Modern Web Guidance） */
+dialog.hhr-sheet-dialog {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  max-height: 100%;
+  background: transparent;
+  color: var(--hhr-color-ink);
+  overscroll-behavior: contain;
+}
+
+dialog.hhr-sheet-dialog[open] {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+dialog.hhr-sheet-dialog::backdrop {
+  background: rgba(24, 62, 48, 0.38);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
