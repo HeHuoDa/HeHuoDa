@@ -123,7 +123,7 @@ export default tseslint.config(
   ...tseslint.configs.recommended,
   ...vue.configs["flat/recommended"],
   {
-    files: ["apps/web/**/*.{ts,vue}", "apps/admin/**/*.{ts,vue}"],
+    files: ["apps/{admin,client,web}/**/*.{ts,vue}"],
     languageOptions: { globals: globals.browser },
   },
   {
@@ -136,7 +136,7 @@ export default tseslint.config(
     languageOptions: { globals: globals.browser },
   },
   {
-    files: ["apps/web/**/*.vue", "apps/admin/**/*.vue", "apps/uni/**/*.vue"],
+    files: ["apps/{admin,client,uni,web}/**/*.vue"],
     languageOptions: { parserOptions: { parser: tseslint.parser } },
   },
   {
@@ -169,6 +169,7 @@ export default tseslint.config(
     // 同时覆盖 ESLint 可解析的 js/mjs/cjs/tsx/jsx：目录下新增这些脚本也必须受同一约束。
     files: [
       "apps/uni/src/**/*.{ts,tsx,js,mjs,cjs,jsx,vue}",
+      "apps/client/src/**/*.{ts,tsx,js,mjs,cjs,jsx,vue}",
       "packages/client-domain/src/**/*.{ts,tsx,js,mjs,cjs,jsx}",
     ],
     rules: {

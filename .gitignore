@@ -15,6 +15,7 @@
 /release.json
 
 # Dependencies and build output
+/.scratch/client-r1/
 node_modules/
 .pnpm-store/
 *.tsbuildinfo

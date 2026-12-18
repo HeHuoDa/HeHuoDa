@@ -1,0 +1,184 @@
+@import "tailwindcss" source("./");
+
+/* 旧 WebView 可能忽略整层样式，核心排版和重置保留在层外。 */
+:root {
+  --hhr-color-brand: #27644b;
+  --hhr-color-brand-soft: #eaf2e9;
+  --hhr-color-ink: #243d32;
+  --hhr-color-muted: #5e6d63;
+  --hhr-color-page: #f7f8f4;
+  --hhr-color-surface: #fff;
+  --hhr-color-line: #e7ebe3;
+  --hhr-color-accent-soft: #fff4d9;
+  --hhr-color-status-amber: #725114;
+  --hhr-font-body:
+    "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
+}
+html {
+  scroll-padding-top: env(safe-area-inset-top, 0px);
+}
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+p,
+ol {
+  margin: 0;
+}
+body {
+  color: var(--hhr-color-ink);
+  background: var(--hhr-color-page);
+  font: 14px/1.6 var(--hhr-font-body);
+}
+.shell {
+  max-width: 480px;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: auto;
+  padding: env(safe-area-inset-top, 0px) 16px env(safe-area-inset-bottom, 0px);
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+.shell::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: env(safe-area-inset-top, 0px);
+  background: var(--hhr-color-page);
+  pointer-events: none;
+  z-index: 10;
+}
+header,
+.heading,
+.meta,
+.stage,
+footer,
+button,
+a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+header {
+  padding: 18px 0;
+  font-size: 18px;
+  color: var(--hhr-color-brand);
+}
+header img {
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+}
+.preview {
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--hhr-color-accent-soft);
+  color: var(--hhr-color-status-amber);
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+main {
+  flex: 1;
+}
+.heading,
+.meta,
+footer {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.heading {
+  margin: 6px 0;
+}
+h1 {
+  font-size: 24px;
+  font-weight: 700;
+}
+h2 {
+  font-size: 18px;
+  line-height: 1.45;
+  font-weight: 650;
+  margin: 8px 0 4px;
+}
+p,
+.meta,
+footer {
+  color: var(--hhr-color-muted);
+  font-size: 13px;
+}
+ol {
+  list-style: none;
+  padding: 0;
+}
+li {
+  margin-top: 12px;
+}
+article,
+.message {
+  background: var(--hhr-color-surface);
+  border: 1px solid var(--hhr-color-line);
+  border-radius: 16px;
+  padding: 16px;
+}
+.badge {
+  font-size: 12px;
+  border-radius: 8px;
+  padding: 3px 8px;
+  background: var(--hhr-color-page);
+}
+.open {
+  color: var(--hhr-color-brand);
+  background: var(--hhr-color-brand-soft);
+}
+.stage {
+  border-top: 1px solid var(--hhr-color-line);
+  padding-top: 10px;
+  margin-top: 12px;
+  font-size: 13px;
+}
+svg {
+  flex-shrink: 0;
+  color: var(--hhr-color-brand);
+}
+button,
+a {
+  min-height: 44px;
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  color: var(--hhr-color-brand);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.65;
+}
+.message,
+[role="status"],
+[role="alert"] {
+  margin-top: 24px;
+  padding: 40px 16px;
+  text-align: center;
+}
+.message svg {
+  margin: auto;
+  display: block;
+}
+footer {
+  padding: 12px 0;
+  margin-top: 16px;
+}
+@media (max-width: 359px) {
+  article {
+    padding: 14px;
+  }
+  h2 {
+    font-size: 17px;
+  }
+}
