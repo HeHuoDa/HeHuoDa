@@ -512,7 +512,7 @@ it("详情页弱网自动恢复后仍恢复赛段展开与定位，503 后离线
   app.unmount();
 });
 
-it("R4 底栏元信息兼容：详情隐藏全局底栏，首页与收藏页保留底栏，且不破坏直达与返回", async () => {
+it("R4 底栏元信息兼容：详情与收藏子页隐藏全局底栏，首页保留底栏，且不破坏直达与返回", async () => {
   const { createClientRouter } = await import("../src/router");
   vi.stubGlobal(
     "fetch",
@@ -530,7 +530,7 @@ it("R4 底栏元信息兼容：详情隐藏全局底栏，首页与收藏页保�
   expect(router.currentRoute.value.meta.hideTabBar).toBeUndefined();
 
   await router.push("/my/favorites");
-  expect(router.currentRoute.value.meta.hideTabBar).toBeUndefined();
+  expect(router.currentRoute.value.meta.hideTabBar).toBe(true);
 
   await router.push("/pages/home/competition?id=c-2");
   expect(router.currentRoute.value.name).toBe("competition-detail");
@@ -544,6 +544,6 @@ it("R4 底栏元信息兼容：详情隐藏全局底栏，首页与收藏页保�
   await app.get("header button.back-btn").trigger("click");
   await flushPromises();
   expect(router.currentRoute.value.name).toBe("favorites");
-  expect(router.currentRoute.value.meta.hideTabBar).toBeUndefined();
+  expect(router.currentRoute.value.meta.hideTabBar).toBe(true);
   app.unmount();
 });

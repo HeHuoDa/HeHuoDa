@@ -74,7 +74,8 @@
 }
 
 .hhr-tabbar__item:focus-visible,
-.hhr-btn:focus-visible,
+.hhr-auth-card .hhr-btn:focus-visible,
+.hhr-profile-shell .hhr-btn:focus-visible,
 .hhr-auth-back:focus-visible,
 .hhr-method-tab:focus-visible,
 .hhr-captcha-trigger:focus-visible,
@@ -422,8 +423,9 @@
   cursor: pointer;
 }
 
-/* 按钮体系 */
-.hhr-btn {
+/* 按钮体系：限定至 R2 认证与个人中心容器，避免与 R3 discovery.css 冲突 */
+.hhr-auth-card .hhr-btn,
+.hhr-profile-shell .hhr-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -442,34 +444,40 @@
     background-color 0.15s ease;
 }
 
-.hhr-btn--primary {
+.hhr-auth-card .hhr-btn--primary,
+.hhr-profile-shell .hhr-btn--primary {
   background: var(--hhr-color-brand);
   color: var(--hhr-color-surface);
 }
 
-.hhr-btn--secondary {
+.hhr-auth-card .hhr-btn--secondary,
+.hhr-profile-shell .hhr-btn--secondary {
   background: var(--hhr-color-brand-soft);
   color: var(--hhr-color-brand);
   border-color: var(--hhr-auth-border-brand);
 }
 
-.hhr-btn--soft {
+.hhr-auth-card .hhr-btn--soft,
+.hhr-profile-shell .hhr-btn--soft {
   background: var(--hhr-color-page);
   color: var(--hhr-color-ink);
   border-color: var(--hhr-color-line);
 }
 
-.hhr-btn--danger {
+.hhr-auth-card .hhr-btn--danger,
+.hhr-profile-shell .hhr-btn--danger {
   background: var(--hhr-auth-danger-soft);
   color: var(--hhr-auth-danger);
   border-color: var(--hhr-auth-danger-line);
 }
 
-.hhr-btn--full {
+.hhr-auth-card .hhr-btn--full,
+.hhr-profile-shell .hhr-btn--full {
   width: 100%;
 }
 
-.hhr-btn--compact {
+.hhr-auth-card .hhr-btn--compact,
+.hhr-profile-shell .hhr-btn--compact {
   min-height: 44px;
   padding: 8px 12px;
   font-size: 13px;
@@ -684,7 +692,8 @@ dialog.hhr-dialog::backdrop {
 
 @media (prefers-reduced-motion: reduce) {
   .hhr-tabbar__item,
-  .hhr-btn {
+  .hhr-auth-card .hhr-btn,
+  .hhr-profile-shell .hhr-btn {
     transition: none;
   }
 }

@@ -28,6 +28,10 @@ public class MainActivityIsolationTest {
                 assertNotNull(activity.getBridge());
                 PluginHandle handle = activity.getBridge().getPlugin("SourceReader");
                 assertNotNull("Expected SourceReader plugin registered in MainActivity", handle);
+                PluginHandle authHandle = activity.getBridge().getPlugin("SecureAuthStorage");
+                assertNotNull(
+                        "Expected SecureAuthStorage plugin registered in MainActivity",
+                        authHandle);
 
                 WebView mainWebView = activity.getBridge().getWebView();
                 assertNotNull(mainWebView);
