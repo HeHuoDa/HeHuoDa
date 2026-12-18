@@ -63,7 +63,9 @@
   font-size: 12px;
   font-weight: 600;
   text-decoration: none;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .hhr-tabbar__item.is-active {
@@ -108,7 +110,12 @@
   right: 0;
   width: 172px;
   height: 96px;
-  background: radial-gradient(circle at 80% 25%, rgba(214, 230, 211, 0.85), rgba(252, 232, 191, 0.45) 55%, transparent 75%);
+  background: radial-gradient(
+    circle at 80% 25%,
+    rgba(214, 230, 211, 0.85),
+    rgba(252, 232, 191, 0.45) 55%,
+    transparent 75%
+  );
   border-bottom-left-radius: 96px;
 }
 
@@ -430,7 +437,9 @@
   text-decoration: none;
   cursor: pointer;
   border: 1px solid transparent;
-  transition: opacity 0.15s ease, background-color 0.15s ease;
+  transition:
+    opacity 0.15s ease,
+    background-color 0.15s ease;
 }
 
 .hhr-btn--primary {

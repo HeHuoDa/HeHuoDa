@@ -18,9 +18,7 @@ export function resolveReturnTarget(raw: unknown): string | null {
   }
   const cleanPath = value.split(/[?#]/, 1)[0];
   if (!cleanPath) return null;
-  const normalized = cleanPath.startsWith("/")
-    ? cleanPath
-    : `/${cleanPath}`;
+  const normalized = cleanPath.startsWith("/") ? cleanPath : `/${cleanPath}`;
   if (normalized === "/login" || normalized === "/campus") {
     return null;
   }

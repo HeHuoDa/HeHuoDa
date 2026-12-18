@@ -15,11 +15,7 @@ import { RequestError, type PendingRequest } from "./http";
 
 export type SchoolLoginMethod = "password" | "sms";
 export type SchoolLoginField =
-  | "account"
-  | "phone"
-  | "password"
-  | "captcha"
-  | "smsCode";
+  "account" | "phone" | "password" | "captcha" | "smsCode";
 
 export interface SchoolLoginApi {
   schoolPolicy(): PendingRequest<CampusPolicy>;
@@ -115,8 +111,10 @@ function detailNumber(error: RequestError, key: string): number | null {
 export function schoolLoginFailureMessage(error: unknown): string {
   if (!(error instanceof RequestError)) return "登录未完成，请稍后重试。";
   if (error.kind === "cancelled") return "操作已取消。";
-  if (error.kind === "timeout") return "连接超时，结果尚未确认，请查询结果或重新获取验证码。";
-  if (error.kind === "network") return "连接中断，结果尚未确认，请查询结果或重新获取验证码。";
+  if (error.kind === "timeout")
+    return "连接超时，结果尚未确认，请查询结果或重新获取验证码。";
+  if (error.kind === "network")
+    return "连接中断，结果尚未确认，请查询结果或重新获取验证码。";
   if (error.kind === "invalid-response")
     return "服务响应异常，请查询结果或重新获取验证码。";
 

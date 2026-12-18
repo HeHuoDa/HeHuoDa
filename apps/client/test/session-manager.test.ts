@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createAuthApi } from "../src/auth/auth-api";
-import {
-  createAuthHttpClient,
-  type HttpTransport,
-} from "../src/auth/http";
+import { createAuthHttpClient, type HttpTransport } from "../src/auth/http";
 import {
   createSessionManager,
   initialSessionState,
@@ -21,11 +18,13 @@ interface PersistentDisk {
   inflightRound: string | null;
 }
 
-function createTestableStorage(disk: PersistentDisk = {
-  token: null,
-  pendingLogout: false,
-  inflightRound: null,
-}) {
+function createTestableStorage(
+  disk: PersistentDisk = {
+    token: null,
+    pendingLogout: false,
+    inflightRound: null,
+  },
+) {
   const counts = {
     reads: 0,
     writes: 0,
@@ -272,7 +271,9 @@ describe("统一异步 SessionManager", () => {
         name: "KEYSTORE_UNAVAILABLE",
         expectedRefreshHttp: 0,
         expectedWaitingReason: "storage" as const,
-        setupFault: (faults: ReturnType<typeof createTestableStorage>["faults"]) => {
+        setupFault: (
+          faults: ReturnType<typeof createTestableStorage>["faults"],
+        ) => {
           faults.read = {
             status: "unavailable",
             errorCode: "KEYSTORE_UNAVAILABLE",
@@ -285,7 +286,9 @@ describe("统一异步 SessionManager", () => {
         name: "STORAGE_IO_FAILED",
         expectedRefreshHttp: 0,
         expectedWaitingReason: "storage" as const,
-        setupFault: (faults: ReturnType<typeof createTestableStorage>["faults"]) => {
+        setupFault: (
+          faults: ReturnType<typeof createTestableStorage>["faults"],
+        ) => {
           faults.read = {
             status: "unavailable",
             errorCode: "STORAGE_IO_FAILED",
@@ -367,7 +370,10 @@ describe("统一异步 SessionManager", () => {
         }
         if (req.url.endsWith("/auth/me")) {
           profileCalls += 1;
-          if (expireAccessToken && req.headers?.Authorization === "Bearer at-1") {
+          if (
+            expireAccessToken &&
+            req.headers?.Authorization === "Bearer at-1"
+          ) {
             return { statusCode: 401, data: { code: "UNAUTHORIZED" } };
           }
           return { statusCode: 200, data: profile("并发恢复后") };
@@ -696,7 +702,9 @@ describe("统一异步 SessionManager", () => {
       }
       return { statusCode: 200, data: profile() };
     });
-    await envProfileTimeout.manager.applySchoolLogin(credential("at-1", "rt-1"));
+    await envProfileTimeout.manager.applySchoolLogin(
+      credential("at-1", "rt-1"),
+    );
     expect(envProfileTimeout.state.primaryState).toBe("authenticated");
     expect(envProfileTimeout.state.profileError).toContain("超时");
     expect(envProfileTimeout.disk.token).toBe("rt-1");
@@ -708,10 +716,9 @@ describe("统一异步 SessionManager", () => {
       pendingLogout: false,
       inflightRound: null,
     };
-    const env = buildEnv(
-      async () => ({ statusCode: 200, data: profile() }),
-      { disk: sharedDisk },
-    );
+    const env = buildEnv(async () => ({ statusCode: 200, data: profile() }), {
+      disk: sharedDisk,
+    });
     await env.manager.applySchoolLogin(credential("at-1", "rt-1"));
 
     // 模拟双重失败：completeLogout 失败，保留 pendingLogout 保护
@@ -863,10 +870,10 @@ describe("统一异步 SessionManager", () => {
       return { statusCode: 200, data: profile() };
     };
     const h5State = initialSessionState();
-    const h5Http = createAuthHttpClient(
-      h5Transport,
-      () => ({ baseUrl: "/api/v1", timeout: 5000 }),
-    );
+    const h5Http = createAuthHttpClient(h5Transport, () => ({
+      baseUrl: "/api/v1",
+      timeout: 5000,
+    }));
     const h5Manager = createSessionManager(
       h5State,
       createAuthApi(h5Http, h5Http, { h5: true }),

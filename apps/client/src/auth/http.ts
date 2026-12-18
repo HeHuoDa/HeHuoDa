@@ -1,12 +1,7 @@
 import type { ApiError } from "@hehuoda/api-types";
 
 export type RequestErrorKind =
-  | "http"
-  | "invalid-response"
-  | "network"
-  | "timeout"
-  | "cancelled"
-  | "config";
+  "http" | "invalid-response" | "network" | "timeout" | "cancelled" | "config";
 
 export class RequestError extends Error {
   readonly kind: RequestErrorKind;
@@ -123,10 +118,7 @@ export function sanitizeNativeHeaders(
   if (!headers) return clean;
   for (const [key, value] of Object.entries(headers)) {
     const lower = key.toLowerCase();
-    if (
-      FORBIDDEN_NATIVE_HEADERS.has(lower) ||
-      lower.startsWith("sec-fetch-")
-    ) {
+    if (FORBIDDEN_NATIVE_HEADERS.has(lower) || lower.startsWith("sec-fetch-")) {
       throw new RequestError(
         "config",
         `原生认证请求禁止携带浏览器来源头：${key}`,
@@ -252,11 +244,9 @@ export function createAndroidCapacitorTransport(): HttpTransport {
         throw new RequestError("cancelled", "请求已取消。");
       }
       if (response.status >= 300 && response.status < 400) {
-        throw new RequestError(
-          "network",
-          "请求发生未授权重定向，已阻断。",
-          { statusCode: response.status },
-        );
+        throw new RequestError("network", "请求发生未授权重定向，已阻断。", {
+          statusCode: response.status,
+        });
       }
       return {
         statusCode: response.status,
@@ -438,7 +428,8 @@ export function createAuthHttpClient(
           fail(
             new RequestError(
               "http",
-              safeText(payload.message, 500) ?? "暂时无法连接服务，请稍后重试。",
+              safeText(payload.message, 500) ??
+                "暂时无法连接服务，请稍后重试。",
               {
                 code: safeText(payload.code, 128),
                 requestId,
@@ -454,12 +445,7 @@ export function createAuthHttpClient(
           );
         };
 
-        if (
-          response.statusCode === 401 &&
-          token !== null &&
-          auth &&
-          !retry
-        ) {
+        if (response.statusCode === 401 && token !== null && auth && !retry) {
           const refreshPromise = sharedRefresh(token, genAtAttempt);
           if (refreshPromise) {
             try {
@@ -471,9 +457,13 @@ export function createAuthHttpClient(
                 fail(refreshError);
               } else if (generationChanged()) {
                 fail(
-                  new RequestError("cancelled", "登录状态已变化，已取消重试。", {
-                    requestId,
-                  }),
+                  new RequestError(
+                    "cancelled",
+                    "登录状态已变化，已取消重试。",
+                    {
+                      requestId,
+                    },
+                  ),
                 );
               } else {
                 finishHttpFailure();

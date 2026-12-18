@@ -308,7 +308,10 @@ describe("Android 安全存储 TS 桥接契约", () => {
                 );
             }
             if (key === "readToken") {
-              return async (opts: { requestId: string; generation: number }) => ({
+              return async (opts: {
+                requestId: string;
+                generation: number;
+              }) => ({
                 ok: true,
                 operation: "read",
                 phase: "completed",
@@ -319,7 +322,10 @@ describe("Android 安全存储 TS 桥接契约", () => {
               });
             }
             if (key === "writeToken") {
-              return async (opts: { requestId: string; generation: number }) => ({
+              return async (opts: {
+                requestId: string;
+                generation: number;
+              }) => ({
                 ok: true,
                 operation: "write",
                 phase: "completed",
@@ -362,7 +368,10 @@ describe("Android 安全存储 TS 桥接契约", () => {
       const realWrite = await Promise.race([
         realCapacitorStorage.write("rt_1", 1),
         new Promise<never>((_, rej) =>
-          setTimeout(() => rej(new Error("real registerPlugin write hung")), 300),
+          setTimeout(
+            () => rej(new Error("real registerPlugin write hung")),
+            300,
+          ),
         ),
       ]);
       expect(realRead.status).toBe("unavailable");

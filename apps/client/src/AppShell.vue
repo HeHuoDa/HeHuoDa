@@ -35,11 +35,7 @@ onBeforeUnmount(() => {
   >
     <RouterView />
 
-    <nav
-      v-if="!hideTabBar"
-      class="hhr-tabbar"
-      aria-label="主导航"
-    >
+    <nav v-if="!hideTabBar" class="hhr-tabbar" aria-label="主导航">
       <div class="hhr-tabbar__inner">
         <RouterLink
           to="/"

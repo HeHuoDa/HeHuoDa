@@ -12,16 +12,10 @@ import { RequestError, type PendingRequest } from "./http";
 import type { AsyncAuthStorage, AuthStorageErrorCode } from "./storage-types";
 
 export type SessionPrimaryState =
-  | "restoring"
-  | "waiting"
-  | "authenticated"
-  | "guest";
+  "restoring" | "waiting" | "authenticated" | "guest";
 
 export type SessionWaitingReason =
-  | "offline"
-  | "storage"
-  | "rate_limit"
-  | "service";
+  "offline" | "storage" | "rate_limit" | "service";
 
 export type SessionGuestReason =
   | "initial"
@@ -611,7 +605,8 @@ export function createSessionManager(
     emitDiagnostic("refresh_start", refreshStartedAt, "native", at);
     let credentials: CredentialResponse;
     try {
-      credentials = (await api.refresh(refreshToken).promise) as CredentialResponse;
+      credentials = (await api.refresh(refreshToken)
+        .promise) as CredentialResponse;
     } catch (error) {
       if (at !== state.generation) {
         throw new RequestError("cancelled", "登录状态已变化，已丢弃过期结果。");
@@ -632,14 +627,10 @@ export function createSessionManager(
           const abortRes = await storage.abortRefresh(roundId, false, at);
           assertAbortCleared(at, abortRes);
           const seconds = detailNumber(error, "retryAfterSeconds") ?? 30;
-          enterWaiting(
-            "rate_limit",
-            `请求过于频繁，请 ${seconds} 秒后再试。`,
-            {
-              retryUntil: now() + seconds * 1000,
-              retryAfterSeconds: seconds,
-            },
-          );
+          enterWaiting("rate_limit", `请求过于频繁，请 ${seconds} 秒后再试。`, {
+            retryUntil: now() + seconds * 1000,
+            retryAfterSeconds: seconds,
+          });
           throw error;
         }
         if (
@@ -992,7 +983,12 @@ export function createSessionManager(
         state.logoutRemoteUnconfirmed = hadSession && !remoteRevoked;
         state.logoutCleanupUnconfirmed = false;
         state.logoutNotice = message;
-        emitDiagnostic("logout", startedAt, remoteRevoked ? "h5-ok" : "h5-remote-unconfirmed", nextGen);
+        emitDiagnostic(
+          "logout",
+          startedAt,
+          remoteRevoked ? "h5-ok" : "h5-remote-unconfirmed",
+          nextGen,
+        );
         return { remoteRevoked, localCleared: true, message };
       }
 
@@ -1125,7 +1121,10 @@ export function createSessionManager(
     }
     const expires = Date.parse(state.sessionExpiresAt);
     if (!Number.isFinite(expires) || expires > current) return false;
-    const nextGen = enterGuest("expired", "登录已过期，请重新使用学校账号登录。");
+    const nextGen = enterGuest(
+      "expired",
+      "登录已过期，请重新使用学校账号登录。",
+    );
     void clearConfirmedSession(nextGen);
     return true;
   }

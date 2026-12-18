@@ -9,7 +9,10 @@ import {
 } from "./storage-types";
 
 export interface SecureAuthStoragePluginApi {
-  readToken(options: { requestId: string; generation: number }): Promise<unknown>;
+  readToken(options: {
+    requestId: string;
+    generation: number;
+  }): Promise<unknown>;
   writeToken(options: {
     token: string;
     requestId: string;
@@ -99,7 +102,9 @@ function actionFailure(
   };
 }
 
-function toActionResult(verified: RawBridgeResponse | null): StorageActionResult {
+function toActionResult(
+  verified: RawBridgeResponse | null,
+): StorageActionResult {
   if (!verified) {
     return actionFailure("BRIDGE_MISMATCH", "bridge-envelope-mismatch");
   }
@@ -122,8 +127,9 @@ export function createAndroidAsyncAuthStorage(
   plugin?: SecureAuthStoragePluginApi,
   createId: () => string = nextRequestId,
 ): AsyncAuthStorage {
-  const getPluginBox = async (): Promise<{ api: SecureAuthStoragePluginApi }> =>
-    plugin ? { api: plugin } : await resolveNativePlugin();
+  const getPluginBox = async (): Promise<{
+    api: SecureAuthStoragePluginApi;
+  }> => (plugin ? { api: plugin } : await resolveNativePlugin());
 
   async function callAction(
     operation: Exclude<StorageOperation, "read">,
@@ -210,8 +216,11 @@ export function createAndroidAsyncAuthStorage(
       );
     },
     commitRefresh(token, roundId, generation) {
-      return callAction("commitRefresh", generation, (nativePlugin, requestId) =>
-        nativePlugin.commitRefresh({ token, roundId, requestId, generation }),
+      return callAction(
+        "commitRefresh",
+        generation,
+        (nativePlugin, requestId) =>
+          nativePlugin.commitRefresh({ token, roundId, requestId, generation }),
       );
     },
     abortRefresh(roundId, resultUnknown, generation) {
@@ -230,8 +239,11 @@ export function createAndroidAsyncAuthStorage(
       );
     },
     completeLogout(generation) {
-      return callAction("completeLogout", generation, (nativePlugin, requestId) =>
-        nativePlugin.completeLogout({ requestId, generation }),
+      return callAction(
+        "completeLogout",
+        generation,
+        (nativePlugin, requestId) =>
+          nativePlugin.completeLogout({ requestId, generation }),
       );
     },
     invalidateGeneration(generation) {

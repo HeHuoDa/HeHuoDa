@@ -562,20 +562,30 @@ describe("H5 多标签会话协调", () => {
 
     for (const seq of [21, 22, 23]) {
       peerChannel.postMessage({
-        kind: "refresh-result", seq, roundId: "renew-" + seq,
-        senderTabId: "other-tab", outcome: "succeeded", credential: h5Cred(),
+        kind: "refresh-result",
+        seq,
+        roundId: "renew-" + seq,
+        senderTabId: "other-tab",
+        outcome: "succeeded",
+        credential: h5Cred(),
       });
       expect(receiver.stats().cachedResults).toBe(1);
     }
     peerChannel.postMessage({
-      kind: "refresh-result", seq: 24, roundId: "invalid",
-      senderTabId: "other-tab", outcome: "failed",
+      kind: "refresh-result",
+      seq: 24,
+      roundId: "invalid",
+      senderTabId: "other-tab",
+      outcome: "failed",
     });
     expect(receiver.stats().cachedResults).toBe(0);
     expect(onRemoteInvalidated).toHaveBeenCalledTimes(1);
     peerChannel.postMessage({
-      kind: "login-succeeded", seq: 25, roundId: "login-C",
-      senderTabId: "other-tab", credential: h5Cred(),
+      kind: "login-succeeded",
+      seq: 25,
+      roundId: "login-C",
+      senderTabId: "other-tab",
+      credential: h5Cred(),
     });
     expect(receiver.stats().cachedResults).toBe(1);
     // 4. 本地退出清空历史凭据
@@ -634,7 +644,10 @@ describe("H5 多标签会话协调", () => {
       }),
     ]);
     expect(adoptedEarly.kind).toBe("adopted");
-    expect((adoptedEarly as { credential: { accessToken: string } | null }).credential?.accessToken).toBe("at-early-1");
+    expect(
+      (adoptedEarly as { credential: { accessToken: string } | null })
+        .credential?.accessToken,
+    ).toBe("at-early-1");
     expect(earlyWaiter.stats().cachedResults).toBe(0);
 
     // 同一 round 不可再次被重放消费（即使收到同 roundId 重复消息也不再入库/采纳）
@@ -781,10 +794,16 @@ describe("H5 多标签会话协调", () => {
     expect(expWaiter.stats().cachedResults).toBe(0);
 
     // 8. dispose 清理缓存、定时器、等待者并解绑消息监听
-    const waiting = receiver.coordinateRefresh(async () => h5Cred(), { reason: "retry" });
+    const waiting = receiver.coordinateRefresh(async () => h5Cred(), {
+      reason: "retry",
+    });
     bus.setStored({
-      seq: 30, roundId: "pending", status: "succeeded",
-      ownerTabId: "other-tab", logoutSeq: 26, updatedAt: fakeNow,
+      seq: 30,
+      roundId: "pending",
+      status: "succeeded",
+      ownerTabId: "other-tab",
+      logoutSeq: 26,
+      updatedAt: fakeNow,
     });
     await Promise.resolve();
     expect(receiver.stats().pendingWaiters).toBe(1);
@@ -798,12 +817,19 @@ describe("H5 多标签会话协调", () => {
     expect(attachedChannel?.onmessage).toBeNull();
 
     expPeer.postMessage({
-      kind: "login-succeeded", seq: 5, roundId: "expiry",
-      senderTabId: "other", credential: h5Cred(),
+      kind: "login-succeeded",
+      seq: 5,
+      roundId: "expiry",
+      senderTabId: "other",
+      credential: h5Cred(),
     });
     expect(expWaiter.stats().cachedResults).toBe(1);
     await new Promise((resolve) => setTimeout(resolve, 120));
-    expect(expWaiter.stats()).toEqual({ cachedResults: 0, pendingWaiters: 0, activeTimers: 0 });
+    expect(expWaiter.stats()).toEqual({
+      cachedResults: 0,
+      pendingWaiters: 0,
+      activeTimers: 0,
+    });
     expWaiter.dispose();
     expPeer.close();
     earlySender.dispose();

@@ -352,7 +352,9 @@ describe("页面四态、登录组件与主导航壳", () => {
     await router.push("/login");
     await router.isReady();
 
-    const form = mount(SchoolLoginForm, { global: { plugins: [pinia, router] } });
+    const form = mount(SchoolLoginForm, {
+      global: { plugins: [pinia, router] },
+    });
     await flushPromises();
     await form.get("#school-tab-sms").trigger("click");
     await form.get("#school-phone").setValue("13800138000");

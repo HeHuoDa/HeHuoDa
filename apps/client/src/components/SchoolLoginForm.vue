@@ -74,7 +74,10 @@ const copy = computed(() => {
 
 const busy = computed(() => state.pending !== "");
 const identityDisabled = computed(
-  () => busy.value && state.pending !== "creating" && state.pending !== "refreshing",
+  () =>
+    busy.value &&
+    state.pending !== "creating" &&
+    state.pending !== "refreshing",
 );
 const challenge = computed(() => state.transaction?.challenge);
 const processing = computed(
@@ -214,8 +217,8 @@ async function sendSms() {
     await focusField("smsCode");
     return;
   }
-  const invalid = (["phone", "captcha"] as const).find(
-    (field) => Boolean(state.fieldErrors[field]),
+  const invalid = (["phone", "captcha"] as const).find((field) =>
+    Boolean(state.fieldErrors[field]),
   );
   if (invalid) await focusField(invalid);
 }
@@ -235,7 +238,10 @@ async function handleSubmit() {
   if (invalid) await focusField(invalid);
 }
 
-function onFieldEnter(nextField: SchoolLoginField | "submit", event: KeyboardEvent) {
+function onFieldEnter(
+  nextField: SchoolLoginField | "submit",
+  event: KeyboardEvent,
+) {
   if (event.isComposing) return;
   if (nextField === "submit") return;
   event.preventDefault();
@@ -356,7 +362,11 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <div v-if="state.policyFailed && !state.policy" class="hhr-feedback hhr-feedback--error" role="alert">
+      <div
+        v-if="state.policyFailed && !state.policy"
+        class="hhr-feedback hhr-feedback--error"
+        role="alert"
+      >
         <span>{{ state.message || "认证说明加载失败，请重试。" }}</span>
         <button
           type="button"
@@ -478,7 +488,9 @@ onBeforeUnmount(() => {
                   autocomplete="current-password"
                   enterkeyhint="next"
                   required
-                  :aria-invalid="state.fieldErrors.password ? 'true' : undefined"
+                  :aria-invalid="
+                    state.fieldErrors.password ? 'true' : undefined
+                  "
                   :aria-describedby="
                     state.fieldErrors.password
                       ? 'school-password-error'
@@ -751,7 +763,9 @@ onBeforeUnmount(() => {
             class="hhr-btn hhr-btn--primary hhr-btn--full"
             :disabled="!canSubmit"
           >
-            {{ state.pending === "submitting" ? "正在验证登录…" : "学校账号登录" }}
+            {{
+              state.pending === "submitting" ? "正在验证登录…" : "学校账号登录"
+            }}
           </button>
         </form>
 
@@ -809,7 +823,9 @@ onBeforeUnmount(() => {
             @click="controller.restart()"
           >
             {{
-              state.pending === "creating" ? "正在获取验证码…" : "重新获取验证码"
+              state.pending === "creating"
+                ? "正在获取验证码…"
+                : "重新获取验证码"
             }}
           </button>
         </div>

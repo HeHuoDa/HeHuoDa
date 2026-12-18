@@ -251,10 +251,7 @@ function classifyRefreshError(
   if (error.statusCode === 401) {
     return { outcome: "failed", errorCode: error.code ?? undefined };
   }
-  if (
-    error.statusCode === 503 &&
-    error.code === "WECHAT_LOGIN_UNAVAILABLE"
-  ) {
+  if (error.statusCode === 503 && error.code === "WECHAT_LOGIN_UNAVAILABLE") {
     return {
       outcome: "service_unavailable",
       retryUntil: now + SERVICE_RETRY_GUARD_MS,
@@ -325,7 +322,9 @@ export function createH5TabSync(
   const roundWaiters = new Map<string, Array<(msg: H5SyncMessage) => void>>();
   const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
 
-  function trackTimer(timer: ReturnType<typeof setTimeout>): ReturnType<typeof setTimeout> {
+  function trackTimer(
+    timer: ReturnType<typeof setTimeout>,
+  ): ReturnType<typeof setTimeout> {
     pendingTimers.add(timer);
     return timer;
   }
@@ -410,12 +409,19 @@ export function createH5TabSync(
         handlers.onRemoteLogout();
         return;
       }
-      if (msg.seq < (coordStorage.read()?.seq ?? 0) || consumedRounds.has(msg.roundId)) return;
+      if (
+        msg.seq < (coordStorage.read()?.seq ?? 0) ||
+        consumedRounds.has(msg.roundId)
+      )
+        return;
       lastSeenSeq = msg.seq;
       clearResultCache();
       const delivered = resolveRoundWaiters(msg.roundId, msg);
       cancelRoundWaiters();
-      if (!delivered && (msg.kind === "login-succeeded" || msg.outcome === "succeeded")) {
+      if (
+        !delivered &&
+        (msg.kind === "login-succeeded" || msg.outcome === "succeeded")
+      ) {
         cached = {
           msg,
           expiresAt: now() + resultTtlMs,
@@ -548,7 +554,11 @@ export function createH5TabSync(
           if (disposed || lastLogoutSeq > effectiveLogoutSeq) {
             return { kind: "logged-out" };
           }
-          if (coordStorage.read()?.seq !== current.seq || lastSeenSeq > current.seq) return { kind: "unknown" };
+          if (
+            coordStorage.read()?.seq !== current.seq ||
+            lastSeenSeq > current.seq
+          )
+            return { kind: "unknown" };
           if (
             msg &&
             msg.seq === current.seq &&
@@ -627,7 +637,8 @@ export function createH5TabSync(
         if (lastLogoutSeq > effectiveLogoutSeq) {
           return { kind: "logged-out" };
         }
-        if (coordStorage.read()?.roundId !== roundId) return { kind: "unknown" };
+        if (coordStorage.read()?.roundId !== roundId)
+          return { kind: "unknown" };
         const doneSeq = nextSeq(startSeq);
         coordStorage.write({
           seq: doneSeq,
@@ -651,7 +662,8 @@ export function createH5TabSync(
           return { kind: "logged-out" };
         }
         const classified = classifyRefreshError(error, now());
-        if (coordStorage.read()?.roundId !== roundId) return { kind: "unknown" };
+        if (coordStorage.read()?.roundId !== roundId)
+          return { kind: "unknown" };
         const doneSeq = nextSeq(startSeq);
         coordStorage.write({
           seq: doneSeq,

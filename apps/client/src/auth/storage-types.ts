@@ -38,7 +38,8 @@ export type StorageReadResult =
   | { status: "empty"; hadPendingLogout: boolean }
   | {
       status: "unavailable";
-      errorCode: "KEYSTORE_UNAVAILABLE" | "STORAGE_IO_FAILED" | "BRIDGE_MISMATCH";
+      errorCode:
+        "KEYSTORE_UNAVAILABLE" | "STORAGE_IO_FAILED" | "BRIDGE_MISMATCH";
       diagnostic: string | null;
     }
   | {
@@ -62,7 +63,10 @@ export interface AsyncAuthStorage {
   readonly persistent: boolean;
   read(generation: number): Promise<StorageReadResult>;
   write(token: string, generation: number): Promise<StorageActionResult>;
-  beginRefresh(roundId: string, generation: number): Promise<StorageActionResult>;
+  beginRefresh(
+    roundId: string,
+    generation: number,
+  ): Promise<StorageActionResult>;
   commitRefresh(
     token: string,
     roundId: string,

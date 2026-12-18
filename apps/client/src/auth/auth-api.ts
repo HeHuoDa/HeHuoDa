@@ -266,12 +266,10 @@ export function createAuthApi(
     },
     refresh(refreshToken?: string) {
       if (isH5()) {
-        return bare.post(
-          "/auth/refresh",
-          {},
-          isH5CredentialResponse,
-          { ...H5_COOKIE_OPTIONS, ...refreshTimeoutOpt },
-        );
+        return bare.post("/auth/refresh", {}, isH5CredentialResponse, {
+          ...H5_COOKIE_OPTIONS,
+          ...refreshTimeoutOpt,
+        });
       }
       return bare.post(
         "/auth/refresh",

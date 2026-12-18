@@ -61,7 +61,9 @@ export const useAuthStore = defineStore("auth", () => {
     state.primaryState === "authenticated" ? (state.user?.nickname ?? "") : "",
   );
   const accountStatus = computed(() =>
-    state.primaryState === "authenticated" ? (state.user?.status ?? null) : null,
+    state.primaryState === "authenticated"
+      ? (state.user?.status ?? null)
+      : null,
   );
   const campusStatus = computed(() =>
     state.primaryState === "authenticated"

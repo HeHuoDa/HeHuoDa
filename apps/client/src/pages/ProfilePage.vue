@@ -213,7 +213,9 @@ watch(
             <ShieldCheck :size="22" />
           </div>
           <div class="hhr-profile-identity__body">
-            <h1 class="hhr-profile-name">{{ auth.nickname || "禾伙搭用户" }}</h1>
+            <h1 class="hhr-profile-name">
+              {{ auth.nickname || "禾伙搭用户" }}
+            </h1>
             <span
               class="hhr-status-pill"
               :class="`hhr-status-pill--${campusBadge.tone}`"
@@ -292,7 +294,8 @@ watch(
           <span
             class="hhr-status-pill"
             :class="
-              auth.guestReason !== 'initial' && auth.guestReason !== 'logged_out'
+              auth.guestReason !== 'initial' &&
+              auth.guestReason !== 'logged_out'
                 ? 'hhr-status-pill--danger'
                 : ''
             "

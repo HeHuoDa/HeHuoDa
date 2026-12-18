@@ -43,7 +43,9 @@ const sampleH5Credential = {
   sessionExpiresAt: "2099-02-01T00:00:00.000Z",
 };
 
-function createStubApi(overrides: Partial<SchoolLoginApi> = {}): SchoolLoginApi {
+function createStubApi(
+  overrides: Partial<SchoolLoginApi> = {},
+): SchoolLoginApi {
   const pending = <T>(promise: Promise<T>) => ({
     promise,
     cancel: () => {},
