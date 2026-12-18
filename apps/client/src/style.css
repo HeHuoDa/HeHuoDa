@@ -159,9 +159,7 @@ a {
 button:disabled {
   opacity: 0.65;
 }
-.message,
-[role="status"],
-[role="alert"] {
+.message {
   margin-top: 24px;
   padding: 40px 16px;
   text-align: center;
