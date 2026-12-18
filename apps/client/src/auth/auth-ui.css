@@ -22,6 +22,12 @@
   flex-direction: column;
 }
 
+.hhr-app-shell > .shell {
+  width: 100%;
+  margin: 0 auto;
+  flex: 1 0 auto;
+}
+
 .hhr-app-shell--with-tabs {
   padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
 }
@@ -481,6 +487,12 @@
   min-height: 44px;
   padding: 8px 12px;
   font-size: 13px;
+}
+
+.hhr-auth-card .hhr-btn:disabled,
+.hhr-profile-shell .hhr-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
 }
 
 .hhr-text-link {

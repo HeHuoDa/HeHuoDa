@@ -8,13 +8,17 @@ import CompetitionDetail from "./CompetitionDetail.vue";
 import CompetitionFavorites from "./CompetitionFavorites.vue";
 import CompetitionList from "./CompetitionList.vue";
 import CompetitionSource from "./CompetitionSource.vue";
-import { bindRouterHistoryTracker } from "./navigation-history";
+import {
+  bindRouterHistoryTracker,
+  type HistoryTracker,
+} from "./navigation-history";
 
 export function createClientRouter(
   history: RouterHistory = import.meta.env.MODE === "android"
     ? createWebHashHistory()
     : createWebHistory(),
 ) {
+  let tracker: HistoryTracker | null = null;
   const routerRef = createRouter({
     history,
     routes: [
@@ -77,12 +81,22 @@ export function createClientRouter(
         component: () => import("./pages/ProfilePage.vue"),
       },
     ],
-    scrollBehavior() {
-      // 禁用原生自动恢复并交由 navigation-history 在异步内容就绪后恢复滚动位置。
-      return false;
+    scrollBehavior(to, from) {
+      if (to.name === "home" || to.name === "competition-detail") {
+        // 列表与详情页为异步数据渲染：回退/前进与同页切换交由页面在内容就绪后恢复或定位滚动位置。
+        if (tracker?.peekPendingScroll() || from.name === to.name) {
+          return false;
+        }
+        return { left: 0, top: 0 };
+      }
+      const pending = tracker?.consumePendingScroll(tracker.currentKey());
+      if (pending) {
+        return { left: pending.scrollX, top: pending.scrollY };
+      }
+      return { left: 0, top: 0 };
     },
   });
 
-  bindRouterHistoryTracker(routerRef);
+  tracker = bindRouterHistoryTracker(routerRef);
   return routerRef;
 }
