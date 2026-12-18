@@ -1,10 +1,7 @@
 import { createApp } from "vue";
 import { createPinia } from "pinia";
-import { RouterView } from "vue-router";
+import AppShell from "./AppShell.vue";
 import { createClientRouter } from "./router";
 import "./style.css";
 
-createApp(RouterView)
-  .use(createPinia())
-  .use(createClientRouter())
-  .mount("#app");
+createApp(AppShell).use(createPinia()).use(createClientRouter()).mount("#app");

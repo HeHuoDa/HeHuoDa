@@ -1,0 +1,17 @@
+<script setup lang="ts">
+import { computed } from "vue";
+import { useRoute } from "vue-router";
+import AuthBrandShell from "../components/AuthBrandShell.vue";
+import SchoolLoginForm from "../components/SchoolLoginForm.vue";
+
+const route = useRoute();
+const returnTo = computed(() =>
+  typeof route.query.returnTo === "string" ? route.query.returnTo : "",
+);
+</script>
+
+<template>
+  <AuthBrandShell title="登录" :return-to="returnTo">
+    <SchoolLoginForm entry="login" :return-to="returnTo" />
+  </AuthBrandShell>
+</template>
