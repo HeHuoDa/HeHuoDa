@@ -70,7 +70,10 @@ const ALL_GROUPS = [
 /** 受控例外：仅允许 H5 多标签协调元数据写入浏览器存储。 */
 const CROSS_PLATFORM_EXCEPTIONS = [
   {
-    files: ["apps/uni/src/auth/h5-tab-sync.ts"],
+    files: [
+      "apps/uni/src/auth/h5-tab-sync.ts",
+      "apps/client/src/auth/h5-tab-sync.ts",
+    ],
     rules: {
       "no-restricted-syntax": restrictedSyntax(
         group(sessionMessage, sessionSelectors),
