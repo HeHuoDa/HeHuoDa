@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { parse } from "yaml";
 import { verifyLocalImages, ensureReleaseImages } from "../images.mjs";
 
 const context = {
@@ -43,4 +45,43 @@ test("local image identity and platform are checked without falling back to pull
       ]),
     ),
   );
+});
+
+test("Dockerfile dependencies stage copies every workspace package manifest before offline install", () => {
+  const root = new URL("../../", import.meta.url);
+  const workspace = parse(
+    readFileSync(new URL("pnpm-workspace.yaml", root), "utf8"),
+  );
+  const manifests = [];
+  for (const pattern of workspace.packages || []) {
+    const base = pattern.replace(/\/\*$/, "");
+    const dirUrl = new URL(`${base}/`, root);
+    if (pattern.endsWith("/*")) {
+      for (const entry of readdirSync(dirUrl, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const rel = `${base}/${entry.name}/package.json`;
+        if (existsSync(new URL(rel, root))) manifests.push(rel);
+      }
+    } else {
+      const rel = `${base}/package.json`;
+      if (existsSync(new URL(rel, root))) manifests.push(rel);
+    }
+  }
+  assert.ok(manifests.includes("apps/client/package.json"));
+
+  const dockerfile = readFileSync(new URL("Dockerfile", root), "utf8");
+  const stage = dockerfile.match(
+    /FROM\s+[^\r\n]+\s+AS\s+dependencies\b[\s\S]*?pnpm install --offline --frozen-lockfile/,
+  );
+  assert.ok(
+    stage,
+    "Dockerfile must define a dependencies offline install stage",
+  );
+
+  for (const rel of manifests) {
+    assert.ok(
+      stage[0].includes(`COPY ${rel} ./${rel}`),
+      `Dockerfile dependencies stage is missing COPY ${rel} ./${rel}`,
+    );
+  }
 });

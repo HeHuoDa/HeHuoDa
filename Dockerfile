@@ -7,6 +7,7 @@ RUN --mount=type=cache,id=hehuoda-pnpm,target=/root/.local/share/pnpm/store,shar
 COPY package.json ./
 COPY apps/api/package.json ./apps/api/package.json
 COPY apps/admin/package.json ./apps/admin/package.json
+COPY apps/client/package.json ./apps/client/package.json
 COPY apps/uni/package.json ./apps/uni/package.json
 COPY apps/web/package.json ./apps/web/package.json
 COPY packages/api-types/package.json ./packages/api-types/package.json
